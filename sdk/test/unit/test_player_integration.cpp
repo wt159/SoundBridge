@@ -346,8 +346,8 @@ TEST_SUITE("MusicPlayer Error Handling")
         CHECK_MESSAGE(errAt < stAt, "onError 必须早于 onStateChanged");
         CHECK_MESSAGE(MockMusicPlayerListener::countEvents(events, "state") == 1,
                       "设备错误应发且仅发一次状态事件");
-        CHECK(listener.last_state == MusicPlayerState::StoppedState);
-        CHECK(listener.last_error_code == ErrorCode::AudioDeviceOpenFailed);
+        CHECK(listener.last_state.load() == MusicPlayerState::StoppedState);
+        CHECK(listener.last_error_code.load() == ErrorCode::AudioDeviceOpenFailed);
 
         // C5：设备错误是 StopPlayback，默认开启自动跳轨也不得跳到第二首。
         // play() 自己会上报一次当前索引（"track" 事件），所以判据用「索引值」
@@ -1606,9 +1606,9 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         player.stop();
 
         CHECK_MESSAGE(reported, "start 失败没有上报错误");
-        CHECK_MESSAGE(listener.last_error_code == ErrorCode::AudioDeviceStartFailed,
+        CHECK_MESSAGE(listener.last_error_code.load() == ErrorCode::AudioDeviceStartFailed,
                       "错误码不是 AudioDeviceStartFailed，实际 "
-                          << static_cast<int>(listener.last_error_code));
+                          << static_cast<int>(listener.last_error_code.load()));
         CHECK_MESSAGE(stateAtRead == MusicPlayerState::StoppedState,
                       "start 失败后状态不是 StoppedState，实际 " << static_cast<int>(stateAtRead));
         CHECK(deviceDouble->startCalls() == 1);
@@ -2391,7 +2391,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         CHECK_MESSAGE(events[playlistAt + 3] == "position", "DC 之后第一个事件不是 PC");
         CHECK_MESSAGE(callbacks.state_change_count.load() == stateChangesBefore,
                       "Playing 下删当前曲目应保持 Playing，不得发 onStateChanged");
-        CHECK_MESSAGE(callbacks.last_state == soundbridge::PlayerState::Playing,
+        CHECK_MESSAGE(callbacks.last_state.load() == soundbridge::PlayerState::Playing,
                       "删除后状态不是 Playing");
     }
 
@@ -2559,9 +2559,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
                             return callbacks.error_count.load() == errorsBefore + 1;
                         }, 3000),
                         "重开失败没有上报");
-        CHECK(callbacks.last_error_code == soundbridge::ErrorCode::FileOpenFailed);
-        CHECK(callbacks.last_error_track_index == goneIndex);
-        CHECK(callbacks.last_error_detail.find("open failed") != std::string::npos);
+        CHECK(callbacks.last_error_code.load() == soundbridge::ErrorCode::FileOpenFailed);
+        CHECK(callbacks.last_error_track_index.load() == goneIndex);
+        CHECK(callbacks.errorDetail().find("open failed") != std::string::npos);
         // 一次失败只发一条：不允许再补 DecodeInitFailed。
         CHECK(callbacks.error_count.load() == errorsBefore + 1);
         // 旧任务未被退役：状态仍是 Playing，位置继续推进，设备没有被关掉。
