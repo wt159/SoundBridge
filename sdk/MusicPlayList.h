@@ -276,6 +276,14 @@ public:
     // 否则解码线程读的就是已释放的 extractor（#268 在 glibc 上的 SIGSEGV）。
     std::weak_ptr<MusicProperties> trackRefForTest(size_t index) const;
 
+    // 仅供测试（ADR 0022 D2/D3）：洗牌注入器与袋的三态观测面。
+    // 传 nullptr / 空 function 即复位，默认走 std::shuffle；只在测试设、测完归零。
+    void setShuffleForTest(std::function<void(std::vector<uint64_t> &)> fn);
+    // 未建 / 已建（含已抽空）。模式快照与当前模式不一致时按「丢弃」处理并真正落地。
+    bool randomBagBuiltForTest() const;
+    // 剩余条目（[cursor, end) 的拷贝，保序）；未建时为空。互斥量下拷贝，不返回内部引用。
+    std::vector<uint64_t> randomBagForTest() const;
+
     // 批量扫描汇总：被拒文件不进播放列表，永远不会成为「当前曲目」，
     // 只能靠这份按错误码分桶的汇总把它们报给 UI（规格 5.4 H6）。
     void reportScanSummary();
@@ -356,8 +364,26 @@ private:
     // 请求级拒绝汇总（ADR 0021 决策 6）：数据源是请求自己的 rejects / causes。
     void reportScanSummaryFor(const std::shared_ptr<ScanRequest> &request);
     // 补位序（ADR 0018 §1）：只算候选位置，不产生副作用。
-    // Sequential / Loop / 单曲模式 → 从 p 起的环形顺序；Random → 剩余条目的随机全序。
+    // Sequential / Loop / 单曲模式 → 从 p 起的环形顺序（Random 改走洗牌袋，见下）。
     std::vector<size_t> seatingOrder(size_t p);
+    // 删除当前曲目后的补位（ADR 0022 决策 9/11）：Random 从袋取候选，其余模式沿用
+    // seatingOrder 的环形序。两处补位调用点共用，保证候选来源只有一个。
+    bool selectSeatReplacement(size_t position);
+    // Random 洗牌袋（ADR 0022）。全部读写只在唯一工作线程；袋即全部状态，不存已抽出历史。
+    // reshuffleRandomBag() 是清空重填 + 洗牌 + 游标归零；首次调用即建袋（决策 1 的懒建）。
+    void reshuffleRandomBag();
+    // 失效校验（决策 5/7）：模式快照或模式代次与建袋时不一致即**真正丢弃**袋
+    // （清空 + 游标归零 + 未建），不是纯查询——调用后观测面会是「未建」。
+    bool ensureRandomBagValid() const;
+    // 取牌（决策 3/4/13）：一次一条，游标到头且允许时内联重洗一次并取第 1 条；
+    // 列表只有 1 条时取当前 uid。allowReshuffle 保证一次前进至多重洗一次
+    //（所有调用点显式传，无默认实参）。
+    bool takeRandomCandidate(uint64_t &uid, bool allowReshuffle);
+    // 按 uid 剔除（决策 6/9）：只搜 [cursor, end)，已消耗前缀不参与删除，游标不移动。
+    void removeFromRandomBag(uint64_t uid);
+    // 三入口共用的取牌循环（决策 11）：只做「取一张牌 → 映射成单元素候选序交给
+    // tryCandidates」，跳过失败 / 记账 / pending 全部复用既有实现。
+    bool tryRandomCandidates(SwitchOrigin origin);
     // 按序试播：跳过已失败条目、逐个 beginSwitch，失败即记账并继续；命中
     //（Committed / Pending）返回 true。skipToNextPlayable 走 AutoSkip（失败落
     // Paused / Stopped），removeTrack 的补位走 SeatReplacement（失败等价
@@ -390,9 +416,27 @@ private:
 
 private:
     std::atomic<MusicPlaybackMode> m_playbackMode;
+    // 模式代次（ADR 0022 决策 5/7）：每次模式真正变化时递增。setPlaybackMode 不过工作
+    // 队列、也无法在 API 线程洗牌，因此袋靠「快照 + 代次」双校验判失效——Random → 其他
+    // → Random 之间没有任何袋操作 / 观测时，快照会重新匹配，只有代次能识别出这是新一轮。
+    std::atomic<uint64_t> m_modeGeneration;
     // uid 单调递增、不复用；只在队列线程写。
     uint64_t m_nextUid;
     std::mt19937 m_randomEngine;
+    // Random 洗牌袋（ADR 0022）：元素是 uid，保序；[0, m_randomBagCursor) 是已消耗前缀，
+    // 永不参与删除 / 移动。m_randomBagBuilt / m_randomBagMode / m_randomBagGeneration 是
+    // 「未建 / 剩余 k / 已空」三态与建袋时的模式快照与代次快照（决策 5/7）。四个成员都加
+    // mutable：const 观测面在快照失配时必须真正丢弃袋，只在访问器里返回 false 会让
+    // 「切出再切回仍是未建」不成立。
+    mutable std::vector<uint64_t> m_randomBag;
+    mutable size_t m_randomBagCursor = 0;
+    mutable bool m_randomBagBuilt    = false;
+    mutable MusicPlaybackMode m_randomBagMode = MusicPlaybackMode::Sequential;
+    mutable uint64_t m_randomBagGeneration    = 0;
+    // 洗牌注入器（决策 D2）：互斥量只保护「取用注入器」与「拷贝观测值」，不保护袋本身
+    //（袋归工作线程所有）。
+    mutable std::mutex m_randomBagMutex;
+    std::function<void(std::vector<uint64_t> &)> m_shuffleForTest;
     // 当前播放任务。只有控制线程写，消费者读快照；锁只保护指针本身，ring 内部无锁。
     mutable std::mutex m_taskMutex;
     PlaybackTaskPtr m_currentTask;
