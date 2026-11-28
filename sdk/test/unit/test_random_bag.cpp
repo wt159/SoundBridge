@@ -483,8 +483,9 @@ TEST_SUITE("randomShuffleBag")
     }
 
     // J10：建袋一次、撞空重洗、切出再切回重建（决策 1/4/5）。setPlaybackMode 不动袋
-    // 是 #331 的硬约束：失效由「下一次袋操作或观测」落地，所以切出后必须读一次
-    // randomBagBuiltForTest()，这是契约里「观测面回到未建」的可判定形态（同 J5b）。
+    // （#331 的硬约束：API 线程零分配、零洗牌），但模式代次让切出即失效——即使中间没有
+    // 任何袋操作 / 观测，切回后也不会复活旧袋。这里仍断言观测面回到未建，锁住可判定形态
+    //（同 J5b）。
     TEST_CASE("bag builds once, reshuffles on empty, rebuilds after re-entry")
     {
         RealMediaFixture fixture;
@@ -516,7 +517,7 @@ TEST_SUITE("randomShuffleBag")
         CHECK_MESSAGE(shuffleCount == 2, "袋空重洗应累计 2 次，实际 " << shuffleCount);
 
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
-        // 观测即落地：不读这一下，切回 Random 时快照会重新匹配，重建就不会发生。
+        // 模式代次让切出即失效；这里仍断言观测面回到未建。
         CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false,
                       "切出 Random 后观测面应回到未建");
         playlist->setPlaybackMode(MusicPlaybackMode::Random);

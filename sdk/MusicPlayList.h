@@ -370,17 +370,19 @@ private:
     // seatingOrder 的环形序。两处补位调用点共用，保证候选来源只有一个。
     bool selectSeatReplacement(size_t position);
     // Random 洗牌袋（ADR 0022）。全部读写只在唯一工作线程；袋即全部状态，不存已抽出历史。
-    // buildRandomBag() 是懒建入口（决策 1），reshuffleRandomBag() 是清空重填 + 洗牌 + 游标归零。
-    void buildRandomBag();
+    // reshuffleRandomBag() 是清空重填 + 洗牌 + 游标归零；首次调用即建袋（决策 1 的懒建）。
     void reshuffleRandomBag();
-    // 模式快照校验（决策 5/7）：快照与当前模式不一致即真正丢弃袋，观测面回到「未建」。
-    bool randomBagAlive() const;
+    // 失效校验（决策 5/7）：模式快照或模式代次与建袋时不一致即**真正丢弃**袋
+    // （清空 + 游标归零 + 未建），不是纯查询——调用后观测面会是「未建」。
+    bool ensureRandomBagValid() const;
     // 取牌（决策 3/4/13）：一次一条，游标到头且允许时内联重洗一次并取第 1 条；
-    // 列表只有 1 条时取当前 uid。allowReshuffle 保证一次前进至多重洗一次。
-    bool takeRandomCandidate(uint64_t &uid, bool allowReshuffle = true);
+    // 列表只有 1 条时取当前 uid。allowReshuffle 保证一次前进至多重洗一次
+    //（所有调用点显式传，无默认实参）。
+    bool takeRandomCandidate(uint64_t &uid, bool allowReshuffle);
     // 按 uid 剔除（决策 6/9）：只搜 [cursor, end)，已消耗前缀不参与删除，游标不移动。
     void removeFromRandomBag(uint64_t uid);
-    // 三入口共用的取牌循环（决策 11）：失败续取、markTrackFailed、pending 处理都在这里。
+    // 三入口共用的取牌循环（决策 11）：只做「取一张牌 → 映射成单元素候选序交给
+    // tryCandidates」，跳过失败 / 记账 / pending 全部复用既有实现。
     bool tryRandomCandidates(SwitchOrigin origin);
     // 按序试播：跳过已失败条目、逐个 beginSwitch，失败即记账并继续；命中
     //（Committed / Pending）返回 true。skipToNextPlayable 走 AutoSkip（失败落
@@ -414,17 +416,23 @@ private:
 
 private:
     std::atomic<MusicPlaybackMode> m_playbackMode;
+    // 模式代次（ADR 0022 决策 5/7）：每次模式真正变化时递增。setPlaybackMode 不过工作
+    // 队列、也无法在 API 线程洗牌，因此袋靠「快照 + 代次」双校验判失效——Random → 其他
+    // → Random 之间没有任何袋操作 / 观测时，快照会重新匹配，只有代次能识别出这是新一轮。
+    std::atomic<uint64_t> m_modeGeneration;
     // uid 单调递增、不复用；只在队列线程写。
     uint64_t m_nextUid;
     std::mt19937 m_randomEngine;
     // Random 洗牌袋（ADR 0022）：元素是 uid，保序；[0, m_randomBagCursor) 是已消耗前缀，
-    // 永不参与删除 / 移动。m_randomBagBuilt / m_randomBagMode 是「未建 / 剩余 k / 已空」
-    // 三态与建袋时的模式快照（决策 5/7）。四个成员都加 mutable：const 观测面在快照失配时
-    // 必须真正丢弃袋，只在访问器里返回 false 会让「切出再切回仍是未建」不成立。
+    // 永不参与删除 / 移动。m_randomBagBuilt / m_randomBagMode / m_randomBagGeneration 是
+    // 「未建 / 剩余 k / 已空」三态与建袋时的模式快照与代次快照（决策 5/7）。四个成员都加
+    // mutable：const 观测面在快照失配时必须真正丢弃袋，只在访问器里返回 false 会让
+    // 「切出再切回仍是未建」不成立。
     mutable std::vector<uint64_t> m_randomBag;
     mutable size_t m_randomBagCursor = 0;
     mutable bool m_randomBagBuilt    = false;
     mutable MusicPlaybackMode m_randomBagMode = MusicPlaybackMode::Sequential;
+    mutable uint64_t m_randomBagGeneration    = 0;
     // 洗牌注入器（决策 D2）：互斥量只保护「取用注入器」与「拷贝观测值」，不保护袋本身
     //（袋归工作线程所有）。
     mutable std::mutex m_randomBagMutex;
