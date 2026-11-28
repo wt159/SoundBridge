@@ -2,7 +2,7 @@
 
 - 状态：已接受
 - 日期：2026-11-28
-- 来源：[地图：Random 的语义](https://github.com/wt159/SoundBridge/issues/325)、[建袋与消耗（时间维度）](https://github.com/wt159/SoundBridge/issues/327)、[增删与补位（空间维度）](https://github.com/wt159/SoundBridge/issues/328)、[判据接缝](https://github.com/wt159/SoundBridge/issues/329)、收口票 [#330](https://github.com/wt159/SoundBridge/issues/330)。事实基线见 [取证票 #326](https://github.com/wt159/SoundBridge/issues/326)（研究文档 `docs/research/random-semantics-facts.md`，465 行，存于 `research/random-semantics-facts` 分支 `05cfccc77`，**未并入 `master`**，故此处不挂相对链接）。规格落点 [`doc/player-state-contract.md`](../../doc/player-state-contract.md) §4.2、[`doc/app-ui-spec.md`](../../doc/app-ui-spec.md) §4.2 / §4.4。
+- 来源：[地图：Random 的语义](https://github.com/wt159/SoundBridge/issues/325)、[建袋与消耗（时间维度）](https://github.com/wt159/SoundBridge/issues/327)、[增删与补位（空间维度）](https://github.com/wt159/SoundBridge/issues/328)、[判据接缝](https://github.com/wt159/SoundBridge/issues/329)、收口票 [#330](https://github.com/wt159/SoundBridge/issues/330)。事实基线见 [取证票 #326](https://github.com/wt159/SoundBridge/issues/326) 与 [`docs/research/random-semantics-facts.md`](../research/random-semantics-facts.md)（465 行，随本分支归档）。规格落点 [`doc/player-state-contract.md`](../../doc/player-state-contract.md) §4.2、[`doc/app-ui-spec.md`](../../doc/app-ui-spec.md) §4.2 / §4.4。
 
 ## 背景
 
