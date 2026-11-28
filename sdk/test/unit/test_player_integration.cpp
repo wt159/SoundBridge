@@ -1773,10 +1773,13 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             return;
         }
 
+        // 判据的两个量必须来自同一份源：mock 的 onPositionChanged 是「先发布原子、
+        // 后入列」（PlayerMocks.hpp），拿原子做谓词、再拿序列快照取 before，会取到
+        // 跨过 500 的前一拍（2026-11-28 CI 实测 488）。序列只增不减，故直接读序列。
         const bool sampled = waitFor(
             [&callbacks]() {
-                return callbacks.positionValues().size() >= 3
-                    && callbacks.last_position.load() > 500;
+                const std::vector<uint64_t> vals = callbacks.positionValues();
+                return vals.size() >= 3 && vals.back() > 500;
             },
             3000);
         const std::vector<uint64_t> first = callbacks.positionValues();
