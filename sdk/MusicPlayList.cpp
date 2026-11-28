@@ -310,6 +310,7 @@ MusicPlayList::MusicPlayList(MusicPlayListCallback *callback, WorkQueue *wq, Aud
     , m_devSpec(devSpec)
     , m_musicListProperties()
     , m_playbackMode(MusicPlaybackMode::Sequential)
+    , m_modeGeneration(0)
     , m_nextUid(1)
     , m_randomEngine(std::random_device {}())
     , m_openExecutor(new SwitchOpenExecutor())
@@ -446,7 +447,13 @@ int MusicPlayList::getMusicCount()
 
 void MusicPlayList::setPlaybackMode(MusicPlaybackMode mode)
 {
-    m_playbackMode.store(mode);
+    // 代次使「Random → 其他 → Random」立即失效（ADR 0022 决策 5/7）：中间没有任何袋
+    // 操作 / 观测时模式快照会重新匹配，只有代次能识别出这是新一轮。袋本身仍只在工作
+    // 线程读写——这里零分配、零洗牌。
+    if (m_playbackMode.load() != mode) {
+        m_modeGeneration.fetch_add(1, std::memory_order_relaxed);
+        m_playbackMode.store(mode);
+    }
 }
 
 MusicPlaybackMode MusicPlayList::playbackMode() const
@@ -572,14 +579,8 @@ bool MusicPlayList::selectSeatReplacement(size_t position)
     return selectFirstPlayable(seatingOrder(position), SwitchOrigin::SeatReplacement);
 }
 
-// 建袋（ADR 0022 决策 1/2）：只在 Random 下首次段末前进 / 自动跳过 / 补位取牌时懒建。
-void MusicPlayList::buildRandomBag()
-{
-    reshuffleRandomBag();
-}
-
-// 重洗（决策 4/8）：集合 = 重洗时刻列表全集减去当前曲目，按列表序填 uid 后洗牌。
-// 已消耗前缀在这里丢弃——重洗就是新一轮。
+// 重洗（决策 1/4/8）：集合 = 重洗时刻列表全集减去当前曲目，按列表序填 uid 后洗牌。
+// 已消耗前缀在这里丢弃——重洗就是新一轮；**首次调用即建袋**（决策 1 的懒建）。
 void MusicPlayList::reshuffleRandomBag()
 {
     m_randomBag.clear();
@@ -605,17 +606,20 @@ void MusicPlayList::reshuffleRandomBag()
         std::shuffle(m_randomBag.begin(), m_randomBag.end(), m_randomEngine);
     }
     m_randomBagBuilt = true;
-    m_randomBagMode  = m_playbackMode.load();
+    // 记录模式快照与代次快照（决策 5/7）：两者任一失配即视为失效。
+    m_randomBagMode       = m_playbackMode.load();
+    m_randomBagGeneration = m_modeGeneration.load();
 }
 
-// 模式快照校验（决策 5/7）：不一致即丢弃，且必须真正落地——调用方随后看到的
+// 失效校验（决策 5/7）：快照或代次不一致即丢弃，且必须真正落地——调用方随后看到的
 // 「未建」要能跨过一次「切出 Random 再切回」仍然成立。
-bool MusicPlayList::randomBagAlive() const
+bool MusicPlayList::ensureRandomBagValid() const
 {
     if (!m_randomBagBuilt) {
         return false;
     }
-    if (m_randomBagMode != m_playbackMode.load()) {
+    if (m_randomBagMode != m_playbackMode.load()
+        || m_randomBagGeneration != m_modeGeneration.load()) {
         m_randomBagBuilt  = false;
         m_randomBagCursor = 0;
         m_randomBag.clear();
@@ -631,19 +635,23 @@ bool MusicPlayList::takeRandomCandidate(uint64_t &uid, bool allowReshuffle)
     if (m_playbackMode.load() != MusicPlaybackMode::Random) {
         return false;
     }
-    if (!randomBagAlive()) {
-        buildRandomBag();
+    if (!ensureRandomBagValid()) {
+        reshuffleRandomBag(); // 首次调用即建袋（决策 1），此后是撞空后的重洗
     }
+    // 单条判定必须早于重洗：否则「建袋（洗 1 次）→ 撞空 → 重洗（洗第 2 次）」会在
+    // 首次前进里连洗两次。
+    const bool singleTrack
+        = (m_musicListProperties.size() == 1 && m_selectMusicProperties != nullptr);
     if (m_randomBagCursor >= m_randomBag.size()) {
+        if (singleTrack) {
+            uid = m_selectMusicProperties->uid; // 决策 13：显式退化，不重洗
+            return true;
+        }
         if (!allowReshuffle) {
             return false; // 一次前进至多重洗一次：失败链在袋空处终止
         }
         reshuffleRandomBag();
         if (m_randomBagCursor >= m_randomBag.size()) {
-            if (m_musicListProperties.size() == 1 && m_selectMusicProperties != nullptr) {
-                uid = m_selectMusicProperties->uid;
-                return true;
-            }
             return false;
         }
     }
@@ -655,7 +663,7 @@ bool MusicPlayList::takeRandomCandidate(uint64_t &uid, bool allowReshuffle)
 // 按 uid 幂等剔除（决策 6/9）：只搜剩余段，已消耗前缀永不参与删除 ⇒ 游标无需移动。
 void MusicPlayList::removeFromRandomBag(uint64_t uid)
 {
-    if (!randomBagAlive()) {
+    if (!ensureRandomBagValid()) {
         return;
     }
     for (size_t i = m_randomBagCursor; i < m_randomBag.size(); ++i) {
@@ -666,7 +674,9 @@ void MusicPlayList::removeFromRandomBag(uint64_t uid)
     }
 }
 
-// 三入口共用的取牌循环（决策 3/10/11）：失败续取、markTrackFailed、pending 处理都只在这里。
+// 三入口共用的取牌循环（决策 3/10/11）：只负责「取一张 → 交给既有 tryCandidates」，
+// 跳过失败 / beginSwitch / 失败记账 / pending / publishSelection 一律复用那一份实现，
+// 不再复制第二份候选循环。
 bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
 {
     bool allowReshuffle = true;
@@ -676,24 +686,17 @@ bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
         allowReshuffle = false;
         MusicPropertiesPtr candidate = findTrackByUid(uid);
         if (candidate == nullptr) {
-            continue; // 同线程内不会发生（防御）：视为已消耗，继续取
+            continue; // 防御：同线程内不会发生
         }
-        if (isTrackFailed(uid)) {
-            continue; // 失败条目取到即消耗（决策 10），同一轮不再出现
+        // 取牌已经把 uid 从袋中消费掉（游标推进），这里失败只是 tryCandidates 的兜底跳过。
+        const std::vector<size_t> single(1, candidate->index);
+        if (!tryCandidates(single, 0, origin)) {
+            continue; // 失败已由 tryCandidates 记账；继续取下一张
         }
-        const SwitchStart start = beginSwitch(candidate, origin);
-        if (start == SwitchStart::Failed) {
-            markTrackFailed(uid);
-            continue;
+        if (m_pendingSwitch != nullptr) {
+            // Random 不重放冻结的下标序（决策 3）：续做时再取 1 条。
+            m_pendingSwitch->randomBag = true;
         }
-        if (start == SwitchStart::Pending) {
-            if (m_pendingSwitch != nullptr) {
-                // Random 不重放冻结的下标序（决策 3）：续做时再取 1 条。
-                m_pendingSwitch->randomBag = true;
-            }
-            return true;
-        }
-        publishSelection(candidate);
         return true;
     }
     return false;
@@ -786,17 +789,17 @@ void MusicPlayList::setShuffleForTest(std::function<void(std::vector<uint64_t> &
     m_shuffleForTest = std::move(fn);
 }
 
-// 袋的三态观测（ADR 0022 D3）：快照失配在这里真正丢弃袋（决策 5/7），
+// 袋的三态观测（ADR 0022 D3）：快照 / 代次失配在这里真正丢弃袋（决策 5/7），
 // 只返回 false 而不落地会让 J5b 的「切回 Random 仍为未建」不成立。
 bool MusicPlayList::randomBagBuiltForTest() const
 {
-    return randomBagAlive();
+    return ensureRandomBagValid();
 }
 
 // 剩余条目（保序）。互斥量下拷贝 [cursor, end)，不返回内部引用。
 std::vector<uint64_t> MusicPlayList::randomBagForTest() const
 {
-    if (!randomBagAlive()) {
+    if (!ensureRandomBagValid()) {
         return std::vector<uint64_t>();
     }
     std::lock_guard<std::mutex> lock(m_randomBagMutex);
