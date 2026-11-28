@@ -221,6 +221,7 @@
 - 否则顺序固定：`stop()` → `previous()` / `next()` → `play()`。
 - 允许可见序列中短暂出现 `Stopped` / `IDLE`（`stop()` 的必然结果）；本文不承诺「无闪切歌」。
 - 判据只看最终态：曲目变化 + `Playing` + 位置从 0 附近开始。
+- **显式导航恒顺序，与播放模式无关**：`Random` 下点「下一首」到达列表中当前行的下一条（末行回到首行），点「上一首」到达上一条（首行回到末行）；显式导航不建立、不消耗随机袋（§4.4 末条）。判据：列表 ≥ 2 条、模式 `Random`、点「下一首」后当前行 = 原行 + 1，原行为末行时 = `0`。
 
 ### 4.3 进度条拖动
 
@@ -234,6 +235,7 @@
   - `<Mode>` ∈ {`Sequential`, `Loop`, `Random`, `Single Once`, `Single Loop`}。
 - 模式变化不改变列表、不改变标题、不改变 subtitle。
 - 持久化见 §6.1；读回的非法值回退 `Sequential`。
+- **随机只覆盖段末自动前进**：`Random` 的候选来源是洗牌袋（ADR [0022](../docs/adr/0022-random-shuffle-bag.md)），对界面的唯一表达仍是上列 tooltip 文案；不新增控件、不改文案、不加「随机中」之类的提示。
 
 ### 4.5 Auto skip on error
 
@@ -832,3 +834,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-11-23（地图 [#285](https://github.com/wt159/SoundBridge/issues/285) 执行票 [#289](https://github.com/wt159/SoundBridge/issues/289) 落地）：新增 §2.7「切歌等待的呈现」与判据 `UI-S9` / `UI-S10`；§9.3 加冒烟步骤 21（SSD 快路径不闪烁，人工）；§9.7.2 加注记（65 → 67，自动 58 → 60）；§9.7.8 落地状态。在册 65 条时点计数照旧，测试函数 62 → 64，不新增锚点与 ctest 目标。
 - 2026-11-22（地图 [#260](https://github.com/wt159/SoundBridge/issues/260) 收口）：新增播放列表编辑能力（删除单条 / 清空）。§1.3 增 4 个锚点（`btn_clear` / `mPanelConfirm` / `btn_confirmClear` / `btn_cancelClear`）；§1.4 增编辑文案；§2.5 增「运行期删空」注；§8.6 增注说明「不做」中的增删清空已部分解除；新增 §8.9（入口、选中落点、确认条三态、空列表不变量、与 `GLOSSARY.md` 的冲突登记）；§9.1 增 `D` 区，§9.2 增 `UI-A13`，§9.3 增步骤 18–20，§9.7.2 增 `D` 行与计数注记（57 → 65，自动 50 → 58）；§10 增定向解除注记。ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 同批落地。既有行一字未改。
 - 2026-11-25（[地图：扫描不阻塞控制面](https://github.com/wt159/SoundBridge/issues/313) 收口，ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md)）：§8.6 与「扫描顺序即列表顺序」两处既有承诺**不变**——扫描改为专用线程后仍按扫描顺序增量插入（串行产出 + 按到达序插入，ADR 0021 决策 3），不需要重排机制。扫描期**不新增任何可见提示或控件**：不给 subtitle 加「扫描中」，列表逐步变长即唯一可见性；`PlayerState` 不新增状态位。
+- 2026-11-28（地图 [#325](https://github.com/wt159/SoundBridge/issues/325) 收口，ADR [0022](../docs/adr/0022-random-shuffle-bag.md)）：§4.2 补一条「显式导航恒顺序、`Random` 下 `next()` / `previous()` 恒为 ±1」；§4.4 补一行注记（随机只覆盖段末自动前进，tooltip 仍是唯一可见表达）。既有行一字未改。
