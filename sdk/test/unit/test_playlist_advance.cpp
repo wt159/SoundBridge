@@ -171,7 +171,10 @@ TEST_SUITE("advanceToNextTrack")
         auto playlist = makePositionedTwoTrackPlayList(callback, fixture.mediaPath("music.wav"));
         playlist->setPlaybackMode(MusicPlaybackMode::Random);
 
-        CHECK(playlist->advanceToNextTrack() == true);
+        // 两曲列表、当前在 index 1：洗牌袋（ADR 0022 决策 2）的集合是「全集减当前」，
+        // 只有 index 0，所以这一次段末前进的落点是确定的，不是概率断言。
+        REQUIRE(playlist->advanceToNextTrack() == true);
+        CHECK(callback.lastCurrentIndex == 0);
     }
 
     TEST_CASE("Empty playlist returns false")

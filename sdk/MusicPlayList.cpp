@@ -191,6 +191,8 @@ struct MusicPlayList::PendingSwitch {
     // 自动跳过 / 段末前进的剩余候选（order 是候选下标序，nextCandidate 是下一个要试的）。
     std::vector<size_t> order;
     size_t nextCandidate = 0;
+    // Random 的续做不走冻结的 order（ADR 0022 决策 3）：失败后「再取 1 条」即可。
+    bool randomBag = false;
     std::chrono::steady_clock::time_point begin;
     // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新。
     std::string traceId;
@@ -513,19 +515,9 @@ bool MusicPlayList::advanceToNextTrack()
             order.push_back((currentIndex + step) % count);
         }
         break;
-    case MusicPlaybackMode::Random: {
-        for (size_t index = 0; index < count; ++index) {
-            if (count > 1 && index == currentIndex) {
-                continue;
-            }
-            order.push_back(index);
-        }
-        std::shuffle(order.begin(), order.end(), m_randomEngine);
-        if (order.empty() && count == 1) {
-            order.push_back(currentIndex);
-        }
-        break;
-    }
+    case MusicPlaybackMode::Random:
+        // 洗牌袋（ADR 0022 决策 1–4/13）：懒建、一次一条、失败续取、袋空时内联重洗一次。
+        return tryRandomCandidates(SwitchOrigin::EndOfStream);
     }
     return tryCandidates(order, 0, SwitchOrigin::EndOfStream);
 }
@@ -534,6 +526,11 @@ bool MusicPlayList::skipToNextPlayable()
 {
     if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
         return false;
+    }
+    // 自动跳过与段末前进同源（ADR 0022 决策 11）：Random 下不再保留顺序环这条
+    // 第二候选来源。非 Random 维持下面的顺序环，一字不动。
+    if (m_playbackMode.load() == MusicPlaybackMode::Random) {
+        return tryRandomCandidates(SwitchOrigin::AutoSkip);
     }
     const size_t count      = m_musicListProperties.size();
     const size_t startIndex = m_selectMusicProperties->index;
@@ -557,19 +554,149 @@ std::vector<size_t> MusicPlayList::seatingOrder(size_t p)
         return order;
     }
     order.reserve(count);
-    if (m_playbackMode.load() == MusicPlaybackMode::Random) {
-        for (size_t index = 0; index < count; ++index) {
-            order.push_back(index);
-        }
-        std::shuffle(order.begin(), order.end(), m_randomEngine);
-        return order;
-    }
     // Sequential / Loop / 单曲模式：从删除点起的环形顺序。单曲模式在补位语境下
     // 退化为顺序补位序——「尾部即止」约束的是自动前进，不是「必须有当前曲目」。
+    // Random 不在这里造序（ADR 0022 决策 9/11）：补位改从洗牌袋取，见 selectSeatReplacement。
     for (size_t step = 0; step < count; ++step) {
         order.push_back((p + step) % count);
     }
     return order;
+}
+
+// 删除当前曲目后的补位（ADR 0022 决策 9/11）：Random 从袋取，其余模式用环形序。
+bool MusicPlayList::selectSeatReplacement(size_t position)
+{
+    if (m_playbackMode.load() == MusicPlaybackMode::Random) {
+        return tryRandomCandidates(SwitchOrigin::SeatReplacement);
+    }
+    return selectFirstPlayable(seatingOrder(position), SwitchOrigin::SeatReplacement);
+}
+
+// 建袋（ADR 0022 决策 1/2）：只在 Random 下首次段末前进 / 自动跳过 / 补位取牌时懒建。
+void MusicPlayList::buildRandomBag()
+{
+    reshuffleRandomBag();
+}
+
+// 重洗（决策 4/8）：集合 = 重洗时刻列表全集减去当前曲目，按列表序填 uid 后洗牌。
+// 已消耗前缀在这里丢弃——重洗就是新一轮。
+void MusicPlayList::reshuffleRandomBag()
+{
+    m_randomBag.clear();
+    m_randomBagCursor = 0;
+    const uint64_t currentUid
+        = m_selectMusicProperties != nullptr ? m_selectMusicProperties->uid : 0;
+    m_randomBag.reserve(m_musicListProperties.size());
+    for (const MusicPropertiesPtr &entry : m_musicListProperties) {
+        if (entry == nullptr || entry->uid == currentUid) {
+            continue;
+        }
+        m_randomBag.push_back(entry->uid);
+    }
+    // std::function 不可原子化：互斥量下拷贝注入器，解锁后再调用（决策 D2）。
+    std::function<void(std::vector<uint64_t> &)> injector;
+    {
+        std::lock_guard<std::mutex> lock(m_randomBagMutex);
+        injector = m_shuffleForTest;
+    }
+    if (injector) {
+        injector(m_randomBag);
+    } else {
+        std::shuffle(m_randomBag.begin(), m_randomBag.end(), m_randomEngine);
+    }
+    m_randomBagBuilt = true;
+    m_randomBagMode  = m_playbackMode.load();
+}
+
+// 模式快照校验（决策 5/7）：不一致即丢弃，且必须真正落地——调用方随后看到的
+// 「未建」要能跨过一次「切出 Random 再切回」仍然成立。
+bool MusicPlayList::randomBagAlive() const
+{
+    if (!m_randomBagBuilt) {
+        return false;
+    }
+    if (m_randomBagMode != m_playbackMode.load()) {
+        m_randomBagBuilt  = false;
+        m_randomBagCursor = 0;
+        m_randomBag.clear();
+        return false;
+    }
+    return true;
+}
+
+// 取牌（决策 3/4/13）：一次一条。游标到头且 allowReshuffle 时内联重洗一次并取第 1 条；
+// 列表只有 1 条时取当前 uid（袋必空，显式退化）。取出即游标 +1。
+bool MusicPlayList::takeRandomCandidate(uint64_t &uid, bool allowReshuffle)
+{
+    if (m_playbackMode.load() != MusicPlaybackMode::Random) {
+        return false;
+    }
+    if (!randomBagAlive()) {
+        buildRandomBag();
+    }
+    if (m_randomBagCursor >= m_randomBag.size()) {
+        if (!allowReshuffle) {
+            return false; // 一次前进至多重洗一次：失败链在袋空处终止
+        }
+        reshuffleRandomBag();
+        if (m_randomBagCursor >= m_randomBag.size()) {
+            if (m_musicListProperties.size() == 1 && m_selectMusicProperties != nullptr) {
+                uid = m_selectMusicProperties->uid;
+                return true;
+            }
+            return false;
+        }
+    }
+    uid = m_randomBag.at(m_randomBagCursor);
+    ++m_randomBagCursor;
+    return true;
+}
+
+// 按 uid 幂等剔除（决策 6/9）：只搜剩余段，已消耗前缀永不参与删除 ⇒ 游标无需移动。
+void MusicPlayList::removeFromRandomBag(uint64_t uid)
+{
+    if (!randomBagAlive()) {
+        return;
+    }
+    for (size_t i = m_randomBagCursor; i < m_randomBag.size(); ++i) {
+        if (m_randomBag.at(i) == uid) {
+            m_randomBag.erase(m_randomBag.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+    }
+}
+
+// 三入口共用的取牌循环（决策 3/10/11）：失败续取、markTrackFailed、pending 处理都只在这里。
+bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
+{
+    bool allowReshuffle = true;
+    uint64_t uid        = 0;
+    while (takeRandomCandidate(uid, allowReshuffle)) {
+        // 失败续取不再重洗：袋空即「本轮全部条目均已提供」，中途重洗只会制造本轮内重复。
+        allowReshuffle = false;
+        MusicPropertiesPtr candidate = findTrackByUid(uid);
+        if (candidate == nullptr) {
+            continue; // 同线程内不会发生（防御）：视为已消耗，继续取
+        }
+        if (isTrackFailed(uid)) {
+            continue; // 失败条目取到即消耗（决策 10），同一轮不再出现
+        }
+        const SwitchStart start = beginSwitch(candidate, origin);
+        if (start == SwitchStart::Failed) {
+            markTrackFailed(uid);
+            continue;
+        }
+        if (start == SwitchStart::Pending) {
+            if (m_pendingSwitch != nullptr) {
+                // Random 不重放冻结的下标序（决策 3）：续做时再取 1 条。
+                m_pendingSwitch->randomBag = true;
+            }
+            return true;
+        }
+        publishSelection(candidate);
+        return true;
+    }
+    return false;
 }
 
 bool MusicPlayList::selectFirstPlayable(const std::vector<size_t> &order, SwitchOrigin origin)
@@ -650,6 +777,34 @@ std::weak_ptr<MusicProperties> MusicPlayList::trackRefForTest(size_t index) cons
         return std::weak_ptr<MusicProperties>();
     }
     return std::weak_ptr<MusicProperties>(m_musicListProperties[index]);
+}
+
+// 洗牌注入器（ADR 0022 D2）：传 nullptr / 空 function 即复位到 std::shuffle。
+void MusicPlayList::setShuffleForTest(std::function<void(std::vector<uint64_t> &)> fn)
+{
+    std::lock_guard<std::mutex> lock(m_randomBagMutex);
+    m_shuffleForTest = std::move(fn);
+}
+
+// 袋的三态观测（ADR 0022 D3）：快照失配在这里真正丢弃袋（决策 5/7），
+// 只返回 false 而不落地会让 J5b 的「切回 Random 仍为未建」不成立。
+bool MusicPlayList::randomBagBuiltForTest() const
+{
+    return randomBagAlive();
+}
+
+// 剩余条目（保序）。互斥量下拷贝 [cursor, end)，不返回内部引用。
+std::vector<uint64_t> MusicPlayList::randomBagForTest() const
+{
+    if (!randomBagAlive()) {
+        return std::vector<uint64_t>();
+    }
+    std::lock_guard<std::mutex> lock(m_randomBagMutex);
+    if (m_randomBagCursor >= m_randomBag.size()) {
+        return std::vector<uint64_t>();
+    }
+    return std::vector<uint64_t>(m_randomBag.begin() + static_cast<std::ptrdiff_t>(m_randomBagCursor),
+                                 m_randomBag.end());
 }
 
 void MusicPlayList::recordScanRejection(const std::shared_ptr<ScanRequest> &request,
@@ -1070,6 +1225,8 @@ PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
         m_musicListProperties[k]->index = k;
     }
     m_count.store(m_musicListProperties.size());
+    // 按 uid 从袋中剔除（ADR 0022 决策 9）：只动剩余段，元素相对顺序与游标都不变。
+    removeFromRandomBag(removed->uid);
 
     // R1：载荷先发，随后同一命令引发的 TC 才有可解释的下标。
     publishPlaylist();
@@ -1080,7 +1237,7 @@ PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
                 || findTrackByUid(m_selectMusicProperties->uid) == nullptr)) {
             // 被作废的补位 pending 意味着旧当前曲目已删、新落点未落地：重新补位
             //（可能同步 commit，也可能又转 pending），与 isCurrent 分支同构。
-            if (selectFirstPlayable(seatingOrder(position), SwitchOrigin::SeatReplacement)) {
+            if (selectSeatReplacement(position)) {
                 return PlaylistEditOutcome::CurrentReplaced;
             }
             m_selectMusicProperties.reset();
@@ -1093,7 +1250,7 @@ PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
         return PlaylistEditOutcome::CurrentCleared;
     }
     // 补位不是 next（ADR 0018 §3）：只要列表非空就必须有当前曲目。
-    if (!selectFirstPlayable(seatingOrder(position), SwitchOrigin::SeatReplacement)) {
+    if (!selectSeatReplacement(position)) {
         m_selectMusicProperties.reset();
         return PlaylistEditOutcome::CurrentCleared;
     }
@@ -1122,6 +1279,10 @@ bool MusicPlayList::clearPlaylistSync()
     m_selectMusicProperties.reset();
     // 列表已空，失败集合无意义；uid 不复用，留着只会无界增长（#263 §5）。
     clearFailedTracks();
+    // 洗牌袋同理：与失败集合同一处清袋（ADR 0022 决策 12）。
+    m_randomBag.clear();
+    m_randomBagCursor = 0;
+    m_randomBagBuilt  = false;
     publishPlaylist();
     return true;
 }
@@ -1522,8 +1683,14 @@ void MusicPlayList::settlePendingFailure(const std::shared_ptr<PendingSwitch> &s
     // 自动跳轨 / 补位从下一个候选继续；中间候选不产生可见的切换事件，一次命令
     // 最多一个最终结果。注意：等待期发生过的 compaction 会让候选下标漂移，
     // tryCandidates 的越界防御与 commit 的 uid 守卫兜底（最坏是跳错一首，不崩溃）。
-    if (state->nextCandidate < state->order.size()
-        && tryCandidates(state->order, state->nextCandidate, state->origin)) {
+    // Random（ADR 0022 决策 3）：不重放冻结的 order，再取 1 条即可；下标漂移的注记
+    // 在 uid 游标下自动失效。
+    if (state->randomBag) {
+        if (tryRandomCandidates(state->origin)) {
+            return;
+        }
+    } else if (state->nextCandidate < state->order.size()
+               && tryCandidates(state->order, state->nextCandidate, state->origin)) {
         return; // 新候选已接受（同步 commit 或又转 pending）
     }
     if (state->origin == SwitchOrigin::SeatReplacement) {
@@ -1541,6 +1708,9 @@ void MusicPlayList::publishSelection(const MusicPropertiesPtr &musicProperties)
     resetTrackProgressExcept(musicProperties->uid);
     musicProperties->signalProperties.curPositionMs = 0;
     m_selectMusicProperties                         = musicProperties;
+    // Random（ADR 0022 决策 6）：成为当前即从袋中幂等移除。袋未建 / 已消耗 / 不在袋中
+    // 都是无操作；「只在取牌与这里动袋」保证不会与取牌的消耗叠加（决策 7 后半句）。
+    removeFromRandomBag(musicProperties->uid);
     m_callback->putMusicPlayListCurBuf(m_selectMusicProperties);
 }
 
