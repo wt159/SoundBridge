@@ -160,6 +160,7 @@ set(UNIT_TEST_SOURCES
     unit/test_random_bag.cpp
     unit/test_scan_thread.cpp
     unit/test_switch_pending.cpp
+    unit/test_mock_publish_order.cpp
     unit/test_player.cpp
     unit/test_player_integration.cpp
     unit/test_error.cpp
