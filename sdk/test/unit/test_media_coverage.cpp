@@ -116,7 +116,7 @@ TEST_SUITE("MediaCoverage")
                 = declared.durationMs > tolerance ? declared.durationMs - tolerance : 0;
             const uint64_t upper = declared.durationMs + tolerance;
 
-            MESSAGE(name << ": declared " << declared.durationMs << "ms, measured " << measuredMs
+            MESSAGE(std::string(name) << ": declared " << declared.durationMs << "ms, measured " << measuredMs
                          << "ms, tolerance " << tolerance << "ms");
 
             CHECK_MESSAGE(measuredMs >= lower,

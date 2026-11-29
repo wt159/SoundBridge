@@ -602,7 +602,7 @@ TEST_SUITE("StreamingBudget")
         CHECK(second.bytes == 52513104);
         CHECK(second.metrics.packetsPulled == first.metrics.packetsPulled);
 
-        MESSAGE(name << ": packets " << first.metrics.packetsPulled
+        MESSAGE(std::string(name) << ": packets " << first.metrics.packetsPulled
                      << ", peakHeldBytes " << first.metrics.peakHeldBytes
                      << ", startToFirstPcmUs " << first.metrics.startToFirstPcmUs
                      << ", deliveredBytes " << first.bytes << ", replay bytes "
@@ -1021,7 +1021,7 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < kPcmCaseCount; ++i) {
             const std::string name(kPcmCases[i].name);
-            INFO(name);
+            INFO(std::string(name));
             // real-media: aiff
             if (!fixture.exists(name)) {
                 skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
@@ -1069,7 +1069,7 @@ TEST_SUITE("StreamingBudget")
                           name << ": 交付 " << observation.bytes << " 字节，覆盖度基线 "
                                << facts.payloadBytes);
 
-            MESSAGE(name << ": packets " << profile.count << ", maxPacket "
+            MESSAGE(std::string(name) << ": packets " << profile.count << ", maxPacket "
                          << profile.maxPacketBytes << " -> upper " << upper << ", peak "
                          << observation.metrics.peakHeldBytes << "; firstPcm packets "
                          << observation.metrics.packetsPulledAtFirstPcm << "/"
@@ -1143,7 +1143,7 @@ TEST_SUITE("StreamingBudget")
         CHECK_MESSAGE(observation.bytes <= expected + tolerance,
                       "重采样后的交付量 " << observation.bytes << " 多于期望 " << expected);
 
-        MESSAGE(name << ": resampled delivered " << observation.bytes << " / expected "
+        MESSAGE(std::string(name) << ": resampled delivered " << observation.bytes << " / expected "
                      << expected << ", packets " << observation.metrics.packetsPulled);
     }
 
@@ -1155,7 +1155,7 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < kPcmCaseCount; ++i) {
             const std::string name(kPcmCases[i].name);
-            INFO(name);
+            INFO(std::string(name));
             // real-media: multi
             if (!fixture.exists(name)) {
                 skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
@@ -1207,7 +1207,7 @@ TEST_SUITE("StreamingBudget")
                           name << ": seek 后交付 " << delivered << " 字节，多于期望 " << expectedAfter
                                << "（容差 " << toleranceBytes << "）");
 
-            MESSAGE(name << ": seek " << plan.seekTargetMs << " ms, firstPcm " << firstMs
+            MESSAGE(std::string(name) << ": seek " << plan.seekTargetMs << " ms, firstPcm " << firstMs
                          << " ms, delivered after seek " << delivered << " / expected "
                          << expectedAfter << ", total " << observation.bytes << ", packets "
                          << observation.metrics.packetsPulled);
@@ -1234,7 +1234,7 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < sizeof(raCases) / sizeof(raCases[0]); ++i) {
             const std::string name(raCases[i].name);
-            INFO(name);
+            INFO(std::string(name));
             // real-media: multi
             if (!fixture.exists(name)) {
                 skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
@@ -1291,7 +1291,7 @@ TEST_SUITE("StreamingBudget")
                           name << ": seek 后交付 " << delivered << " 字节，多于期望 "
                                << expectedAfter << "（容差 " << toleranceBytes << "）");
 
-            MESSAGE(name << ": seek " << targetMs << " ms, firstPcm " << firstMs
+            MESSAGE(std::string(name) << ": seek " << targetMs << " ms, firstPcm " << firstMs
                          << " ms, delivered after seek " << delivered << " / expected "
                          << expectedAfter << ", tolerance " << toleranceMs << " ms / "
                          << toleranceBytes << " bytes, total " << observation.bytes
@@ -1316,7 +1316,7 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].name);
-            INFO(name);
+            INFO(std::string(name));
             // real-media: wav
             if (!fixture.exists(name)) {
                 skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
@@ -1349,7 +1349,7 @@ TEST_SUITE("StreamingBudget")
                                << static_cast<int>(observation.endState));
             CHECK_MESSAGE(!observation.errorDetail.empty(),
                           name << ": EOS 汇总没有给出错误原因");
-            MESSAGE(name << ": seek " << plan.seekTargetMs << " ms / declared " << declaredMs
+            MESSAGE(std::string(name) << ": seek " << plan.seekTargetMs << " ms / declared " << declaredMs
                          << " ms -> error " << static_cast<int>(observation.error) << " ("
                          << observation.errorDetail << "), delivered after seek "
                          << observation.bytesAfterSeek << ", total " << observation.bytes);
@@ -1367,7 +1367,7 @@ TEST_SUITE("StreamingBudget")
                                           size_t decoderWorkspaceBytes = 0)
         {
             const std::string fileName(name);
-            INFO(fileName);
+            INFO(std::string(fileName));
             // real-media: multi
             if (!fixture.exists(fileName)) {
                 skipCase((std::string("real-media: ") + fileName + " 未随仓库下发").c_str());
@@ -1378,7 +1378,7 @@ TEST_SUITE("StreamingBudget")
                 = measurePacketProfile(fixture.mediaDir(), name, extension);
             REQUIRE(profile.count > 1);
             REQUIRE(profile.maxPacketBytes > 0);
-            MESSAGE(fileName << ": maxPacket " << profile.maxPacketBytes);
+            MESSAGE(std::string(fileName) << ": maxPacket " << profile.maxPacketBytes);
 
             const PlaybackObservation observation
                 = playWholeTrack(fixture.mediaDir(), fileName, extension, timeoutMs);
@@ -1411,7 +1411,7 @@ TEST_SUITE("StreamingBudget")
             CHECK(deliveredMs + tolerance >= declaredMs);
             CHECK(deliveredMs <= declaredMs + tolerance);
 
-            MESSAGE(fileName << ": packets " << profile.count << " (maxPacket "
+            MESSAGE(std::string(fileName) << ": packets " << profile.count << " (maxPacket "
                              << profile.maxPacketBytes << "), peak "
                              << observation.metrics.peakHeldBytes << " / upper " << upper
                              << ", firstPcm packets "

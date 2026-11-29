@@ -322,7 +322,7 @@ TEST_SUITE("PacketFactory")
         CHECK(heldAfterMuchLater == heldAtEnd);
         CHECK(heldAtEnd <= maxPacketBytes * 2 + 16 * 1024);
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held "
                      << heldAfterMuchLater);
     }
@@ -398,7 +398,7 @@ TEST_SUITE("PacketFactory")
         CHECK(static_cast<off64_t>(totalBytes)
               >= extractor->getDataSize() - extractor->getAudioDataOffset() - 128);
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
     }
 
@@ -484,7 +484,7 @@ TEST_SUITE("PacketFactory")
         CHECK(secondCount == count);
         CHECK(secondBytes == totalBytes);
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
     }
 
@@ -551,7 +551,7 @@ TEST_SUITE("PacketFactory")
         CHECK(heldAtEnd <= maxPacketBytes * 2 + 16 * 1024);
         CHECK(static_cast<off64_t>(totalBytes) == extractor->getDataSize());
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
     }
 
@@ -608,7 +608,7 @@ TEST_SUITE("PacketFactory")
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].name);
-            INFO(name);
+            INFO(std::string(name));
             // real-media: aiff
             if (!fixture.exists(name)) {
                 skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
@@ -708,7 +708,7 @@ TEST_SUITE("PacketFactory")
                 CHECK_MESSAGE(hostEndian, "aiff 首包没有换成主机字节序");
             }
 
-            MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+            MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                          << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
         }
     }
