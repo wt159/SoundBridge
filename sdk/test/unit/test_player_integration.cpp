@@ -2217,14 +2217,30 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 位置回调是二次投递的：删除前已排队的那些还会照常送达。先让它们排空，
         // 再取基线，否则「本来就在路上的位置」会被误当作删除后仍在推进。
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        const int positionAfterRemove  = callbacks.position_change_count.load();
-        const uint64_t lastAfterRemove = callbacks.last_position.load();
-        // 门控只读计数，位置只做单向断言。位置不是单调量：曲末钳位、任务重建后
-        // 归零都会让它不再增大。把「位置必须更大」放进 waitFor 谓词，等于拿一个
-        // 从未承诺过的性质当门控——一旦命中就是假红（规格 A-T1 / §3.3 的 S5）。
-        const bool advanced = waitFor(
-            [&callbacks, positionAfterRemove]() {
-                return callbacks.position_change_count.load() > positionAfterRemove;
+        const int positionAfterRemove = callbacks.position_change_count.load();
+        // 判据：删除后位置**仍在变化**。不能拿「比删除前更大」当门控——位置不是
+        // 跨曲单调量，任务重建会把位置归零（floor 随 trackUid 重置），与旧值不可比。
+        // 也不能只判「不等于旧值」——归零后静止同样会通过。取两次读数：第一次出现
+        // 在删除后的首个位置回调上，之后必须出现不同的读数，静止与冻结都判红。
+        //
+        // 已登记「无法变红」（规格 §6.4，见 #350）：位置上报由 10 ms 消费拍驱动，
+        // 删除后即便 stopCurrentTask() 也照常推进，因此没有合理变异能打红这条断言。
+        // 断言保留而不是删除——它约束的是「读数随新回调更新」这一形式，等位置改由
+        // 解码进度驱动（或加了音频能量探针）之后再补取证。
+        uint64_t firstAfterRemove = 0;
+        bool sawFirst             = false;
+        const bool advanced       = waitFor(
+            [&callbacks, positionAfterRemove, &firstAfterRemove, &sawFirst]() {
+                if (callbacks.position_change_count.load() <= positionAfterRemove) {
+                    return false;
+                }
+                const uint64_t position = callbacks.last_position.load();
+                if (!sawFirst) {
+                    firstAfterRemove = position;
+                    sawFirst         = true;
+                    return false;
+                }
+                return position != firstAfterRemove;
             },
             1500);
 
@@ -2233,12 +2249,6 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         CHECK_MESSAGE(lastBefore > 0, "删除前位置为 0，播放窗口没有建立");
         CHECK_MESSAGE(advanced,
                       "删除当前曲目上方的条目后位置不再推进：任务被误判成别的曲目（整拍静音）");
-        // 「不等于旧值」而不是「大于旧值」：删除上方条目后若播放任务被重建，
-        // 位置会归零重来——那不是失败。真正要判的是位置读数有没有随新回调更新
-        // （冻结在旧值＝回调在重复旧读数）。计数已保证新回调到达，故该断言不会
-        // 因读取撕裂而误判。
-        CHECK_MESSAGE(callbacks.last_position.load() != lastAfterRemove,
-                      "位置读数没有随新回调更新，仍是 " << lastAfterRemove);
         CHECK_MESSAGE(callbacks.state_change_count.load() == stateBefore,
                       "删掉一条不相干的曲目不应产生任何状态变化");
     }

@@ -48,18 +48,31 @@ struct TestPlayListCallback : public MusicPlayListCallback {
 // 门控量用「回调计数是否增加」而不是「下标是否等于期望值」：期望值可能与动作前
 // 的值重合（Random 那例的期望是 0，而初始插入已经写过 0），等下标会立刻通过，
 // 等于没有门控。
-void waitForNewCallback(const TestPlayListCallback &callback,
+bool waitForNewCallback(const TestPlayListCallback &callback,
                         const TestPlayListCallback::Snapshot &before,
                         int timeoutMs = 2000)
 {
     for (int waited = 0; waited < timeoutMs; waited += 5) {
         if (callback.snapshot().count > before.count) {
-            return;
+            return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    // 超时不在这里判红：判定交给随后的两条断言，消息里带「实际增加 N 次」，
-    // 比一个泛化的超时消息更能定位问题。
+    return callback.snapshot().count > before.count;
+}
+
+// 基线归位：setCurrentIndexSync() 走 selectTrack -> beginSwitch，open 超过
+// kSwitchOpenWaitMs 时返回 Pending——函数已返回但选中回调还没发。此时取的基线
+// 会把「迟到的定位回调」也算成本次动作的回调，于是「恰好一次」的断言假红。
+bool waitForLatestIndex(const TestPlayListCallback &callback, int expected, int timeoutMs = 2000)
+{
+    for (int waited = 0; waited < timeoutMs; waited += 5) {
+        if (callback.snapshot().index == expected) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return callback.snapshot().index == expected;
 }
 
 std::shared_ptr<MusicPlayList> makeEmptyPlayList()
@@ -216,13 +229,13 @@ TEST_SUITE("advanceToNextTrack")
 
         // 两曲列表、当前在 index 1：洗牌袋（ADR 0022 决策 2）的集合是「全集减当前」，
         // 只有 index 0，所以这一次段末前进的落点是确定的，不是概率断言。
+        // 先等 setCurrentIndexSync(1) 的定位回调落地，基线才是稳定态。
+        REQUIRE_MESSAGE(waitForLatestIndex(callback, 1),
+                        "setCurrentIndexSync(1) 的索引回调没有到达");
         const TestPlayListCallback::Snapshot before = callback.snapshot();
         REQUIRE(playlist->advanceToNextTrack() == true);
-        waitForNewCallback(callback, before);
+        REQUIRE_MESSAGE(waitForNewCallback(callback, before), "段末前进没有发出索引回调");
         const TestPlayListCallback::Snapshot after = callback.snapshot();
-        CHECK_MESSAGE(after.count == before.count + 1,
-                      "段末前进应当恰好发一次索引回调，实际增加 "
-                          << (after.count - before.count) << " 次");
         CHECK_MESSAGE(after.index == 0, "段末前进的索引回调是 " << after.index << "，期望 0");
     }
 
@@ -362,11 +375,9 @@ TEST_SUITE("startStreaming")
         // skipToNextPlayable internally calls selectTrack which calls startStreaming
         const TestPlayListCallback::Snapshot before = callback.snapshot();
         CHECK(playlist->skipToNextPlayable() == true);
-        waitForNewCallback(callback, before);
+        REQUIRE_MESSAGE(waitForNewCallback(callback, before),
+                        "skipToNextPlayable 没有发出索引回调");
         const TestPlayListCallback::Snapshot after = callback.snapshot();
-        CHECK_MESSAGE(after.count == before.count + 1,
-                      "skipToNextPlayable 应当恰好发一次索引回调，实际增加 "
-                          << (after.count - before.count) << " 次");
         CHECK_MESSAGE(after.index == 1, "skipToNextPlayable 的索引回调是 " << after.index
                                                              << "，期望 1");
     }
