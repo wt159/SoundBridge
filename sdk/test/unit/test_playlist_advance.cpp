@@ -1,4 +1,5 @@
-#include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWav.hpp"
+#include "../fixtures/TempMediaDir.hpp"
 #include <MusicPlayList.h>
 #include <doctest/doctest.h>
 #include <chrono>
@@ -153,12 +154,12 @@ TEST_SUITE("advanceToNextTrack")
 {
     TEST_CASE("CurrentItemOnce returns false")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedTwoTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedTwoTrackPlayList(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::CurrentItemOnce);
 
         CHECK(playlist->advanceToNextTrack() == false);
@@ -166,12 +167,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("CurrentItemInLoop returns true and stays on same track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedTwoTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedTwoTrackPlayList(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::CurrentItemInLoop);
 
         CHECK(playlist->advanceToNextTrack() == true);
@@ -179,12 +180,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("Sequential returns false at end")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedTwoTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedTwoTrackPlayList(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
 
         CHECK(playlist->advanceToNextTrack() == false);
@@ -192,12 +193,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("Sequential returns true when not at end")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedThreeTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedThreeTrackPlayList(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
         playlist->setCurrentIndexSync(0); // Start at first track
 
@@ -206,12 +207,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("Loop wraps to first track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedTwoTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedTwoTrackPlayList(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::Loop);
 
         CHECK(playlist->advanceToNextTrack() == true);
@@ -219,12 +220,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("Random selects different track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedTwoTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedTwoTrackPlayList(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::Random);
 
         // 两曲列表、当前在 index 1：洗牌袋（ADR 0022 决策 2）的集合是「全集减当前」，
@@ -247,12 +248,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("Single track Sequential returns false")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithOneTrack(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePlayListWithOneTrack(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
 
         CHECK(playlist->advanceToNextTrack() == false);
@@ -260,12 +261,12 @@ TEST_SUITE("advanceToNextTrack")
 
     TEST_CASE("Single track Loop returns true")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithOneTrack(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePlayListWithOneTrack(callback, track);
         playlist->setPlaybackMode(MusicPlaybackMode::Loop);
 
         CHECK(playlist->advanceToNextTrack() == true);
@@ -282,12 +283,12 @@ TEST_SUITE("skipToNextPlayable")
 
     TEST_CASE("does not retry the only track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithOneTrack(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePlayListWithOneTrack(callback, track);
 
         // 只有一曲时没有「下一首」：绕回自己就是同一曲重试第二次（规格 8.2 / 实现清单 21）
         CHECK(playlist->skipToNextPlayable() == false);
@@ -295,27 +296,27 @@ TEST_SUITE("skipToNextPlayable")
 
     TEST_CASE("returns true with multiple tracks")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
         auto playlist = makePlayListWithTracks(callback,
-                                               { fixture.mediaPath("music.wav"),
-                                                 fixture.mediaPath("music.wav"),
-                                                 fixture.mediaPath("music.wav") });
+                                               { track,
+                                                 track,
+                                                 track });
 
         CHECK(playlist->skipToNextPlayable() == true);
     }
 
     TEST_CASE("wraps around at end")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePositionedThreeTrackPlayList(callback, fixture.mediaPath("music.wav"));
+        auto playlist = makePositionedThreeTrackPlayList(callback, track);
 
         CHECK(playlist->skipToNextPlayable() == true);
     }
@@ -325,13 +326,13 @@ TEST_SUITE("selectTrack")
 {
     TEST_CASE("setCurrentIndexSync selects valid track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
         auto playlist = makePlayListWithTracks(
-            callback, { fixture.mediaPath("music.wav"), fixture.mediaPath("music.wav") });
+            callback, { track, track });
 
         CHECK(playlist->setCurrentIndexSync(0) == true);
         CHECK(playlist->setCurrentIndexSync(1) == true);
@@ -339,13 +340,13 @@ TEST_SUITE("selectTrack")
 
     TEST_CASE("setCurrentIndexSync rejects invalid index")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
         auto playlist = makePlayListWithTracks(
-            callback, { fixture.mediaPath("music.wav"), fixture.mediaPath("music.wav") });
+            callback, { track, track });
 
         CHECK(playlist->setCurrentIndexSync(-1) == false);
         CHECK(playlist->setCurrentIndexSync(2) == false);
@@ -363,13 +364,13 @@ TEST_SUITE("startStreaming")
 {
     TEST_CASE("skipToNextPlayable triggers streaming on valid track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
         auto playlist = makePlayListWithTracks(
-            callback, { fixture.mediaPath("music.wav"), fixture.mediaPath("music.wav") });
+            callback, { track, track });
         REQUIRE(playlist->getMusicCount() == 2);
 
         // skipToNextPlayable internally calls selectTrack which calls startStreaming
@@ -384,13 +385,13 @@ TEST_SUITE("startStreaming")
 
     TEST_CASE("nextSync triggers streaming on next track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
         auto playlist = makePlayListWithTracks(
-            callback, { fixture.mediaPath("music.wav"), fixture.mediaPath("music.wav") });
+            callback, { track, track });
         playlist->setCurrentIndexSync(0);
 
         // nextSync internally triggers streaming
@@ -399,13 +400,13 @@ TEST_SUITE("startStreaming")
 
     TEST_CASE("previousSync triggers streaming on previous track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav"))
-            return;
+        TempMediaDir temp("advance");
+        const std::string track = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
         auto playlist = makePlayListWithTracks(
-            callback, { fixture.mediaPath("music.wav"), fixture.mediaPath("music.wav") });
+            callback, { track, track });
         playlist->setCurrentIndexSync(1);
 
         // previousSync internally triggers streaming

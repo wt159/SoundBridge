@@ -12,7 +12,7 @@
 
 - `master @ 7912e9aaf`，2026-11-29。
 - 30 个 doctest 文件 / 670 用例 / 3100+ 断言 / 15 个 ctest 目标。体量数字来自 2026-11-29 的只读盘点（`TEST_CASE` 与 `CHECK`/`REQUIRE` 系列宏计数），只说明规模，**不作门禁**。
-- 旧框架 `TestSdkSuite.cpp`：8 个 `test_*` 函数 / 132 处 `check()`，不进 doctest 计数（处置见 §11.8）。
+- 旧框架 `TestSdkSuite.cpp`：9 个 `test_*` 函数 / 131 处 `check()` 调用点，不进 doctest 计数（处置见 §11.8）。`grep -c "check("` 得 132，多出的 1 处是函数定义行自身。
 - 参考点：`#334` 根修（PR #337，`fc936578f`）把 mock 回调的发布序改为「锁内先入列、再写标量与计数」，并以 `test_mock_publish_order.cpp`（10 例）把该窗口变成可判。
 
 ### 1.2 五个家族
@@ -408,7 +408,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 5. **把覆盖率目标写进本规格 / 调高门禁**：门禁只防腰斩（§7.3）。
 6. **在 `AudioDevice::write` 加 null 守卫**：改生产行为，超出本图约束；#8 改为诚实的「未 open 时返回 −1」。
 7. **把 `docs/research/*` 当登记册**：时点快照会腐烂；登记册在 §4.4。
-8. **本图内迁移 `TestSdkSuite`**：7 个测试函数 / 130 处 `check()` 已由 5 个 legacy 目标与 `sdk_media_smoke` 覆盖同一面（#367 已把从未注册的 `extractor_iso` 接上，断言目标数仍为 15）；迁移是计数口径重构，不是判据补齐。
+8. **本图内迁移 `TestSdkSuite`**：7 个测试函数 / 130 处 `check()`（不含 `init_logger` 的 1 处，全文件 131 处见 §1）已由 5 个 legacy 目标与 `sdk_media_smoke` 覆盖同一面（#367 已把从未注册的 `extractor_iso` 接上，断言目标数仍为 15）；迁移是计数口径重构，不是判据补齐。
 
 ## 12. 文档接缝与更正
 
@@ -418,3 +418,33 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | `sdk/test/AGENTS.md:31-46` | 仍在教 `if (fixture.exists(...))` 写法，是裸 return 的温床 | E-B1 改成 `skipCase` 模板 |
 | `sdk/test/AGENTS.md:32` | 「所有测试必须使用 `RealMediaFixture`」与合成素材先例（`SyntheticWav` / `TempMediaDir`）冲突 | E-B1 改为「真实素材用 `RealMediaFixture`；合成素材用 `TempMediaDir` / `SyntheticWav`」 |
 | `doc/test_coverage_design.md:47-56` | 66.3 → 75.5% 表口径不明，与同文件 33.17% 表互斥 | E-F1 标「勿引用」 |
+
+## 13. 落地索引
+
+**本节是执行票状态的唯一真源。** 正文里「待建」「未落地」之类的字样只描述规格成文时的状态，
+不逐行回填；要判断某票落没落地，只看这张表。
+
+| 票 | 内容 | 状态 | 落地 |
+|---|---|---|---|
+| E-A1（#350） | S1–S5 改造 | 已落地 | PR #363 |
+| E-B1（#351） | `SkipGuard.hpp` + `test_player_integration.cpp` 迁移 | 已落地 | PR #362 |
+| E-B2（#352） | 批 1（32 处）合成素材 | 已落地 | PR #370 |
+| E-B3（#360） | 批 2（22 处）合成素材 | 未开始 | — |
+| E-B4（#361） | 批 3（81 处）改 `skipCase` | 未开始 | — |
+| E-B5（#353） | 批 4（6 处）登记 + `skipCase` | 已落地 | PR #365 |
+| E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 未开始 | — |
+| E-C1（#355） | 设备生命周期 12 例改造 | 已落地 | PR #364 |
+| E-C2（#356） | `IAudioDevice.h` / ADR 0011 注释修正 | 已落地 | PR #366 |
+| E-D1（#357） | 三个零痕迹文件补变异取证 | 未开始 | — |
+| E-F1（#358） | §7.2 旧记载 + CMake 注释 | 已落地 | PR #362 |
+| E-G1（#359） | `TestSdkSuite` 迁移评估 | 已落地 | PR #366 |
+
+图外追加（不在 §10 清单里，执行过程中发现后另开）：
+
+| 票 | 内容 | 状态 | 落地 |
+|---|---|---|---|
+| #367 | `sdk_all_tests` → `sdk_extractor_iso_tests`（去重复、接漏跑） | 已落地 | PR #368 |
+| #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 未开始 | — |
+
+还能立即开始的四票：**E-B3**（批 2）、**E-B6**、**E-D1**、**#369**——它们的前置 E-B2 / E-B5 /
+E-A1 都已落地。**E-B4**（批 3）仍被 E-B3 阻塞。

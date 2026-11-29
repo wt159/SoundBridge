@@ -2,7 +2,8 @@
 // 袋归 MusicPlayList 实例所有，观测面是 randomBagBuiltForTest() / randomBagForTest()
 // 三态（未建 / 剩余 k 条保序 / 已空）；洗牌注入器只在本 TU 设、由 ScopedShuffle 析构
 // 复位为 nullptr（真默认 std::shuffle，不是恒等空 lambda）。
-#include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWav.hpp"
+#include "../fixtures/TempMediaDir.hpp"
 #include <MusicPlayList.h>
 #include <cstdint>
 #include <doctest/doctest.h>
@@ -124,11 +125,9 @@ TEST_SUITE("randomShuffleBag")
     // 只有 (9)!/9^9 ≈ 0.094%。
     TEST_CASE("random bag visits every other track once before repeating")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -156,11 +155,9 @@ TEST_SUITE("randomShuffleBag")
     // 必然变红：每次前进都重洗会让余量回到 8 而不是一路降到 0。
     TEST_CASE("random bag shrinks by one on each advance")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -183,11 +180,9 @@ TEST_SUITE("randomShuffleBag")
     // J3：建袋内容 = 全集减当前，且首次前进落点是袋首。
     TEST_CASE("random bag excludes the current track at build time")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -223,11 +218,9 @@ TEST_SUITE("randomShuffleBag")
     // J4：删除按 uid 剔除，其余保序，「下一条待取」不前移。
     TEST_CASE("removing a track drops its uid and keeps the rest in order")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -260,11 +253,9 @@ TEST_SUITE("randomShuffleBag")
     // J5：进 Random、显式导航都不建袋（决策 1）。
     TEST_CASE("entering random, next and previous do not build the bag")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -289,11 +280,9 @@ TEST_SUITE("randomShuffleBag")
     // J5b：切出 Random 即丢弃（决策 5），切回视为新一轮——仍为「未建」。
     TEST_CASE("leaving random discards the bag")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -315,11 +304,9 @@ TEST_SUITE("randomShuffleBag")
     // J6：快照制（决策 8）——本轮新增不尾追，下一次重洗才纳入。
     TEST_CASE("tracks added mid-round join only after the next reshuffle")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -362,11 +349,9 @@ TEST_SUITE("randomShuffleBag")
     // J7：删除当前曲目后的补位从袋取（决策 9；S2「补位复用袋」）。
     TEST_CASE("seat replacement after removing the current track comes from the bag")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -406,11 +391,9 @@ TEST_SUITE("randomShuffleBag")
     // J8：自动跳过在 Random 下取袋首，不是顺序环（决策 11 / D4）。
     TEST_CASE("auto skip under random takes the bag head, not the sequential ring")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -442,11 +425,9 @@ TEST_SUITE("randomShuffleBag")
     // J9：失败条目取到即跳过并消耗（决策 10），袋空即止，本轮不再出现。
     TEST_CASE("a failed track is skipped and consumed for the rest of the round")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -488,11 +469,9 @@ TEST_SUITE("randomShuffleBag")
     //（同 J5b）。
     TEST_CASE("bag builds once, reshuffles on empty, rebuilds after re-entry")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
@@ -529,11 +508,9 @@ TEST_SUITE("randomShuffleBag")
     // J11：单条列表的显式退化（决策 13 / S6）——重播该条并返回 true。
     TEST_CASE("single track random advance replays the track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
-        const std::string path = fixture.mediaPath("music.wav");
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist
