@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
 #include "../mocks/AudioDeviceDouble.hpp"
@@ -75,36 +76,7 @@ bool waitForSteadyPositionRate(MockMusicPlayerListener &listener, int timeoutMs)
     return false;
 }
 
-// ---- 显式跳过（issue #72「顺带清理」）------------------------------------------
-// 素材缺失 / 设备打不开时，用例必须走这条路径：本地打印原因并计入 skipped，CI 里
-// 直接判失败。以前用裸 return 当通过，绿色用例里藏着一批什么都没验证的路径。
-int g_skipped = 0;
-
-bool ciStrict()
-{
-    const char *ci = std::getenv("CI");
-    return ci != nullptr && (std::strcmp(ci, "true") == 0 || std::strcmp(ci, "1") == 0);
-}
-
-void printSkipSummary()
-{
-    std::printf("skipped=%d\n", g_skipped);
-}
-
-struct SkipSummaryRegistrar {
-    SkipSummaryRegistrar() { std::atexit(printSkipSummary); }
-};
-
-SkipSummaryRegistrar g_skipSummaryRegistrar;
-
-void skipCase(const char *reason)
-{
-    std::printf("SKIP: %s\n", reason);
-    ++g_skipped;
-    if (ciStrict()) {
-        FAIL_CHECK("skip not allowed in CI: " << reason);
-    }
-}
+// 显式跳过的实现已提到 `fixtures/SkipGuard.hpp`（#351），本文件只保留调用点。
 
 std::vector<char> readAllBytes(const std::string &path)
 {

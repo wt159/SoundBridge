@@ -51,8 +51,8 @@ if (fixture.exists("music.wav")) {
 - 真实媒体路径由 `SB_MEDIA_DIR` / `SB_MEDIA_FILTER` / `SB_MEDIA_LIMIT` 控制；不要把机器本地绝对路径写死在测试里。
 - Windows 运行测试依赖 `SOUNDBRIDGE_QT_TEST_BIN_DIR`；改测试启动方式时别破坏这条注入链。
 
-## CODE COVERAGE (Linux only, 2026-04)
-当前整体 SDK 覆盖率：**33.17%**
+## CODE COVERAGE (Linux only, 2026-04-08 首测快照)
+当前整体 SDK 覆盖率：**33.17%**（2026-04-08 首测值，勿作基线；现值见 CI 的 `Lines coverage` 行）
 
 | Category | Coverage |
 |----------|----------|
