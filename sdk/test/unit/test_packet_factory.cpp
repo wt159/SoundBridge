@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <ExtractorFactory.h>
@@ -196,8 +197,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("music-ape.ape");
+        // real-media: ape
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -247,8 +249,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("小镇姑娘-陶喆.flac");
+        // real-media: flac
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -331,8 +334,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("小镇姑娘-陶喆.128.mp3");
+        // real-media: mp3
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -408,8 +412,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("music-mkv.mkv");
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -488,8 +493,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("WavinFlag.aac");
+        // real-media: aac
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -556,8 +562,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("Ringtones-耳聆网.ogg");
+        // real-media: ogg
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -602,8 +609,9 @@ TEST_SUITE("PacketFactory")
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].name);
             INFO(name);
+            // real-media: aiff
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 

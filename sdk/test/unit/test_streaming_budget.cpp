@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
@@ -265,8 +266,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("instruments are readable on the playback path for short and long tracks")
     {
         RealMediaFixture fixture;
+        // real-media: ogg/wma
         if (!fixture.exists(kShortOgg) || !fixture.exists(kLongWma)) {
-            std::printf("[SKIP] %s / %s (素材未随仓库下发)\n", kShortOgg, kLongWma);
+            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发").c_str());
             return;
         }
 
@@ -486,8 +488,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("flac stays inside the held bytes cap and decodes in parallel with delivery")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists(kFlac)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kFlac);
+            skipCase((std::string("real-media: ") + kFlac + " 未随仓库下发").c_str());
             return;
         }
 
@@ -525,8 +528,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("whole view supply is red under both criteria")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists(kFlac)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kFlac);
+            skipCase((std::string("real-media: ") + kFlac + " 未随仓库下发").c_str());
             return;
         }
 
@@ -570,8 +574,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.flac";
+        // real-media: flac
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -611,8 +616,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.128.mp3";
+        // real-media: mp3
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -661,8 +667,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "WavinFlag.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -711,8 +718,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("ogg vorbis plays to end without a page table")
     {
         RealMediaFixture fixture;
+        // real-media: ogg
         if (!fixture.exists(kShortOgg)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kShortOgg);
+            skipCase((std::string("real-media: ") + kShortOgg + " 未随仓库下发").c_str());
             return;
         }
 
@@ -750,8 +758,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "48000_fltp_1.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -789,8 +798,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -848,8 +858,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -876,8 +887,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -903,8 +915,9 @@ TEST_SUITE("StreamingBudget")
 
     TEST_CASE("silence fill counter only covers the silence windows")    {
         RealMediaFixture fixture;
+        // real-media: ogg
         if (!fixture.exists(kShortOgg)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kShortOgg);
+            skipCase((std::string("real-media: ") + kShortOgg + " 未随仓库下发").c_str());
             return;
         }
 
@@ -936,8 +949,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("instrument readings are reproducible across two runs")
     {
         RealMediaFixture fixture;
+        // real-media: ogg/wma
         if (!fixture.exists(kShortOgg) || !fixture.exists(kLongWma)) {
-            std::printf("[SKIP] %s / %s (素材未随仓库下发)\n", kShortOgg, kLongWma);
+            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发").c_str());
             return;
         }
 
@@ -1008,8 +1022,9 @@ TEST_SUITE("StreamingBudget")
         for (size_t i = 0; i < kPcmCaseCount; ++i) {
             const std::string name(kPcmCases[i].name);
             INFO(name);
+            // real-media: aiff
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1141,8 +1156,9 @@ TEST_SUITE("StreamingBudget")
         for (size_t i = 0; i < kPcmCaseCount; ++i) {
             const std::string name(kPcmCases[i].name);
             INFO(name);
+            // real-media: multi
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1219,8 +1235,9 @@ TEST_SUITE("StreamingBudget")
         for (size_t i = 0; i < sizeof(raCases) / sizeof(raCases[0]); ++i) {
             const std::string name(raCases[i].name);
             INFO(name);
+            // real-media: multi
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1300,8 +1317,9 @@ TEST_SUITE("StreamingBudget")
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].name);
             INFO(name);
+            // real-media: wav
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1350,8 +1368,9 @@ TEST_SUITE("StreamingBudget")
         {
             const std::string fileName(name);
             INFO(fileName);
+            // real-media: multi
             if (!fixture.exists(fileName)) {
-                MESSAGE("[SKIP] " << fileName << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + fileName + " 未随仓库下发").c_str());
                 return;
             }
 

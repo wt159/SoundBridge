@@ -1,4 +1,6 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
+#include <string>
 #include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
@@ -325,7 +327,9 @@ TEST_CASE("canDecode returns false when not started")
 TEST_CASE("canDecode returns true when started")
 {
     RealMediaFixture fixture;
+    // real-media: flac
     if (!fixture.exists("小镇姑娘-陶喆.flac")) {
+        skipCase("real-media: 小镇姑娘-陶喆.flac 未随仓库下发");
         return;
     }
 
@@ -470,7 +474,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("AudioStreamDecoder drains ASF checked-in media without ERROR")
     {
         RealMediaFixture fixture;
+        // real-media: asf
         if (!fixture.exists("萨克斯机.asf")) {
+            skipCase("real-media: 萨克斯机.asf 未随仓库下发");
             return;
         }
 
@@ -495,7 +501,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("FLAC stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists("小镇姑娘-陶喆.flac")) {
+            skipCase("real-media: 小镇姑娘-陶喆.flac 未随仓库下发");
             return;
         }
 
@@ -520,7 +528,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("OGG stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: ogg
         if (!fixture.exists("Ringtones-耳聆网.ogg")) {
+            skipCase("real-media: Ringtones-耳聆网.ogg 未随仓库下发");
             return;
         }
 
@@ -545,7 +555,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("AIFF stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: aiff
         if (!fixture.exists("俱乐部音乐循环-Freesound.aiff")) {
+            skipCase("real-media: 俱乐部音乐循环-Freesound.aiff 未随仓库下发");
             return;
         }
 
@@ -570,7 +582,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("MP3 stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: mp3
         if (!fixture.exists("小镇姑娘-陶喆.128.mp3")) {
+            skipCase("real-media: 小镇姑娘-陶喆.128.mp3 未随仓库下发");
             return;
         }
 
@@ -595,7 +609,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("AAC stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: aac
         if (!fixture.exists("48000_fltp_1.aac")) {
+            skipCase("real-media: 48000_fltp_1.aac 未随仓库下发");
             return;
         }
 
@@ -620,7 +636,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("M4A stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: m4a
         if (!fixture.exists("摇滚乐_Freesound.m4a")) {
+            skipCase("real-media: 摇滚乐_Freesound.m4a 未随仓库下发");
             return;
         }
 
@@ -645,7 +663,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("APE stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: ape
         if (!fixture.exists("music-ape.ape")) {
+            skipCase("real-media: music-ape.ape 未随仓库下发");
             return;
         }
 
@@ -670,7 +690,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("MKV stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: mkv
         if (!fixture.exists("music-mkv.mkv")) {
+            skipCase("real-media: music-mkv.mkv 未随仓库下发");
             return;
         }
 
@@ -695,7 +717,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("WMA stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: wma
         if (!fixture.exists("十七岁-陶喆.96.wma")) {
+            skipCase("real-media: 十七岁-陶喆.96.wma 未随仓库下发");
             return;
         }
 
@@ -720,7 +744,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("AMR stream decoder completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: amr
         if (!fixture.exists("小镇姑娘-陶喆.96.amr")) {
+            skipCase("real-media: 小镇姑娘-陶喆.96.amr 未随仓库下发");
             return;
         }
 
@@ -745,7 +771,9 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     TEST_CASE("stream decoder with resampling completes to EOS")
     {
         RealMediaFixture fixture;
+        // real-media: aac
         if (!fixture.exists("48000_fltp_1.aac")) {
+            skipCase("real-media: 48000_fltp_1.aac 未随仓库下发");
             return;
         }
 
