@@ -11,7 +11,7 @@
 ### 1.1 基线
 
 - `master @ 7912e9aaf`，2026-11-29。
-- 30 个 doctest 文件 / 670 用例 / 3105 断言 / 15 个 ctest 目标。
+- 30 个 doctest 文件 / 670 用例 / 3100+ 断言 / 15 个 ctest 目标。体量数字来自 2026-11-29 的只读盘点（`TEST_CASE` 与 `CHECK`/`REQUIRE` 系列宏计数），只说明规模，**不作门禁**。
 - 旧框架 `TestSdkSuite.cpp`：8 个 `test_*` 函数 / 132 处 `check()`，不进 doctest 计数（处置见 §11.8）。
 - 参考点：`#334` 根修（PR #337，`fc936578f`）把 mock 回调的发布序改为「锁内先入列、再写标量与计数」，并以 `test_mock_publish_order.cpp`（10 例）把该窗口变成可判。
 
@@ -92,6 +92,8 @@
 
 要动这 6 处必须先出新证据推翻上表；**不接受**「看起来像跨源」重审。
 
+> 附注：`test_player_integration.cpp:2236-2244` 的 `==` 等值门控若一次到达 2 会超时（`docs/research/cross-source-residual-facts.md:27`），这是**门控写法**问题、不是跨源问题。本规格不授权改它；触碰该文件时按 A-T1 顺手改为 `>=`，并计入 §8.3。
+
 ### 3.4 落点与评审
 
 - 正文唯一落点：本章。
@@ -124,31 +126,31 @@ inline int  skippedCount();
 
 | 编号 | 规则 |
 |---|---|
-| **B-2 自造优先** | 新增用例一律用 `SyntheticWav.hpp` / `TempMediaDir.hpp` / `PatternPcmExtractor`；**禁止新增** `if (!fixture.exists(...)) return;`。 |
+| **B-2 自造优先** | 新增用例**默认**用 `SyntheticWav.hpp` / `TempMediaDir.hpp` / `PatternPcmExtractor`；**禁止新增** `if (!fixture.exists(...)) return;`。确需真实容器的走 B-3。 |
 | **B-3 真实容器** | 确需真实容器的，必须 `skipCase` + 注释 `// real-media: <format>`；不得裸 `return`。 |
-| **B-4 环境登记** | 不可自造者必须 `skipCase` + 注释 `// env-dep: B-<n>`，并在 §4.4 登记。判定由测试 owner 在新增 / 改造时做，规格评审按表核对；`docs/research/*` 只作时点快照，**不作登记册**。 |
+| **B-4 环境登记** | 不可自造者必须 `skipCase` + 注释 `// env-dep: ENV-<n>`，并在 §4.4 登记。判定由测试 owner 在新增 / 改造时做，规格评审按表核对；`docs/research/*` 只作时点快照，**不作登记册**。 |
 
 ### 4.3 存量分批
 
-141 处「守卫 + 静默返回」= B1 32 + B2 22 + B3 81 + B4 6。另 1 处（`test_playback_lifecycle.cpp:475`）已在 `FAIL_CHECK` 之后，不计。
+141 处「守卫 + 静默返回」= 批 1（32）+ 批 2（22）+ 批 3（81）+ 批 4（6）。另 1 处（`test_playback_lifecycle.cpp:475`）已在 `FAIL_CHECK` 之后，不计。
 
 | 批次 | 处数 | 文件（处数） | 动作 |
 |---|---:|---|---|
-| **B1** | 32 | `test_playlist_advance` 16 / `test_random_bag` 12 / `test_playback_lifecycle` 3 / `test_player` 1 | 换合成 wav（`makeToneWavBytes`），零风险 |
-| **B2** | 22 | `test_bad_input` 13 / `test_stream_decoder` 6 / `test_streaming_budget` 2 / `test_extractor_isolated` 1 | 改 `TempMediaDir` + 合成 WAV |
-| **B3** | 81 | 真实容器（ape/flac/mp3/ogg/aac/m4a/asf/wma/amr/aiff/mkv） | 改 `skipCase`；`music/` 已入库 21 文件，预期不跳 |
-| **B4** | 6 | 见 §4.4 | `skipCase` + 登记 |
+| **批 1** | 32 | `test_playlist_advance` 16 / `test_random_bag` 12 / `test_playback_lifecycle` 3 / `test_player` 1 | 换合成 wav（`makeToneWavBytes`），零风险 |
+| **批 2** | 22 | `test_bad_input` 13 / `test_stream_decoder` 6 / `test_streaming_budget` 2 / `test_extractor_isolated` 1 | 改 `TempMediaDir` + 合成 WAV |
+| **批 3** | 81 | 真实容器（ape/flac/mp3/ogg/aac/m4a/asf/wma/amr/aiff/mkv） | 改 `skipCase`；`music/` 已入库 21 文件，预期不跳 |
+| **批 4** | 6 | 见 §4.4 | `skipCase` + 登记 |
 
 ### 4.4 环境能力登记册
 
 | 编号 | 位置 | 能力 | 能否消除 | 处置 |
 |---|---|---|---|---|
-| **B-1** | `test_audio_device_lifecycle.cpp:52` | 真实音频设备 | 否（CI 用 `SDL_AUDIODRIVER=dummy`） | `skipCase` + 弱判（§5） |
-| **B-2** | `test_audio_device_lifecycle.cpp:62` | 真实音频设备 | 否 | 同上 |
-| **B-3** | `test_audio_device_lifecycle.cpp:112` | 真实音频设备 | 否 | 同上 |
-| **B-4** | `test_bad_input.cpp:989` | 真实音频设备 | 否 | `skipCase` |
-| **B-5** | `test_audio_common.cpp:60` | CWD=`sdk/test` + 签入的 `./1-44100_s16le_2.pcm` | 可（改 `TempMediaDir`） | 先 `skipCase`，执行票改自造 |
-| **B-6** | `test_audio_common.cpp:123` | CWD=`sdk/test` + 签入的 `./6-48000_fltp_1.aac` | 待评估（需 AAC 合成能力） | 先 `skipCase`，执行票评估 |
+| **ENV-1** | `test_audio_device_lifecycle.cpp:52` | 真实音频设备 | 否（CI 用 `SDL_AUDIODRIVER=dummy`） | `skipCase` + 弱判（§5） |
+| **ENV-2** | `test_audio_device_lifecycle.cpp:62` | 真实音频设备 | 否 | 同上 |
+| **ENV-3** | `test_audio_device_lifecycle.cpp:112` | 真实音频设备 | 否 | 同上 |
+| **ENV-4** | `test_bad_input.cpp:989` | 真实音频设备 | 否 | `skipCase` |
+| **ENV-5** | `test_audio_common.cpp:60` | CWD=`sdk/test` + 签入的 `./1-44100_s16le_2.pcm` | 可（改 `TempMediaDir`） | 先 `skipCase`，执行票改自造 |
+| **ENV-6** | `test_audio_common.cpp:123` | CWD=`sdk/test` + 签入的 `./6-48000_fltp_1.aac` | 待评估（需 AAC 合成能力） | 先 `skipCase`，执行票评估 |
 
 ### 4.5 阶段门
 
@@ -212,7 +214,7 @@ inline int  skippedCount();
 |---|---|---|
 | #4 `close without open`、#6 `stop without start` | 公开包装恒返回 0（`AudioDevice.cpp:313-333`），可观测面只剩 `isOpen()` | 弱判 + `// weak:`；不计入判据强度 |
 | #8 的「open 后 NULL 写入」 | 要判需给生产加 null 守卫，超出「不改生产行为」约束；行为本身未定义 | 登记「open 后 NULL 未定义」，不设判据 |
-| §4.4 的 B-1..B-6 | CI 无真实声卡 / 特定 CWD，合成资产无法替代 | `skipCase` + 登记；CI 上若命中即红（§4.5） |
+| §4.4 的 ENV-1..ENV-6 | 当前 CI 无真实声卡 / 特定 CWD；ENV-5、ENV-6 可消除，消除后移出清单 | `skipCase` + 登记；CI 上若命中即红（§4.5） |
 | §1.3 的 E 家族 | #94 / #104 已有永久裁决 | 规格外，不重开 |
 
 「永久不判」不等于「静默通过」：除 E 家族外，上述各项都必须走 §4.1 的 `skipCase`，在 CI 上可审计。
@@ -231,7 +233,7 @@ inline int  skippedCount();
 
 **工具化否决**：仓内无适配 MinGW GCC + Qt5.14.2 的 C++ 变异框架（Mull 走 LLVM IR）；670 例 × 1 变异按 77 s/轮估算，全量一轮的人工成本以周计。
 
-判据表**不预填空行**：执行票在落点（新增 / 改造用例）时按上述列形回填；本规格只钉列形与记录义务。
+判据表**不预填空行**：执行票在落点时回填到**该功能所属规格**的判据表（如 `doc/buffering-switching-spec.md` §7.1）；本规格只钉列形与记录义务，不另立总表。
 
 ### 6.2 适用范围（D-2）
 
@@ -267,18 +269,25 @@ inline int  skippedCount();
 
 - 唯一真源：`scripts/coverage/run_linux.sh:17`（`MIN_PERCENT` 默认 33）+ `sdk/test/CMakeLists.txt:309`（`SB_COVERAGE_MIN_PERCENT=33`）。**两处必须同时改**，否则 CMake 传入值覆盖脚本默认值。
 - 文档一律写「阈值见这两处」，**不复制数字**。
-- 实测值不进文档常驻（两周内就从 77.6 变 79.7）；若必须写，格式固定 `run <id>@<sha> = X%（N 行）`。
+- 实测值不进文档常驻（两周内就从 77.6 变 79.7）；若必须写，格式固定 `run <id>@<sha> = X%（N 行）`。**唯一例外**是 §7.2 的表：它是 2026-11-29 的裁决证据，随规格归档，不作基线。
 
 ### 7.2 数字处置（F-2）
 
 | 数字 | 出处 | 统计范围 | 处置 |
 |---|---|---|---|
 | **33%** | `run_linux.sh:17`；`sdk/test/CMakeLists.txt:309` | 行覆盖门禁 | **真源，维持** |
-| **35%** | `doc/test_coverage_design.md:5/45/183`；`doc/testing_arch_design.md:136/247` | 旧门禁 | **过期**（`35476f5ee`，2026-04-12 起为 33%）→ 改写或标过期 |
+| **35%** | `doc/test_coverage_design.md:5/45/183`；`doc/testing_arch_design.md:136/252` | 旧门禁 | **过期**（`35476f5ee`，2026-04-12 起为 33%）→ `test_coverage_design` 改写；`testing_arch_design` 标过期（正文不重写） |
 | **33.17%** | `sdk/test/AGENTS.md:55`；`doc/test_coverage_design.md:45`；`doc/testing_arch_design.md:15/123/136` | 2026-04-08 首测 | **过期** → 加时点标注 |
 | **77.6%** | `AGENTS.md:126` | run `43059521478` attempt 2，5691 / 7334 行，2026-11-11 | 数字真、时点过期 → 保留但改写为日志原文并补分母与时点 |
-| **79.7%** | run `46172946103` @ `7912e9aaf` | 7136 / 8955 行，2026-11-28 | **现值**，不常驻文档 |
+| **79.7%** | run `46172946103` @ `7912e9aaf` | 7136 / 8955 行，2026-11-28 | **时点证据**（本表的评审时点，不常驻、不作基线） |
 | **66.3 → 75.5%** | `doc/test_coverage_design.md:47-56` | 口径不明（与同文件 33.17% 表互斥） | **标「口径不明，勿引用」** |
+
+逐文件动作（E-F1）：
+
+- `doc/test_coverage_design.md`：`:5` / `:45` 的 35% 改写为 33% 或「阈值见脚本」；`:183` **保留历史条目**并补「已于 `35476f5ee` 降为 33」；`:47-56` 标「口径不明，勿引用」。
+- `doc/testing_arch_design.md`：`:15` / `:123` / `:136` / `:252` **标过期**「2026-04 快照，现值见 CI」，正文不重写。
+- `sdk/test/AGENTS.md`：`:55` 改为「2026-04-08 首测 33.17%（现值见 CI）」，分类表加同一时点标注。
+- 根 `AGENTS.md`：`:126` 保留（flake 留痕），句式改为日志原文 `Lines coverage : 77.6%` 并补 `(5691/7334, 2026-11-11)`；`:87` **不动**。
 
 统计范围（供复核）：`ctest -R sdk_` 跑 15 个目标 → `lcov --capture` → 白名单 `sdk/**.cpp`，排除 `sdk/test/` 与 `sdk/3rdparty/`，只算行覆盖（`branch_coverage=0`）；当前 46 个 CU / 8955 可执行行，`Removed 401 files`。
 
@@ -299,7 +308,7 @@ inline int  skippedCount();
 1. 五个家族各有一句裁决（§3–§7 首段），且裁决互不矛盾。
 2. 每条可执行条款有唯一 ID（`A-T1..T4` / `B-1..B-4` / `C-1..C-3` / `D-1..D-4` / `F-1..F-4`），并在 §8.2 有落点（现有用例或执行票号）。
 3. §8.3 列出未补齐项，每项有**理由**与**未来条件**。
-4. 本规格引用的每个数字能指到源码行或 run id。
+4. 本规格引用的每个覆盖率数字与每个 `文件:行` 引用都能指到源码或 run id；体量类数字标盘点口径、不作门禁。
 5. 既有四份规格**零改写**；只允许 §9.2 的一条插入。
 
 ### 8.2 条款 → 落点映射
@@ -308,10 +317,10 @@ inline int  skippedCount();
 |---|---|---|
 | A-T1 | `test_player_integration.cpp:2250-2253`（S5） | 改造（E-A1） |
 | A-T2 | `PlayerMocks.hpp` 的 `indexSnapshot()`（待建）；`test_switch_pending.cpp:148` 为冻结样例（§3.3） | 待建 / 冻结 |
-| A-T3 | `test_mock_publish_order.cpp`（10 例） | 已有 |
+| A-T3 | 无存量落点；`test_mock_publish_order.cpp` 的计数用例覆盖的是 A-T1 的发布序，不是跨类互证 | 评审门 |
 | A-T4 | `test_scan_thread.cpp:417`（S2）、`test_playlist_advance.cpp:167-177`（结构性落点） | 改造 / 已有 |
 | B-1 | `sdk/test/fixtures/SkipGuard.hpp`（待建）+ 141 处调用点 | 待建（E-B1） |
-| B-2 / B-3 / B-4 | §4.3 的 B1–B4 批次 | 待建（E-B2..E-B5） |
+| B-2 / B-3 / B-4 | §4.3 的批 1–4 | 待建（E-B2..E-B6） |
 | C-1 | `test_audio_device_lifecycle.cpp` 12 例 | 改造（E-C1） |
 | C-2 | `sdk/test/mocks/AudioDeviceDouble.hpp` | 已有（复用） |
 | C-3 | 全仓新增 / 改造用例 | 评审门 |
@@ -343,6 +352,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | 81 处真实容器依赖 | 仓内无编码器，只能外部供给 | 引入编码器或 CI 注入 `SB_MEDIA_DIR` |
 | 6 处环境能力缺口 | CI 无真实声卡 / 特定 CWD | 专用 runner 或宿主自造（§4.4） |
 | 3 例弱判（#4 / #6 / #11） | 公开返回值不携带信息，可观测面只剩 `isOpen()` | 契约变更后重判（§5.5） |
+| `test_player_integration.cpp:2236-2244` 的 `==` 门控 | 属门控写法、非跨源；本图不授权改 | 触碰该文件时按 A-T1 改 `>=` |
 | 概率型判据逐例改造 | 只定原则（§6.5） | 触及 `test_random_bag` 时按原则改 |
 | 覆盖率目标值 | 属产品覆盖面决策，不是完整性问题 | 另开规格 |
 | `TestSdkSuite` 双轨 | 迁移是计数口径重构，不是判据补齐 | 出图候选（§11.8） |
@@ -375,10 +385,11 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 |---|---|---|---|
 | **E-A1** | S1–S5 改造：`indexSnapshot()`、`lastCurrentIndex` 原子化、S2 回调取样、S5 拆断言 | 无 | 每条带 §6.1 四字段 res；`test_scan_thread` 与 `test_playlist_advance` 各一次必红取证 |
 | **E-B1** | `SkipGuard.hpp` + `test_player_integration.cpp` 迁移 | 无 | 行为等价（126 处调用点语义不变），本地可打印 `skipped=N` |
-| **E-B2** | B1 32 处合成素材 | E-B1 | CI 绿，`skipped` 不增 |
-| **E-B3** | B2 22 处合成素材 | E-B2 | 同上 |
-| **E-B4** | B3 81 处改 `skipCase` | E-B3 | CI 绿；若有跳过，逐条登记 |
-| **E-B5** | B4 6 处登记 + `skipCase` | E-B1 | §4.4 表回填实际行号 |
+| **E-B2** | 批 1（32 处）合成素材 | E-B1 | CI 绿，`skipped` 不增 |
+| **E-B3** | 批 2（22 处）合成素材 | E-B2 | 同上 |
+| **E-B4** | 批 3（81 处）改 `skipCase` | E-B3 | CI 绿；若有跳过，逐条登记 |
+| **E-B5** | 批 4（6 处）登记 + `skipCase` | E-B1 | §4.4 表回填实际行号 |
+| **E-B6** | ENV-5 / ENV-6 的 CWD 依赖改为 `TempMediaDir`，评估 AAC 合成 | E-B5 | 两处不再依赖 CWD；不可行则保留登记 |
 | **E-C1** | 12 例改造 | 无 | 每例 ≥1 可红断言；#8/#9 契约修正后 res 说明方向 |
 | **E-C2** | `IAudioDevice.h` / ADR 0011 注释修正 | E-C1 | 纯注释，不改行为 |
 | **E-D1** | 三个零痕迹文件补变异取证 | E-A1 | 每文件 ≥1 条必红记录 |
@@ -407,4 +418,5 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | `ADR 0011:11` | 行号漂移到 `MusicPlayer.cpp:210` | E-C2 更正 |
 | `ADR 0011:23` | 未写「替身可直接包被测设备」 | E-C2 补一句 |
 | `sdk/test/AGENTS.md:31-46` | 仍在教 `if (fixture.exists(...))` 写法，是裸 return 的温床 | E-B1 改成 `skipCase` 模板 |
+| `sdk/test/AGENTS.md:32` | 「所有测试必须使用 `RealMediaFixture`」与合成素材先例（`SyntheticWav` / `TempMediaDir`）冲突 | E-B1 改为「真实素材用 `RealMediaFixture`；合成素材用 `TempMediaDir` / `SyntheticWav`」 |
 | `doc/test_coverage_design.md:47-56` | 66.3 → 75.5% 表口径不明，与同文件 33.17% 表互斥 | E-F1 标「勿引用」 |
