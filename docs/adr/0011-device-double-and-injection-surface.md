@@ -8,7 +8,7 @@
 
 `doc/buffering-switching-spec.md` §11 把三条设备层契约记为不可判定：`deviceWriteFailures` 在 dummy 驱动下不可构造（「永久口径」）、`AudioDeviceStartFailed` 分支不可达（`AudioDevice::start()` 恒返回 0）、切换窗口的 ring 口径峰值靠 §5.3 公式手算。
 
-三者的根因是同一个：**设备不可替换**。`MusicPlayer::Impl` 直接 `std::make_shared<AudioDevice>()`（`sdk/MusicPlayer.cpp:156`），`AudioDevice` 是具体类，仓内没有任何设备替身；`sdk/test/mocks/AudioMocks.hpp` 只 mock 了 decode/data 回调。
+三者的根因是同一个：**设备不可替换**。`MusicPlayer::Impl` 直接 `std::make_shared<AudioDevice>()`（`sdk/MusicPlayer.cpp:210`），`AudioDevice` 是具体类，仓内没有任何设备替身；`sdk/test/mocks/AudioMocks.hpp` 只 mock 了 decode/data 回调。
 
 ADR 0010 曾否决「设备后端替身」，理由是该 effort 的目的地不含写失败、「dummy 队列已够真实、替身换不来精度」。那条否决成立的前提是「替身只为提高精度」；本文件的目的是**构造不可构造的失败**，前提已变。ADR 0010 原文保留不动，其末尾附注（2026-11-21）指向本文件。
 
@@ -21,11 +21,11 @@ ADR 0010 曾否决「设备后端替身」，理由是该 effort 的目的地不
 - **接口边界**：`IAudioDevice` 覆盖 `AudioDevice` 的 11 个公开实例方法（`getDeviceList` / `getDeviceSpec` / `selectDevice` / `open` / `close` / `isOpen` / `start` / `stop` / `write` / `getQueuedBytes` / `clearQueue`）。静态测试钩子不进接口。设备枚举与选择**转发给真实设备、不模拟**——`MusicPlayer` 从不调用这两个方法，替身不承担枚举保真责任。
 - **生产路径不包转发层**：`Impl` 持 `shared_ptr<IAudioDevice>`，实际对象就是 `AudioDevice`。代价是每拍一次虚派发；收益是不引入「真实设备行为」的中间人。
 - **注入点**：遗留类 `MusicPlayer` 的实例级 `setAudioDeviceForTest(std::shared_ptr<IAudioDevice>)`，与 `queuedBytesForTest()` / `metricsForTest()` 同类出口；`play()` 前调用。**设备已 open 时拒绝**（返回 `false` + 日志、保持原指针）：无条件替换会让已 open 的真实设备无人 `close`，而同进程只允许一个输出设备，后续用例会集体失败。不进 `soundbridge::Player`。
-- **替身形态**：测试代码里的装饰器，内持 `shared_ptr<IAudioDevice>`（通常就是真实设备），默认全直通；脚本命中的调用返回 −1，`close()` 时清零。脚本生命周期跟 `close()` 走，与 `deviceWriteFailures` 按播放任务累计、`start()` 清零的口径对齐，避免用例顺序相关的假红。
+- **替身形态**：测试代码里的装饰器，内持 `shared_ptr<IAudioDevice>`（通常就是真实设备），默认全直通；脚本命中的调用返回 −1，`close()` 时清零。**替身不依赖 `MusicPlayer` 注入即可单独使用**：测试可以 `AudioDeviceDouble device(std::make_shared<AudioDevice>())` 直接对设备层断言（例如 `test_audio_device_lifecycle.cpp` 的失败形态判据），无需构造播放器。脚本生命周期跟 `close()` 走，与 `deviceWriteFailures` 按播放任务累计、`start()` 清零的口径对齐，避免用例顺序相关的假红。
 - **脚本形状**：一次性计数脚本——第 N 次调用返回 −1，其余放行。只有它能支撑「恰好 +1」的等值断言；开关式失败每拍累积、计数无上界，只能断言非零，分辨力为零。
 - **两个写入点分别覆盖**：`MusicPlayer::Impl::consumeAudioData()` 的静音分支与正常分支都调 `noteDeviceWriteFailure()`，各一条用例。静音分支的脚本条件收窄为「仅全零负载的 `write()` 失败」，素材用非零样本的 tone wav——静音填充块恒 4096 B 全零，因此失败只能落在静音分支，分支归属由脚本条件保证而不是靠旁证推断。
 - **纪律判定**：失败脚本只存在于测试代码，生产路径没有任何钩子读。消费拍经虚函数进入测试替身**不是** ADR 0010 意义上的「钩子落在消费拍」，不新增例外。ADR 0010 的例外仍只有 `FileSource::setReadDelayForTest()` 一处。
-- **`getDeviceSpec()` 是死值**：`m_devSpec` 在 `Impl` 构造时取一次（`sdk/MusicPlayer.cpp:157`）并传给 `MusicPlayList`（`sdk/MusicPlayList.cpp:21-26`），注入发生在其后；替身的返回值不进入重采样判定（`sdk/audio/decode/AudioStreamDecoder.cpp:173-180`）、`deviceSpecSupportsResample()`（`:111`）或位置换算（`:466`）。不做可配置项。
+- **`getDeviceSpec()` 是死值**：`m_devSpec` 在 `Impl` 构造时取一次（`sdk/MusicPlayer.cpp:211`）并传给 `MusicPlayList`（`sdk/MusicPlayList.cpp:21-26`），注入发生在其后；替身的返回值不进入重采样判定（`sdk/audio/decode/AudioStreamDecoder.cpp:173-180`）、`deviceSpecSupportsResample()`（`:111`）或位置换算（`:466`）。不做可配置项。
 - **静态 open 钩子退役**：`AudioDevice::setForceOpenFailureForTest(bool)`（票 #110 的「一次限定例外」）在替身落地后删除，「open 失败 → `AudioDeviceOpenFailed` → 状态」判据改用替身脚本重写。删除与重写必须在同一个 PR 内完成，不留「两端都缺」的中间态；复位责任从进程级静态移到替身析构。
 - **三条判据的断言式**：
 
