@@ -143,15 +143,14 @@ inline int  skippedCount();
 
 ### 4.4 环境能力登记册
 
-下表是**当前状态**（E-B5 落地后）。新增的不可自造依赖必须在此登记，代码注释写
-`// env-dep: ENV-<n>` 指回条目。
+下表是**当前状态**（E-B5 / E-B6 落地后）。新增的不可自造依赖必须在此登记，代码注释写
+`// env-dep: ENV-<n>` 指回条目。已消除的编号保留一行作审计痕迹，不再是活跃登记。
 
 | 编号 | 位置 | 能力 | 能否消除 | 处置 |
 |---|---|---|---|---|
 | **ENV-1..3** | — | 真实音频设备 | **已消除**（#355） | 不再跳过：改为分支断言，设备不可用时判「返回 −1 且不留半开状态」（§5.1） |
 | **ENV-4** | `test_bad_input.cpp:990` | 真实音频设备 | 否 | `skipCase("... (ENV-4)")`；CI 上命中即红（§4.5） |
-| **ENV-5** | `test_audio_common.cpp:64` | CWD=`sdk/test` + 签入的 `./1-44100_s16le_2.pcm` | 可（E-B6 改 `TempMediaDir`） | `skipCase("... (ENV-5)")`，消除后从本表移除 |
-| **ENV-6** | `test_audio_common.cpp:129` | 同上，AAC 素材 | 待评估（E-B6 评估 AAC 合成） | `skipCase("... (ENV-6)")`，评估结论回填本行 |
+| **ENV-5..6** | — | CWD=`sdk/test` + 签入的 PCM / AAC 素材 | **已消除**（#354） | ENV-5 改 `TempMediaDir` 自造 PCM；ENV-6 改为 `__FILE__` 推导的绝对路径 + `TempMediaDir` 落地，保留签入的真实 AAC 帧。**AAC 合成评估结论：不引入**——3rdparty 只分发 `avcodec-58.dll`（无 `ffmpeg.exe`），无法离线生成静态帧字节；在测试内用 avcodec 编码器造帧再交给同源 FFmpeg 解码器解属同源互证。两处均不再 `skipCase` |
 
 ### 4.5 阶段门
 
@@ -215,7 +214,7 @@ inline int  skippedCount();
 |---|---|---|
 | #4 `close without open`、#6 `stop without start` | 公开包装恒返回 0（`AudioDevice.cpp:313-333`），可观测面只剩 `isOpen()` | 弱判 + `// weak:`；不计入判据强度 |
 | #8 的「open 后 NULL 写入」 | 要判需给生产加 null 守卫，超出「不改生产行为」约束；行为本身未定义 | 登记「open 后 NULL 未定义」，不设判据 |
-| §4.4 的 ENV-4..ENV-6（ENV-1..3 已由 #355 消除） | 当前 CI 无真实声卡 / 特定 CWD；ENV-5、ENV-6 可消除，消除后移出清单 | `skipCase` + 登记；CI 上若命中即红（§4.5） |
+| §4.4 的 ENV-4（ENV-1..3 由 #355、ENV-5..6 由 #354 消除） | 当前 CI 无真实声卡 | `skipCase` + 登记；CI 上若命中即红（§4.5） |
 | §1.3 的 E 家族 | #94 / #104 已有永久裁决 | 规格外，不重开 |
 
 「永久不判」不等于「静默通过」：除 E 家族外，上述各项都必须走 §4.1 的 `skipCase`，在 CI 上可审计。
@@ -432,10 +431,10 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | E-B3（#360） | 批 2（22 处）合成素材 | 已落地 | PR #371 |
 | E-B4（#361） | 批 3（81 处）改 `skipCase` | 未开始 | — |
 | E-B5（#353） | 批 4（6 处）登记 + `skipCase` | 已落地 | PR #365 |
-| E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 未开始 | — |
+| E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 已落地 | PR #372 |
 | E-C1（#355） | 设备生命周期 12 例改造 | 已落地 | PR #364 |
 | E-C2（#356） | `IAudioDevice.h` / ADR 0011 注释修正 | 已落地 | PR #366 |
-| E-D1（#357） | 三个零痕迹文件补变异取证 | 未开始 | — |
+| E-D1（#357） | 三个零痕迹文件补变异取证 | 已落地 | PR #372 |
 | E-F1（#358） | §7.2 旧记载 + CMake 注释 | 已落地 | PR #362 |
 | E-G1（#359） | `TestSdkSuite` 迁移评估 | 已落地 | PR #366 |
 
@@ -444,7 +443,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | 票 | 内容 | 状态 | 落地 |
 |---|---|---|---|
 | #367 | `sdk_all_tests` → `sdk_extractor_iso_tests`（去重复、接漏跑） | 已落地 | PR #368 |
-| #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 未开始 | — |
+| #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 已落地 | PR #372 |
 
-还能立即开始的四票：**E-B4**（批 3）、**E-B6**、**E-D1**、**#369**。E-B3 已落地后，
-E-B4 的前置解除；其余三票的前置 E-B5 / E-A1 早已落地。
+只剩 **E-B4（#361，批 3）** 未落地；它的前置 E-B3 已解除。E-B4 完成后本图
+§10 的执行票清单全部结算完毕。

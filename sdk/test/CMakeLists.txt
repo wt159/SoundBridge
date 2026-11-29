@@ -203,8 +203,10 @@ target_include_directories(UnitTests
 # 会退化成「正常跑完也超时」。2026-11-06 实测（Windows / mingw，全量 184 s）：
 #   StreamingBudget                 59 s / 24 例
 #   其余全部套件合计                30 s / 413 例（其中 MusicPlayer Interactive Paths 2 s）
-# 坏输入 55 例 94 s 是最大的一块，单进程跑完会把 ctest -j 的关键路径钉在 95 s 上，
-# 2026-11-07 按实测耗时（`UnitTests -d`）切成四段，单段约 24 / 27 / 15 / 28 s。
+# 坏输入 55 例曾占 94 s，2026-11-07 按实测耗时（`UnitTests -d`）切成四段。
+# 2026-11-29 复测（`ctest -R sdk_ -j4` 连跑 5 次）四段各自的 -j4 最坏值：
+#   duration 17.14 s / frames 28.65 s / tags 25.38 s / rejection 28.88 s
+# 2026-11-07 的「单段约 24 / 27 / 15 / 28 s」与「关键路径钉在 95 s」的旧记载作废。
 # 分组只影响 ctest 的调度与超时口径，`ctest -R sdk_` 仍把全部套件跑完，
 # `coverage` target 的覆盖面不变。
 # 目标数口径（ADR 0017，地图 #248）：14 → 15 一次性显式例外，第 15 个目标
@@ -233,8 +235,10 @@ set_tests_properties(sdk_unit_tests PROPERTIES
     TIMEOUT 180)
 
 # 四段坏输入各注册一个 ctest 目标，好让 ctest -j 把它们摊到不同核上。
-# 单段实测 24 / 27 / 15 / 28 s，TIMEOUT 120 给 4 倍余量；坏输入里「解析循环原地打转」
-# 这一类缺陷仍能在两分钟内失败，不会等到 ctest 默认的 1500 秒（规格 10.#5）。
+# TIMEOUT 按 5 次 -j4 实测的最坏值 28.88 s × 2 = 57.76 取整为 60 s（#369）。
+# #367 时 rejection 段曾有一次 >120 s 超时（相邻两轮 27.75 s 与 >120 s，4.3 倍波动），
+# 本次 5 轮复测未复现、来源未查明，登记为观察项；按票面要求不靠调大 TIMEOUT 掩盖，
+# 反而把 120 收到 60，让异常更快暴露，也避免挂死检测退化成两分钟后才失败。
 foreach(_badinput_suite IN LISTS SB_TEST_BAD_INPUT_SUITES)
     string(TOLOWER "${_badinput_suite}" _badinput_slug)
     string(REPLACE " " "_" _badinput_slug "${_badinput_slug}")
@@ -245,7 +249,7 @@ foreach(_badinput_suite IN LISTS SB_TEST_BAD_INPUT_SUITES)
     set_tests_properties(sdk_${_badinput_slug}_tests PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-        TIMEOUT 120)
+        TIMEOUT 60)
 endforeach()
 
 add_test(

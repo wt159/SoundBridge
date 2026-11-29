@@ -118,6 +118,9 @@ bool containsUid(const std::vector<uint64_t> &uids, uint64_t uid)
 
 } // namespace
 
+// 能红变异：MusicPlayList::reshuffleRandomBag() 把
+// if (entry == nullptr || entry->uid == currentUid) 改成只判 nullptr ⇒ 袋里含当前曲，
+// 本套件 9 例 / 21 断言判红（#357 res，消息含 CHECK( 9 == 8 )）。
 TEST_SUITE("randomShuffleBag")
 {
     // J1：D1 的结构性质——一轮内不重复。不开注入（票面禁区）：恒等排列会把旧实现

@@ -150,6 +150,9 @@ std::shared_ptr<MusicPlayList> makePositionedThreeTrackPlayList(TestPlayListCall
 
 } // namespace
 
+// 能红变异：MusicPlayList::advanceToNextTrack() 的 Sequential 候选循环，把
+// for (size_t index = currentIndex + 1; ...) 改成 currentIndex ⇒ 末尾/单曲两条
+// CHECK(advanceToNextTrack() == false) 判红（#357 res，实测 2 例 / 2 断言）。
 TEST_SUITE("advanceToNextTrack")
 {
     TEST_CASE("CurrentItemOnce returns false")

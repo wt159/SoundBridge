@@ -1,11 +1,27 @@
-#include "../fixtures/SkipGuard.hpp"
+#include "../fixtures/TempMediaDir.hpp"
 #include <AudioCommon.hpp>
 #include <AudioDecode.h>
 #include <AudioResample.h>
 #include <PcmGain.hpp>
 #include <doctest/doctest.h>
 #include <fstream>
+#include <iterator>
+#include <string>
 #include <vector>
+
+namespace {
+// 签入素材在 sdk/test/ 下，源文件在 sdk/test/unit/ 下。用 __FILE__ 推导而不是
+// "./xxx" 相对路径：CWD 不再是隐含前提（#354，ENV-5 / ENV-6 的路径依赖）。
+std::string checkedInTestAsset(const char *name)
+{
+    const std::string sourcePath(__FILE__);
+    const size_t slash = sourcePath.find_last_of("/\\");
+    if (slash == std::string::npos) {
+        return std::string("./") + name;
+    }
+    return sourcePath.substr(0, slash) + "/../" + name;
+}
+} // namespace
 
 TEST_SUITE("AudioCommon")
 {
@@ -57,13 +73,20 @@ TEST_SUITE("Resample")
 
     TEST_CASE("AudioResample resample with valid input")
     {
-        std::ifstream in("./1-44100_s16le_2.pcm", std::ios::binary);
-        if (!in.is_open()) {
-            // 依赖 CWD = sdk/test 与签入的素材（ENV-5）：本地缺文件时跳过，CI 上跳过
-            // 即红。E-B6 会把它改成 TempMediaDir 自造。
-            skipCase("missing ./1-44100_s16le_2.pcm (ENV-5, CWD must be sdk/test)");
-            return;
+        // ENV-5 已消除（#354）：PCM 就是原始字节，直接在临时目录里合成，不再要求
+        // CWD = sdk/test 或签入素材。读文件 → 重采样的判据形态保持不变。
+        TempMediaDir temp("resample_pcm");
+        std::vector<char> pcm(1024u * 2u * 2u); // 1024 帧 / 双声道 / S16
+        for (size_t i = 0; i + 1 < pcm.size(); i += 2) {
+            const int16_t sample = static_cast<int16_t>(((i / 2 / 32) % 2 == 0) ? 8000 : -8000);
+            pcm[i]              = static_cast<char>(sample & 0xFF);
+            pcm[i + 1]          = static_cast<char>((sample >> 8) & 0xFF);
         }
+        const std::string path = temp.write("1-44100_s16le_2.pcm", pcm);
+        REQUIRE(!path.empty());
+
+        std::ifstream in(path.c_str(), std::ios::binary);
+        REQUIRE(in.is_open());
 
         AudioSpec inSpec;
         inSpec.sampleRate     = 44100;
@@ -123,12 +146,21 @@ TEST_SUITE("Decode")
 
     TEST_CASE("AudioDecode decode AAC")
     {
-        std::ifstream in("./6-48000_fltp_1.aac", std::ios::binary);
-        if (!in.is_open()) {
-            // 同 ENV-5；AAC 合成能力未评估前先登记（ENV-6）。
-            skipCase("missing ./6-48000_fltp_1.aac (ENV-6, CWD must be sdk/test)");
-            return;
-        }
+        // ENV-6 已消除（#354）的是 CWD 依赖，不是素材本身：AAC 是有损容器，仓内
+        // 3rdparty 只分发 avcodec-58.dll（无 ffmpeg.exe），无法离线生成静态帧字节；
+        // 在测试内用 avcodec 编码器造帧再交给同一套 FFmpeg 解码器解，属于同源互证。
+        // 因此保留签入的真实 AAC 帧，改为 __FILE__ 推导的绝对路径 + TempMediaDir 落地。
+        TempMediaDir temp("decode_aac");
+        std::ifstream asset(checkedInTestAsset("6-48000_fltp_1.aac").c_str(), std::ios::binary);
+        REQUIRE(asset.is_open());
+        std::vector<char> aacBytes((std::istreambuf_iterator<char>(asset)),
+                                   std::istreambuf_iterator<char>());
+        REQUIRE(!aacBytes.empty());
+        const std::string assetPath = temp.write("6-48000_fltp_1.aac", aacBytes);
+        REQUIRE(!assetPath.empty());
+
+        std::ifstream in(assetPath.c_str(), std::ios::binary);
+        REQUIRE(in.is_open());
 
         std::vector<char> data((std::istreambuf_iterator<char>(in)),
                                std::istreambuf_iterator<char>());
