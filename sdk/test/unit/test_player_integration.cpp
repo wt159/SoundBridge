@@ -2219,10 +2219,12 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         const int positionAfterRemove  = callbacks.position_change_count.load();
         const uint64_t lastAfterRemove = callbacks.last_position.load();
-        const bool advanced            = waitFor(
-            [&callbacks, positionAfterRemove, lastAfterRemove]() {
-                return callbacks.position_change_count.load() > positionAfterRemove
-                    && callbacks.last_position.load() > lastAfterRemove;
+        // 门控只读计数，位置只做单向断言。位置不是单调量：曲末钳位、任务重建后
+        // 归零都会让它不再增大。把「位置必须更大」放进 waitFor 谓词，等于拿一个
+        // 从未承诺过的性质当门控——一旦命中就是假红（规格 A-T1 / §3.3 的 S5）。
+        const bool advanced = waitFor(
+            [&callbacks, positionAfterRemove]() {
+                return callbacks.position_change_count.load() > positionAfterRemove;
             },
             1500);
 
@@ -2231,6 +2233,12 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         CHECK_MESSAGE(lastBefore > 0, "删除前位置为 0，播放窗口没有建立");
         CHECK_MESSAGE(advanced,
                       "删除当前曲目上方的条目后位置不再推进：任务被误判成别的曲目（整拍静音）");
+        // 「不等于旧值」而不是「大于旧值」：删除上方条目后若播放任务被重建，
+        // 位置会归零重来——那不是失败。真正要判的是位置读数有没有随新回调更新
+        // （冻结在旧值＝回调在重复旧读数）。计数已保证新回调到达，故该断言不会
+        // 因读取撕裂而误判。
+        CHECK_MESSAGE(callbacks.last_position.load() != lastAfterRemove,
+                      "位置读数没有随新回调更新，仍是 " << lastAfterRemove);
         CHECK_MESSAGE(callbacks.state_change_count.load() == stateBefore,
                       "删掉一条不相干的曲目不应产生任何状态变化");
     }

@@ -1,23 +1,66 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include <MusicPlayList.h>
 #include <doctest/doctest.h>
+#include <chrono>
 #include <future>
+#include <mutex>
+#include <thread>
 
 using namespace sdk;
 
 namespace {
 
 struct TestPlayListCallback : public MusicPlayListCallback {
-    int currentBufCount  = 0;
-    int lastCurrentIndex = -1;
+    // 回调在控制线程 / 打开线程上投递，用例线程只读。计数与下标必须成对取得
+    // （规格 A-T2 同一快照）：两个独立原子即使写在同一回调里，读者也可能读到
+    // 「旧计数 + 新下标」，于是门控与断言指向了不同的回调。
+    struct Snapshot
+    {
+        int count;
+        int index;
+    };
+
+    Snapshot snapshot() const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return Snapshot { currentBufCount, lastCurrentIndex };
+    }
+
     void putMusicPlayListCurBuf(MusicPropertiesPtr property) override
     {
-        currentBufCount++;
+        std::lock_guard<std::mutex> lock(mutex);
+        ++currentBufCount;
         lastCurrentIndex = property ? static_cast<int>(property->index) : -1;
     }
+
+    mutable std::mutex mutex;
+    int currentBufCount  = 0;
+    int lastCurrentIndex = -1;
     void updateMusicList(std::vector<MusicPropertiesPtr> &) override { }
     void onMusicPlayListError(ErrorCode, const std::string &, int, const std::string &) override { }
 };
+
+// 索引回调的门控：advanceToNextTrack() / skipToNextPlayable() 返回 true 只表示
+// 索引已在控制线程提交，**不表示**回调已经发出（open 超过 kSwitchOpenWaitMs 时
+// 走 Pending：函数先返回、回调随后才到）。断言前必须先等这次动作的回调真正到达，
+// 否则读到的是旧值，在 Pending 路径上会稳定假红（规格 A-T1）。
+//
+// 门控量用「回调计数是否增加」而不是「下标是否等于期望值」：期望值可能与动作前
+// 的值重合（Random 那例的期望是 0，而初始插入已经写过 0），等下标会立刻通过，
+// 等于没有门控。
+void waitForNewCallback(const TestPlayListCallback &callback,
+                        const TestPlayListCallback::Snapshot &before,
+                        int timeoutMs = 2000)
+{
+    for (int waited = 0; waited < timeoutMs; waited += 5) {
+        if (callback.snapshot().count > before.count) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // 超时不在这里判红：判定交给随后的两条断言，消息里带「实际增加 N 次」，
+    // 比一个泛化的超时消息更能定位问题。
+}
 
 std::shared_ptr<MusicPlayList> makeEmptyPlayList()
 {
@@ -173,8 +216,14 @@ TEST_SUITE("advanceToNextTrack")
 
         // 两曲列表、当前在 index 1：洗牌袋（ADR 0022 决策 2）的集合是「全集减当前」，
         // 只有 index 0，所以这一次段末前进的落点是确定的，不是概率断言。
+        const TestPlayListCallback::Snapshot before = callback.snapshot();
         REQUIRE(playlist->advanceToNextTrack() == true);
-        CHECK(callback.lastCurrentIndex == 0);
+        waitForNewCallback(callback, before);
+        const TestPlayListCallback::Snapshot after = callback.snapshot();
+        CHECK_MESSAGE(after.count == before.count + 1,
+                      "段末前进应当恰好发一次索引回调，实际增加 "
+                          << (after.count - before.count) << " 次");
+        CHECK_MESSAGE(after.index == 0, "段末前进的索引回调是 " << after.index << "，期望 0");
     }
 
     TEST_CASE("Empty playlist returns false")
@@ -311,8 +360,15 @@ TEST_SUITE("startStreaming")
         REQUIRE(playlist->getMusicCount() == 2);
 
         // skipToNextPlayable internally calls selectTrack which calls startStreaming
+        const TestPlayListCallback::Snapshot before = callback.snapshot();
         CHECK(playlist->skipToNextPlayable() == true);
-        CHECK(callback.lastCurrentIndex == 1);
+        waitForNewCallback(callback, before);
+        const TestPlayListCallback::Snapshot after = callback.snapshot();
+        CHECK_MESSAGE(after.count == before.count + 1,
+                      "skipToNextPlayable 应当恰好发一次索引回调，实际增加 "
+                          << (after.count - before.count) << " 次");
+        CHECK_MESSAGE(after.index == 1, "skipToNextPlayable 的索引回调是 " << after.index
+                                                             << "，期望 1");
     }
 
     TEST_CASE("nextSync triggers streaming on next track")
