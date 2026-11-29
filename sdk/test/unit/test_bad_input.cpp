@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWavFixture.hpp"
 #include "../fixtures/SkipGuard.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
@@ -1009,10 +1010,7 @@ TEST_SUITE("BadInput Rejection")
 
     TEST_CASE("batch scan reports a summary for rejected files")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
         TempFileSet tmp("batch");
         std::string dir = tmp.makeDir();
         REQUIRE(!dir.empty());
@@ -1054,10 +1052,7 @@ TEST_SUITE("BadInput Rejection")
 
     TEST_CASE("auto skip does not revisit the current track")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
         RecordingPlayListCallback callback;
         auto playlist = makePlayList(callback, { fixture.mediaPath("music.wav") });
         REQUIRE(playlist->getMusicCount() == 1);
@@ -1069,10 +1064,7 @@ TEST_SUITE("BadInput Rejection")
 
     TEST_CASE("auto skip skips tracks that already failed in this session")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
         RecordingPlayListCallback callback;
         auto playlist = makePlayList(callback, { fixture.mediaPath("music.wav"),
                                                  fixture.mediaPath("music.wav"),
@@ -1318,10 +1310,7 @@ TEST_SUITE("BadInput Rejection")
     // 今天是自相矛盾的：.xyz 靠魔数救回来，.mp3 却直接判损坏。
     TEST_CASE("same wav opens through wav xyz and mp3 extensions with identical spec")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
         TempFileSet tmp("extension_conflict");
         std::vector<char> data = readWholeFile(fixture.mediaPath("music.wav"));
         REQUIRE(!data.empty());
@@ -1350,10 +1339,7 @@ TEST_SUITE("BadInput Rejection")
     // 注册过的扩展名被工厂拒绝 = 头坏（ExtractorInitFailed），不是「格式不支持」。
     TEST_CASE("rejected registered extension reports extractor init failed")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
         TempFileSet tmp("err_init_failed");
         std::vector<char> data = readWholeFile(fixture.mediaPath("music.wav"));
         REQUIRE(!data.empty());
@@ -1397,11 +1383,8 @@ TEST_SUITE("BadInput Rejection")
     // initCheck 失败、0 字节（A 类，缺口1）；修好后按 min(声明, 剩余) 读，播 60%。
     TEST_CASE("wav truncated in the middle of audio plays what it can and reports truncation")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
@@ -1433,11 +1416,8 @@ TEST_SUITE("BadInput Rejection")
     // 断言随 r 线性缩放，锁住「期望值锚在 good 上」而不是写死某个时长。
     TEST_CASE("wav truncated at a different ratio scales with the intact file")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
@@ -1465,11 +1445,8 @@ TEST_SUITE("BadInput Rejection")
     // 「声明长度 > 文件剩余」这个**确定事实**报码（规格 3.2 的「能判定短读时」）。
     TEST_CASE("wav missing only its last 128 bytes still reports truncation")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(good.size() > 128);
@@ -1497,11 +1474,8 @@ TEST_SUITE("BadInput Rejection")
     // 修好前这一行按声明分配，进程要么 OOM 要么崩；修好后 clamp 到实际剩余。
     TEST_CASE("wav declaring a giant data chunk does not allocate it")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         TempFileSet tmp("wav_giant");
         std::vector<char> data = readWholeFile(fixture.mediaPath(name));
         REQUIRE(data.size() > 44);
@@ -1684,11 +1658,8 @@ TEST_SUITE("BadInput Rejection")
     // 规格 3.4 #11 / 3.2 P2：切在必需结构中间（头之后不足一帧）→ 拒绝，ring 0 字节。
     TEST_CASE("wav cut below one frame is rejected and plays nothing")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         TempFileSet tmp("wav20");
         std::vector<char> good = readWholeFile(fixture.mediaPath(name));
         REQUIRE(good.size() > 20);
@@ -1979,11 +1950,8 @@ TEST_SUITE("BadInput Duration")
     // 长度不变、内容变了，没有任何帧级校验。这三条是反向用例：将来谁加了假信号，它们就红。
     TEST_CASE("wav bad frame stays silent because it is undetectable")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         BadFrameMeasurement run
             = measureMidFrameCorruption(fixture.mediaPath(name), ".wav", 400, 20000, "wav_bf");
         REQUIRE(run.opened);
@@ -2175,11 +2143,8 @@ TEST_SUITE("BadInput Duration")
     // 这条不给「应该检测出来」的期望值：将来谁给 PCM 加一个假检测，它就会红。
     TEST_CASE("wav sample rate lie stays undetectable")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
@@ -2394,11 +2359,8 @@ TEST_SUITE("BadInput Tags")
     // 仍然自洽，没有任何第二来源可比。锁的是「不许伪造检测」。
     TEST_CASE("wav channel count lie stays undetectable")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            return;
-        }
         std::string goodPath = fixture.mediaPath(name);
         std::vector<char> lie = readWholeFile(goodPath);
         REQUIRE(!lie.empty());
