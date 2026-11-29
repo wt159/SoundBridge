@@ -408,7 +408,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 5. **把覆盖率目标写进本规格 / 调高门禁**：门禁只防腰斩（§7.3）。
 6. **在 `AudioDevice::write` 加 null 守卫**：改生产行为，超出本图约束；#8 改为诚实的「未 open 时返回 −1」。
 7. **把 `docs/research/*` 当登记册**：时点快照会腐烂；登记册在 §4.4。
-8. **本图内迁移 `TestSdkSuite`**：8 个函数 / 132 处 `check()` 已由 `sdk_all_tests` 等目标覆盖同一面；迁移是计数口径重构，不是判据补齐。
+8. **本图内迁移 `TestSdkSuite`**：7 个测试函数 / 130 处 `check()` 已由 5 个 legacy 目标与 `sdk_media_smoke` 覆盖同一面（#367 已把从未注册的 `extractor_iso` 接上，断言目标数仍为 15）；迁移是计数口径重构，不是判据补齐。
 
 ## 12. 文档接缝与更正
 

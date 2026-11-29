@@ -109,11 +109,15 @@ set_tests_properties(sdk_player_tests PROPERTIES
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
     TIMEOUT 1500)
 
+# #367：原来的 sdk_all_tests 跑的是 core + resample + decode + extractor + player 的
+# 并集，与上面五个目标逐条重复——运行时 121 条 [PASS] 里有 120 条完全相同，零新增覆盖。
+# 改为 extractor_iso：该分组一直存在于 run_group 里却从未注册，test_extractor_isolated()
+# 在 CI 从未执行。目标数仍是 15（ADR 0017 的钉数不变）。
 add_test(
-    NAME sdk_all_tests
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:TestSdkSuite> all
+    NAME sdk_extractor_iso_tests
+    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:TestSdkSuite> extractor_iso
 )
-set_tests_properties(sdk_all_tests PROPERTIES
+set_tests_properties(sdk_extractor_iso_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
     TIMEOUT 1500)

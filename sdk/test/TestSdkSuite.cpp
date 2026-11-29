@@ -991,6 +991,9 @@ bool run_group(const std::string &group)
         return ok;
     }
 
+    // 不要给 all 再注册 ctest 目标：它就是 core/resample/decode/extractor/player 的并集，
+    // 那 120 条函数体断言在上面的目标里已经各跑一遍（#367 已把该槽位换成 extractor_iso）。
+    // 留作本地一次跑全的手动入口。
     if (group == "all") {
         ok &= test_audio_common();
         ok &= test_file_search();
@@ -1002,7 +1005,8 @@ bool run_group(const std::string &group)
     }
 
     std::printf("Unknown group: %s\n", group.c_str());
-    std::printf("Valid groups: core | resample | decode | media | extractor | player | all\n");
+    std::printf("Valid groups: core | resample | decode | media | extractor | extractor_iso | "
+                "player | all\n");
     return false;
 }
 
