@@ -126,6 +126,8 @@ AudioSpec pendingTestSpec()
 
 } // namespace
 
+// 能红变异：MusicPlayList::switchPending() 改成恒返回 false ⇒ 本套件 8 例 / 10 断言
+// 判红，消息 CHECK( false == true )（#357 res）。
 TEST_SUITE("MusicPlayList Pending Switch")
 {
     // ADR 0020 决策 1/2：超窗后意图已接受，commit 由 IO 结果回投触发；TC 只在
