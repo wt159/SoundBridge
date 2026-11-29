@@ -4,16 +4,17 @@
 #include <vector>
 
 /**
- * @brief 合成 WAV 素材：标准 44 字节 RIFF/WAVE 头 + PCM16 / 44.1 kHz / 双声道。
+ * @brief 合成 WAV 素材：标准 44 字节 RIFF/WAVE 头 + PCM16。
  * @details 判据要的是可控时长与可控负载，不依赖 `music/` 下的真实素材：
  *          - `makeSilentWavBytes`：全零数据，用于 EOS / 欠流 / 写失败判据；
  *          - `makeToneWavBytes`：非零方波，用于「只让全零负载失败」的静音分支判据
  *            （规格 §7.2），保证正常分支读出的 PCM 不可能整块为零。
+ *          默认 44.1 kHz / 双声道；`makeToneWavBytesAt` 可指定采样率与声道数，
+ *          供需要复刻特定素材规格的用例使用（#360）。
  */
-inline std::vector<char> makeWavBytes(int seconds, int16_t amplitude)
+inline std::vector<char> makeWavBytes(int seconds, int16_t amplitude, uint32_t sampleRate,
+                                      uint16_t channels)
 {
-    const uint32_t sampleRate    = 44100;
-    const uint16_t channels      = 2;
     const uint16_t bitsPerSample = 16;
     const uint32_t blockAlign    = channels * bitsPerSample / 8;
     const uint32_t dataSize
@@ -59,6 +60,16 @@ inline std::vector<char> makeWavBytes(int seconds, int16_t amplitude)
     return bytes;
 }
 
+inline std::vector<char> makeWavBytes(int seconds, int16_t amplitude)
+{
+    return makeWavBytes(seconds, amplitude, 44100, 2);
+}
+
 inline std::vector<char> makeSilentWavBytes(int seconds) { return makeWavBytes(seconds, 0); }
 
 inline std::vector<char> makeToneWavBytes(int seconds) { return makeWavBytes(seconds, 8000); }
+
+inline std::vector<char> makeToneWavBytesAt(int seconds, uint32_t sampleRate, uint16_t channels)
+{
+    return makeWavBytes(seconds, 8000, sampleRate, channels);
+}

@@ -19,7 +19,7 @@
  */
 class TempMediaDir {
 public:
-    explicit TempMediaDir(const char *tag)
+    explicit TempMediaDir(const std::string &tag)
     {
         const char *base = std::getenv("TEMP");
         if (base == nullptr || base[0] == '\0')

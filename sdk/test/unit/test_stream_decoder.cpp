@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioDecode.h>
@@ -348,10 +349,7 @@ TEST_CASE("canDecode returns true when started")
 // 免得以后有人以为「不启线程也能自己喂」。
 TEST_CASE("start with startThread false initializes without decoding")
 {
-    RealMediaFixture fixture;
-    if (!fixture.exists("music.wav")) {
-        return;
-    }
+    SyntheticWavFixture fixture;
 
     std::shared_ptr<FileSource> source;
     auto extractor = fixture.create("music.wav", ".wav", source);
@@ -402,10 +400,7 @@ TEST_SUITE("AudioStreamDecoder Lifecycle")
 
     TEST_CASE("start and immediate stop")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
 
         std::shared_ptr<FileSource> source;
         auto extractor = fixture.create("music.wav", ".wav", source);
@@ -425,10 +420,7 @@ TEST_SUITE("AudioStreamDecoder Lifecycle")
 
     TEST_CASE("restart with different extractor")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
 
         std::shared_ptr<FileSource> source1;
         auto extractor1 = fixture.create("music.wav", ".wav", source1);
@@ -454,10 +446,7 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
 {
     TEST_CASE("WAV stream decoder completes to EOS")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
 
         std::shared_ptr<FileSource> source;
         auto extractor = fixture.create("music.wav", ".wav", source);
@@ -787,10 +776,7 @@ TEST_SUITE("AudioStreamDecoder Edge Cases")
 {
     TEST_CASE("decoder handles small ring buffer")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
 
         std::shared_ptr<FileSource> source;
         auto extractor = fixture.create("music.wav", ".wav", source);
@@ -810,10 +796,7 @@ TEST_SUITE("AudioStreamDecoder Edge Cases")
 
     TEST_CASE("position advances during decode")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
 
         std::shared_ptr<FileSource> source;
         auto extractor = fixture.create("music.wav", ".wav", source);

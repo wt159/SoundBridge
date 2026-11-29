@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
 #include <ExtractorFactory.h>
 #include <FileSource.h>
@@ -8,10 +9,7 @@ TEST_SUITE("ExtractorIsolated")
 {
     TEST_CASE("WAV extractor initialization and lifecycle")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        SyntheticWavFixture fixture;
 
         std::shared_ptr<FileSource> source;
         std::unique_ptr<ExtractorHelper> extractor = fixture.create("music.wav", ".wav", source);

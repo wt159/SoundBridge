@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
@@ -1065,12 +1066,8 @@ TEST_SUITE("StreamingBudget")
     // 反例（判据的区分度）：整块供给的 wav 必须被常驻上界与并行同时判红。
     TEST_CASE("whole view supply of wav is red under the held bytes cap")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
-            return;
-        }
 
         const TrackFacts facts = probeTrack(fixture.mediaDir(), name, ".wav");
         REQUIRE(facts.ok);
@@ -1107,12 +1104,8 @@ TEST_SUITE("StreamingBudget")
     // 跑一遍，确认逐包供给下重采样照常工作、EOS 照常收口。
     TEST_CASE("wav plays through the incremental path with device resampling")
     {
-        RealMediaFixture fixture;
+        SyntheticWavFixture fixture;
         const char *name = "music.wav";
-        if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
-            return;
-        }
 
         const TrackFacts facts = probeTrack(fixture.mediaDir(), name, ".wav");
         REQUIRE(facts.ok);
