@@ -143,16 +143,15 @@ inline int  skippedCount();
 
 ### 4.4 环境能力登记册
 
-下表是**目标状态**（E-B5 落地后）；当前这些位置仍是裸 `return` 或 `open()` 守卫。
+下表是**当前状态**（E-B5 落地后）。新增的不可自造依赖必须在此登记，代码注释写
+`// env-dep: ENV-<n>` 指回条目。
 
 | 编号 | 位置 | 能力 | 能否消除 | 处置 |
 |---|---|---|---|---|
-| **ENV-1** | `test_audio_device_lifecycle.cpp:52` | 真实音频设备 | 否（CI 用 `SDL_AUDIODRIVER=dummy`） | `skipCase` + 弱判（§5） |
-| **ENV-2** | `test_audio_device_lifecycle.cpp:62` | 真实音频设备 | 否 | 同上 |
-| **ENV-3** | `test_audio_device_lifecycle.cpp:112` | 真实音频设备 | 否 | 同上 |
-| **ENV-4** | `test_bad_input.cpp:989` | 真实音频设备 | 否 | `skipCase` |
-| **ENV-5** | `test_audio_common.cpp:60` | CWD=`sdk/test` + 签入的 `./1-44100_s16le_2.pcm` | 可（改 `TempMediaDir`） | 先 `skipCase`，执行票改自造 |
-| **ENV-6** | `test_audio_common.cpp:123` | CWD=`sdk/test` + 签入的 `./6-48000_fltp_1.aac` | 待评估（需 AAC 合成能力） | 先 `skipCase`，执行票评估 |
+| **ENV-1..3** | — | 真实音频设备 | **已消除**（#355） | 不再跳过：改为分支断言，设备不可用时判「返回 −1 且不留半开状态」（§5.1） |
+| **ENV-4** | `test_bad_input.cpp:990` | 真实音频设备 | 否 | `skipCase("... (ENV-4)")`；CI 上命中即红（§4.5） |
+| **ENV-5** | `test_audio_common.cpp:64` | CWD=`sdk/test` + 签入的 `./1-44100_s16le_2.pcm` | 可（E-B6 改 `TempMediaDir`） | `skipCase("... (ENV-5)")`，消除后从本表移除 |
+| **ENV-6** | `test_audio_common.cpp:129` | 同上，AAC 素材 | 待评估（E-B6 评估 AAC 合成） | `skipCase("... (ENV-6)")`，评估结论回填本行 |
 
 ### 4.5 阶段门
 
@@ -216,7 +215,7 @@ inline int  skippedCount();
 |---|---|---|
 | #4 `close without open`、#6 `stop without start` | 公开包装恒返回 0（`AudioDevice.cpp:313-333`），可观测面只剩 `isOpen()` | 弱判 + `// weak:`；不计入判据强度 |
 | #8 的「open 后 NULL 写入」 | 要判需给生产加 null 守卫，超出「不改生产行为」约束；行为本身未定义 | 登记「open 后 NULL 未定义」，不设判据 |
-| §4.4 的 ENV-1..ENV-6 | 当前 CI 无真实声卡 / 特定 CWD；ENV-5、ENV-6 可消除，消除后移出清单 | `skipCase` + 登记；CI 上若命中即红（§4.5） |
+| §4.4 的 ENV-4..ENV-6（ENV-1..3 已由 #355 消除） | 当前 CI 无真实声卡 / 特定 CWD；ENV-5、ENV-6 可消除，消除后移出清单 | `skipCase` + 登记；CI 上若命中即红（§4.5） |
 | §1.3 的 E 家族 | #94 / #104 已有永久裁决 | 规格外，不重开 |
 
 「永久不判」不等于「静默通过」：除 E 家族外，上述各项都必须走 §4.1 的 `skipCase`，在 CI 上可审计。

@@ -1,3 +1,4 @@
+#include "../fixtures/SkipGuard.hpp"
 #include <AudioCommon.hpp>
 #include <AudioDecode.h>
 #include <AudioResample.h>
@@ -58,6 +59,9 @@ TEST_SUITE("Resample")
     {
         std::ifstream in("./1-44100_s16le_2.pcm", std::ios::binary);
         if (!in.is_open()) {
+            // 依赖 CWD = sdk/test 与签入的素材（ENV-5）：本地缺文件时跳过，CI 上跳过
+            // 即红。E-B6 会把它改成 TempMediaDir 自造。
+            skipCase("missing ./1-44100_s16le_2.pcm (ENV-5, CWD must be sdk/test)");
             return;
         }
 
@@ -121,6 +125,8 @@ TEST_SUITE("Decode")
     {
         std::ifstream in("./6-48000_fltp_1.aac", std::ios::binary);
         if (!in.is_open()) {
+            // 同 ENV-5；AAC 合成能力未评估前先登记（ENV-6）。
+            skipCase("missing ./6-48000_fltp_1.aac (ENV-6, CWD must be sdk/test)");
             return;
         }
 
