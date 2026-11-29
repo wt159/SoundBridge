@@ -429,7 +429,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | E-A1（#350） | S1–S5 改造 | 已落地 | PR #363 |
 | E-B1（#351） | `SkipGuard.hpp` + `test_player_integration.cpp` 迁移 | 已落地 | PR #362 |
 | E-B2（#352） | 批 1（32 处）合成素材 | 已落地 | PR #370 |
-| E-B3（#360） | 批 2（22 处）合成素材 | 未开始 | — |
+| E-B3（#360） | 批 2（22 处）合成素材 | 已落地 | PR #371 |
 | E-B4（#361） | 批 3（81 处）改 `skipCase` | 未开始 | — |
 | E-B5（#353） | 批 4（6 处）登记 + `skipCase` | 已落地 | PR #365 |
 | E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 未开始 | — |
@@ -446,5 +446,5 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | #367 | `sdk_all_tests` → `sdk_extractor_iso_tests`（去重复、接漏跑） | 已落地 | PR #368 |
 | #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 未开始 | — |
 
-还能立即开始的四票：**E-B3**（批 2）、**E-B6**、**E-D1**、**#369**——它们的前置 E-B2 / E-B5 /
-E-A1 都已落地。**E-B4**（批 3）仍被 E-B3 阻塞。
+还能立即开始的四票：**E-B4**（批 3）、**E-B6**、**E-D1**、**#369**。E-B3 已落地后，
+E-B4 的前置解除；其余三票的前置 E-B5 / E-A1 早已落地。
