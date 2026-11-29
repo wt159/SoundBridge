@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
@@ -984,8 +985,9 @@ TEST_SUITE("BadInput Rejection")
                         return player.state() == sdk::MusicPlayerState::PlayingState;
                     },
                     3000)) {
-                // 无声卡环境（CI 容器）：拿不到播放状态就没法观测播放路径，跳过
-                std::printf("[SKIP] audio device did not start\n");
+                // 无声卡环境（CI 容器）：拿不到播放状态就没法观测播放路径。
+                // 走 skipCase 而不是裸 return——CI 上跳过必须判红（规格 §4.1，ENV-4）。
+                skipCase("audio device did not start (ENV-4)");
                 return;
             }
 
