@@ -1,4 +1,5 @@
-#include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticWav.hpp"
+#include "../fixtures/TempMediaDir.hpp"
 #include "../mocks/PlayerMocks.hpp"
 #include <AudioCommon.hpp>
 #include <doctest/doctest.h>
@@ -150,21 +151,23 @@ TEST_SUITE("PublicPlayer")
 
     TEST_CASE("Add music directory loads tracks")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        // 目录加载曾经整个依赖 music/：原来的守卫只是「目录里有没有素材」的探测，失败就裸
+        // return。改成自建目录 + 自造两个 wav，「扫描到几个」才是判据。
+        TempMediaDir temp("playerdir");
+        const std::string first  = temp.write("first.wav", makeToneWavBytes(2));
+        const std::string second = temp.write("second.wav", makeToneWavBytes(2));
+        REQUIRE_MESSAGE(!first.empty(), "cannot synthesize first.wav");
+        REQUIRE_MESSAGE(!second.empty(), "cannot synthesize second.wav");
 
         MockPlayerCallbacks callback;
         soundbridge::PlayerConfig config;
         config.logDirectory = "./log";
         soundbridge::Player player(&callback, config);
 
-        std::string mediaDir = fixture.mediaDir();
-        player.addMusicDirectory(mediaDir);
+        player.addMusicDirectory(temp.dir());
 
         auto start = std::chrono::steady_clock::now();
-        while (player.trackCount() == 0) {
+        while (player.trackCount() < 2) {
             auto elapsed = std::chrono::steady_clock::now() - start;
             if (elapsed > std::chrono::milliseconds(5000)) {
                 break;
@@ -172,7 +175,8 @@ TEST_SUITE("PublicPlayer")
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
 
-        CHECK(player.trackCount() > 0);
+        CHECK_MESSAGE(player.trackCount() == 2,
+                      "目录里放了 2 个 wav，扫到 " << player.trackCount() << " 个");
     }
 
     TEST_CASE("Position starts at zero")

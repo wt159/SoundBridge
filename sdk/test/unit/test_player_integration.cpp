@@ -2193,7 +2193,6 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         REQUIRE_MESSAGE(waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
                         "起播后位置没有推进");
 
-        const int positionBefore     = callbacks.position_change_count.load();
         const uint64_t lastBefore    = callbacks.last_position.load();
         const int stateBefore        = callbacks.state_change_count.load();
         const int trackChangesBefore = callbacks.track_change_count.load();

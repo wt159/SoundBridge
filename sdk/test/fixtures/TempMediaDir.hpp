@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -56,6 +57,22 @@ public:
         const std::string path = m_path + "/" + name;
         m_files.push_back(path);
         return path;
+    }
+
+    /**
+     * @brief 往目录里写一个素材文件，返回它的路径。
+     * @details 写失败返回空串 —— 调用方据此在**用例内**报错，而不是把「造不出素材」
+     *          与「素材不存在」混成同一个裸 return（规格 §4.1：跳过必须带原因）。
+     */
+    std::string write(const std::string &name, const std::vector<char> &bytes)
+    {
+        const std::string path = file(name);
+        std::ofstream out(path.c_str(), std::ios::binary);
+        if (!out) {
+            return std::string();
+        }
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return out.good() ? path : std::string();
     }
 
 private:

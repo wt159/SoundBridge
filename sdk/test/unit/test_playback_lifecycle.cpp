@@ -1,4 +1,3 @@
-#include "../fixtures/RealMediaFixture.hpp"
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
 #include <AudioBuffer.h>
@@ -236,14 +235,12 @@ TEST_SUITE("PlaybackLifecycle")
 
     TEST_CASE("switching tracks retires the previous task and reaps it once its thread exits")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        TempMediaDir temp("retiretask");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingPlayListCallback callback;
         WorkQueue workQueue;
-        const std::string path = fixture.mediaPath("music.wav");
         std::shared_ptr<sdk::MusicPlayList> playlist
             = makePlayList(callback, workQueue, { path, path });
         REQUIRE(playlist->getMusicCount() == 2);
@@ -318,12 +315,10 @@ TEST_SUITE("PlaybackLifecycle")
     // peakHeldBytes 本身不含 ring 与 AVIO，所以这个上界带三重余量。
     TEST_CASE("both decoders stay inside the held-bytes cap across a switch")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        TempMediaDir temp("heldbytes");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
-        const std::string path        = fixture.mediaPath("music.wav");
         const size_t maxPacketBytes   = maxPacketBytesOf(path, ".wav");
         REQUIRE_MESSAGE(maxPacketBytes > 0, "无法从素材量出单包最大字节数");
 
@@ -378,14 +373,12 @@ TEST_SUITE("PlaybackLifecycle")
 
     TEST_CASE("stop drops the task and the next play starts a fresh one")
     {
-        RealMediaFixture fixture;
-        if (!fixture.exists("music.wav")) {
-            return;
-        }
+        TempMediaDir temp("stopfresh");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
         RecordingPlayListCallback callback;
         WorkQueue workQueue;
-        const std::string path = fixture.mediaPath("music.wav");
         std::shared_ptr<sdk::MusicPlayList> playlist
             = makePlayList(callback, workQueue, { path });
 
