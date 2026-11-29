@@ -155,6 +155,11 @@ cmake --build build --target coverage
 - **覆盖率采样限制**：SDL 等第三方库未直接纳入 coverage 目标，AudioDevice 的 `audioCallback` 仍可能出现采样盲区
 - **覆盖率较低原因**：当前测试主要覆盖核心路径，边界条件和异常路径覆盖不足
 
+### 4.5 判据写法与覆盖率的权威口径（指针）
+
+- **判据写法**（同源 A-T1–A-T4 / 跳过 / 零断言 / 变异取证）以 [`test-integrity-spec.md`](test-integrity-spec.md) 为准，本文件不重复条款。
+- **覆盖率门禁**的唯一真源是 `scripts/coverage/run_linux.sh:17` 与 `sdk/test/CMakeLists.txt:309`（两处必须同时改）；本文件 §4.1 表内数字是 2026-04 时点快照，不作基线。
+
 ---
 
 ## 5. 测试用例统计
