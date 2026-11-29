@@ -429,7 +429,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | E-B1（#351） | `SkipGuard.hpp` + `test_player_integration.cpp` 迁移 | 已落地 | PR #362 |
 | E-B2（#352） | 批 1（32 处）合成素材 | 已落地 | PR #370 |
 | E-B3（#360） | 批 2（22 处）合成素材 | 已落地 | PR #371 |
-| E-B4（#361） | 批 3（81 处）改 `skipCase` | 未开始 | — |
+| E-B4（#361） | 批 3（票面 81 / 实改 85 处）改 `skipCase` | 已落地 | PR #373 |
 | E-B5（#353） | 批 4（6 处）登记 + `skipCase` | 已落地 | PR #365 |
 | E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 已落地 | PR #372 |
 | E-C1（#355） | 设备生命周期 12 例改造 | 已落地 | PR #364 |
@@ -445,5 +445,13 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | #367 | `sdk_all_tests` → `sdk_extractor_iso_tests`（去重复、接漏跑） | 已落地 | PR #368 |
 | #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 已落地 | PR #372 |
 
-只剩 **E-B4（#361，批 3）** 未落地；它的前置 E-B3 已解除。E-B4 完成后本图
-§10 的执行票清单全部结算完毕。
+§10 的 12 张执行票（#350–#361）与图外追加的 #367 / #369 **全部结算完毕**。
+
+两处口径说明（票面数字是取证文档「裸 `return;` 行数」，不是最终站点数）：
+
+- 批 3 票面 81、实改 85：另有 4 处是表驱动循环里的 `continue` 型守卫和两个未计入
+  141 清单的文件，同属静默跳过，一并处理。全仓 `fixture.exists` 守卫 104 处现已
+  **全部**带 `skipCase`。
+- 批 2 票面 22 与实改 22 一致；批 1 票面 32 与实改 32 一致。
+
+正文 §4.3 的批次表、§10 的「待建」字样保留规格成文时的盘点口径，不逐行回填。
