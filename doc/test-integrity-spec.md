@@ -431,10 +431,10 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | E-B3（#360） | 批 2（22 处）合成素材 | 已落地 | PR #371 |
 | E-B4（#361） | 批 3（81 处）改 `skipCase` | 未开始 | — |
 | E-B5（#353） | 批 4（6 处）登记 + `skipCase` | 已落地 | PR #365 |
-| E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 未开始 | — |
+| E-B6（#354） | ENV-5 / ENV-6 的 CWD 依赖改 `TempMediaDir` | 已落地 | PR #372 |
 | E-C1（#355） | 设备生命周期 12 例改造 | 已落地 | PR #364 |
 | E-C2（#356） | `IAudioDevice.h` / ADR 0011 注释修正 | 已落地 | PR #366 |
-| E-D1（#357） | 三个零痕迹文件补变异取证 | 未开始 | — |
+| E-D1（#357） | 三个零痕迹文件补变异取证 | 已落地 | PR #372 |
 | E-F1（#358） | §7.2 旧记载 + CMake 注释 | 已落地 | PR #362 |
 | E-G1（#359） | `TestSdkSuite` 迁移评估 | 已落地 | PR #366 |
 
@@ -443,7 +443,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | 票 | 内容 | 状态 | 落地 |
 |---|---|---|---|
 | #367 | `sdk_all_tests` → `sdk_extractor_iso_tests`（去重复、接漏跑） | 已落地 | PR #368 |
-| #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 未开始 | — |
+| #369 | `sdk_badinput_*` 的 `TIMEOUT` 余量对并行负载不足 | 已落地 | PR #372 |
 
-还能立即开始的四票：**E-B4**（批 3）、**E-B6**、**E-D1**、**#369**。E-B3 已落地后，
-E-B4 的前置解除；其余三票的前置 E-B5 / E-A1 早已落地。
+只剩 **E-B4（#361，批 3）** 未落地；它的前置 E-B3 已解除。E-B4 完成后本图
+§10 的执行票清单全部结算完毕。
