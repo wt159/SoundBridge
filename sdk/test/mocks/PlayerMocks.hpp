@@ -228,6 +228,25 @@ public:
         last_state.store(sdk::MusicPlayerState::StoppedState);
     }
 
+    // 一次持锁读两个量（规格 A-T2）：本类所有回调都在同一把 mutex 内先写标量
+    // （last_current_index）再累加计数（index_change_count），因此持锁读到的两个值
+    // 必然属于同一时刻。分两次 load() 会在读取间隙撕裂成「旧下标 + 新计数」，
+    // 后续断言就会指向错误的量。
+    struct IndexSnapshot
+    {
+        int index;
+        int count;
+    };
+
+    IndexSnapshot indexSnapshot() const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        IndexSnapshot snapshot;
+        snapshot.index = last_current_index.load();
+        snapshot.count = index_change_count.load();
+        return snapshot;
+    }
+
     void onMusicPlayerStateChanged(sdk::MusicPlayerState state) override
     {
         std::lock_guard<std::mutex> lock(mutex);

@@ -1,23 +1,79 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include <MusicPlayList.h>
 #include <doctest/doctest.h>
+#include <chrono>
 #include <future>
+#include <mutex>
+#include <thread>
 
 using namespace sdk;
 
 namespace {
 
 struct TestPlayListCallback : public MusicPlayListCallback {
-    int currentBufCount  = 0;
-    int lastCurrentIndex = -1;
+    // 回调在控制线程 / 打开线程上投递，用例线程只读。计数与下标必须成对取得
+    // （规格 A-T2 同一快照）：两个独立原子即使写在同一回调里，读者也可能读到
+    // 「旧计数 + 新下标」，于是门控与断言指向了不同的回调。
+    struct Snapshot
+    {
+        int count;
+        int index;
+    };
+
+    Snapshot snapshot() const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return Snapshot { currentBufCount, lastCurrentIndex };
+    }
+
     void putMusicPlayListCurBuf(MusicPropertiesPtr property) override
     {
-        currentBufCount++;
+        std::lock_guard<std::mutex> lock(mutex);
+        ++currentBufCount;
         lastCurrentIndex = property ? static_cast<int>(property->index) : -1;
     }
+
+    mutable std::mutex mutex;
+    int currentBufCount  = 0;
+    int lastCurrentIndex = -1;
     void updateMusicList(std::vector<MusicPropertiesPtr> &) override { }
     void onMusicPlayListError(ErrorCode, const std::string &, int, const std::string &) override { }
 };
+
+// 索引回调的门控：advanceToNextTrack() / skipToNextPlayable() 返回 true 只表示
+// 索引已在控制线程提交，**不表示**回调已经发出（open 超过 kSwitchOpenWaitMs 时
+// 走 Pending：函数先返回、回调随后才到）。断言前必须先等这次动作的回调真正到达，
+// 否则读到的是旧值，在 Pending 路径上会稳定假红（规格 A-T1）。
+//
+// 门控量用「回调计数是否增加」而不是「下标是否等于期望值」：期望值可能与动作前
+// 的值重合（Random 那例的期望是 0，而初始插入已经写过 0），等下标会立刻通过，
+// 等于没有门控。
+bool waitForNewCallback(const TestPlayListCallback &callback,
+                        const TestPlayListCallback::Snapshot &before,
+                        int timeoutMs = 2000)
+{
+    for (int waited = 0; waited < timeoutMs; waited += 5) {
+        if (callback.snapshot().count > before.count) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return callback.snapshot().count > before.count;
+}
+
+// 基线归位：setCurrentIndexSync() 走 selectTrack -> beginSwitch，open 超过
+// kSwitchOpenWaitMs 时返回 Pending——函数已返回但选中回调还没发。此时取的基线
+// 会把「迟到的定位回调」也算成本次动作的回调，于是「恰好一次」的断言假红。
+bool waitForLatestIndex(const TestPlayListCallback &callback, int expected, int timeoutMs = 2000)
+{
+    for (int waited = 0; waited < timeoutMs; waited += 5) {
+        if (callback.snapshot().index == expected) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return callback.snapshot().index == expected;
+}
 
 std::shared_ptr<MusicPlayList> makeEmptyPlayList()
 {
@@ -173,8 +229,14 @@ TEST_SUITE("advanceToNextTrack")
 
         // 两曲列表、当前在 index 1：洗牌袋（ADR 0022 决策 2）的集合是「全集减当前」，
         // 只有 index 0，所以这一次段末前进的落点是确定的，不是概率断言。
+        // 先等 setCurrentIndexSync(1) 的定位回调落地，基线才是稳定态。
+        REQUIRE_MESSAGE(waitForLatestIndex(callback, 1),
+                        "setCurrentIndexSync(1) 的索引回调没有到达");
+        const TestPlayListCallback::Snapshot before = callback.snapshot();
         REQUIRE(playlist->advanceToNextTrack() == true);
-        CHECK(callback.lastCurrentIndex == 0);
+        REQUIRE_MESSAGE(waitForNewCallback(callback, before), "段末前进没有发出索引回调");
+        const TestPlayListCallback::Snapshot after = callback.snapshot();
+        CHECK_MESSAGE(after.index == 0, "段末前进的索引回调是 " << after.index << "，期望 0");
     }
 
     TEST_CASE("Empty playlist returns false")
@@ -311,8 +373,13 @@ TEST_SUITE("startStreaming")
         REQUIRE(playlist->getMusicCount() == 2);
 
         // skipToNextPlayable internally calls selectTrack which calls startStreaming
+        const TestPlayListCallback::Snapshot before = callback.snapshot();
         CHECK(playlist->skipToNextPlayable() == true);
-        CHECK(callback.lastCurrentIndex == 1);
+        REQUIRE_MESSAGE(waitForNewCallback(callback, before),
+                        "skipToNextPlayable 没有发出索引回调");
+        const TestPlayListCallback::Snapshot after = callback.snapshot();
+        CHECK_MESSAGE(after.index == 1, "skipToNextPlayable 的索引回调是 " << after.index
+                                                             << "，期望 1");
     }
 
     TEST_CASE("nextSync triggers streaming on next track")

@@ -2217,12 +2217,30 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 位置回调是二次投递的：删除前已排队的那些还会照常送达。先让它们排空，
         // 再取基线，否则「本来就在路上的位置」会被误当作删除后仍在推进。
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        const int positionAfterRemove  = callbacks.position_change_count.load();
-        const uint64_t lastAfterRemove = callbacks.last_position.load();
-        const bool advanced            = waitFor(
-            [&callbacks, positionAfterRemove, lastAfterRemove]() {
-                return callbacks.position_change_count.load() > positionAfterRemove
-                    && callbacks.last_position.load() > lastAfterRemove;
+        const int positionAfterRemove = callbacks.position_change_count.load();
+        // 判据：删除后位置**仍在变化**。不能拿「比删除前更大」当门控——位置不是
+        // 跨曲单调量，任务重建会把位置归零（floor 随 trackUid 重置），与旧值不可比。
+        // 也不能只判「不等于旧值」——归零后静止同样会通过。取两次读数：第一次出现
+        // 在删除后的首个位置回调上，之后必须出现不同的读数，静止与冻结都判红。
+        //
+        // 已登记「无法变红」（规格 §6.4，见 #350）：位置上报由 10 ms 消费拍驱动，
+        // 删除后即便 stopCurrentTask() 也照常推进，因此没有合理变异能打红这条断言。
+        // 断言保留而不是删除——它约束的是「读数随新回调更新」这一形式，等位置改由
+        // 解码进度驱动（或加了音频能量探针）之后再补取证。
+        uint64_t firstAfterRemove = 0;
+        bool sawFirst             = false;
+        const bool advanced       = waitFor(
+            [&callbacks, positionAfterRemove, &firstAfterRemove, &sawFirst]() {
+                if (callbacks.position_change_count.load() <= positionAfterRemove) {
+                    return false;
+                }
+                const uint64_t position = callbacks.last_position.load();
+                if (!sawFirst) {
+                    firstAfterRemove = position;
+                    sawFirst         = true;
+                    return false;
+                }
+                return position != firstAfterRemove;
             },
             1500);
 

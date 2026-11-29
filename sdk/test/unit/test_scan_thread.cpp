@@ -76,6 +76,34 @@ bool waitFor(const std::function<bool()> &predicate, int timeoutMs, int stepMs =
     return predicate();
 }
 
+// 起播时刻的列表长度探针：在 PlayingState 回调内即时取样。
+// 不能在 waitFor 之外另取一次 getMusicCount()——那时扫描可能已经结束，读到的
+// 长度与「play() 何时生效」无关（规格 A-T4：不得用他量猜阶段）。
+class ScanPlayProbeListener : public MockMusicPlayerListener
+{
+public:
+    void attach(MusicPlayer *player) { player_ = player; }
+
+    std::atomic<int> count_at_playing { -1 };
+
+    void onMusicPlayerStateChanged(sdk::MusicPlayerState state) override
+    {
+        if (state == sdk::MusicPlayerState::PlayingState && count_at_playing.load() < 0) {
+            count_at_playing.store(player_ != nullptr ? player_->getMusicCount() : -1);
+        }
+        MockMusicPlayerListener::onMusicPlayerStateChanged(state);
+    }
+
+    void reset()
+    {
+        count_at_playing.store(-1);
+        MockMusicPlayerListener::reset();
+    }
+
+private:
+    MusicPlayer *player_ = nullptr;
+};
+
 // 列表级判据的回调：保留最后一次载荷的路径序（updateMusicList 收的是活引用，
 // 事后再读会看到后续命令改过的值，所以当场拷贝）。
 struct ScanRecordingCallback : public MusicPlayListCallback {
@@ -396,9 +424,10 @@ TEST_SUITE("Scan Thread Model")
         TempMediaDir temp("scanPlay");
         REQUIRE(makeToneFiles(temp, 8).size() == 8);
 
-        MockMusicPlayerListener listener;
+        ScanPlayProbeListener listener;
         std::string logDir = "./log";
         MusicPlayer player(&listener, logDir);
+        listener.attach(&player);
         std::shared_ptr<FakeAudioDevice> device = std::make_shared<FakeAudioDevice>();
         REQUIRE(player.setAudioDeviceForTest(device));
 
@@ -412,22 +441,29 @@ TEST_SUITE("Scan Thread Model")
             waitFor([&player]() { return player.state() == MusicPlayerState::PlayingState; },
                     5000),
             "扫描期 play() 没有起播已入列的曲目");
-        // 起播必须发生在扫描结束之前：若探测仍排在控制队列里，play() 会排在全部
-        // 探测之后，等它生效时列表已经满了（变异点：探测回到 asyncRunTask）。
-        CHECK_MESSAGE(player.getMusicCount() < 8,
-                      "play() 等到扫描结束才生效，控制面仍被探测占住");
+        REQUIRE_MESSAGE(
+            waitFor([&listener]() { return listener.count_at_playing.load() >= 0; }, 3000),
+            "起播后没有状态回调，无法判定起播时刻的列表长度");
+        // 起播必须发生在扫描结束之前：若 play() 排在整段探测之后才生效，起播时
+        // 列表已经满了。判定读数取自 PlayingState 回调内，不是 waitFor 返回后的
+        // 另一次读数——后者与「play() 何时生效」没有 happens-before（规格 A-T4）。
+        CHECK_MESSAGE(listener.count_at_playing.load() < 8,
+                      "play() 等到扫描结束才生效，控制面仍被探测占住：起播时列表已有 "
+                          << listener.count_at_playing.load() << " 条");
         REQUIRE_MESSAGE(
             waitFor([&listener]() { return listener.position_change_count.load() > 0; }, 3000),
             "起播后没有位置回调");
 
-        const int indexAtPlay        = listener.last_current_index.load();
-        const int indexChangesAtPlay = listener.index_change_count.load();
+        // 两个量必须取自同一快照：分两次 load() 会在读取间隙撕裂成
+        // 「旧下标 + 新计数」，后续断言便指向了错误的量（规格 A-T2）。
+        const MockMusicPlayerListener::IndexSnapshot atPlay = listener.indexSnapshot();
         REQUIRE_MESSAGE(waitFor([&player]() { return player.getMusicCount() == 8; }, 10000),
                         "扫描没有在播放期间完成");
 
+        const MockMusicPlayerListener::IndexSnapshot atEnd = listener.indexSnapshot();
         CHECK(player.state() == MusicPlayerState::PlayingState);
-        CHECK(listener.last_current_index.load() == indexAtPlay);
-        CHECK(listener.index_change_count.load() == indexChangesAtPlay);
+        CHECK(atEnd.index == atPlay.index);
+        CHECK(atEnd.count == atPlay.count);
         CHECK(listener.error_count.load() == 0);
         player.stop();
     }
