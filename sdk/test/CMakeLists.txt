@@ -225,7 +225,7 @@ add_test(
 set_tests_properties(sdk_unit_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    # 快集实测：本地 77 s / CI 2 vCPU 70 s，180 s 约 2.4–2.6 倍余量。
+    # 快集实测：本地 77–81 s（2026-11-29 复测 81.0 s），180 s 约 2.2–2.3 倍余量。
     TIMEOUT 180)
 
 # 四段坏输入各注册一个 ctest 目标，好让 ctest -j 把它们摊到不同核上。
