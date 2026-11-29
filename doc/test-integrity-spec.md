@@ -143,6 +143,8 @@ inline int  skippedCount();
 
 ### 4.4 环境能力登记册
 
+下表是**目标状态**（E-B5 落地后）；当前这些位置仍是裸 `return` 或 `open()` 守卫。
+
 | 编号 | 位置 | 能力 | 能否消除 | 处置 |
 |---|---|---|---|---|
 | **ENV-1** | `test_audio_device_lifecycle.cpp:52` | 真实音频设备 | 否（CI 用 `SDL_AUDIODRIVER=dummy`） | `skipCase` + 弱判（§5） |
@@ -413,10 +415,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 
 | 位置 | 问题 | 处置 |
 |---|---|---|
-| `IAudioDevice.h:29-30` | 「重复 start 视为失败」与实现的幂等返回 0 矛盾 | E-C2 改注释 |
-| `ADR 0010:67` | 「`start()` 恒返回 0」过期 | E-C2 加更正行 |
-| `ADR 0011:11` | 行号漂移到 `MusicPlayer.cpp:210` | E-C2 更正 |
-| `ADR 0011:23` | 未写「替身可直接包被测设备」 | E-C2 补一句 |
+| `IAudioDevice.h:29-30`、`ADR 0010:67`、`ADR 0011:11/23` | 四处契约漂移（详见 §5.3） | E-C2 修正注释，不改行为 |
 | `sdk/test/AGENTS.md:31-46` | 仍在教 `if (fixture.exists(...))` 写法，是裸 return 的温床 | E-B1 改成 `skipCase` 模板 |
 | `sdk/test/AGENTS.md:32` | 「所有测试必须使用 `RealMediaFixture`」与合成素材先例（`SyntheticWav` / `TempMediaDir`）冲突 | E-B1 改为「真实素材用 `RealMediaFixture`；合成素材用 `TempMediaDir` / `SyntheticWav`」 |
 | `doc/test_coverage_design.md:47-56` | 66.3 → 75.5% 表口径不明，与同文件 33.17% 表互斥 | E-F1 标「勿引用」 |
