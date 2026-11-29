@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <ExtractorFactory.h>
@@ -196,8 +197,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("music-ape.ape");
+        // real-media: ape
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -247,8 +249,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("小镇姑娘-陶喆.flac");
+        // real-media: flac
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -319,7 +322,7 @@ TEST_SUITE("PacketFactory")
         CHECK(heldAfterMuchLater == heldAtEnd);
         CHECK(heldAtEnd <= maxPacketBytes * 2 + 16 * 1024);
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held "
                      << heldAfterMuchLater);
     }
@@ -331,8 +334,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("小镇姑娘-陶喆.128.mp3");
+        // real-media: mp3
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -394,7 +398,7 @@ TEST_SUITE("PacketFactory")
         CHECK(static_cast<off64_t>(totalBytes)
               >= extractor->getDataSize() - extractor->getAudioDataOffset() - 128);
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
     }
 
@@ -408,8 +412,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("music-mkv.mkv");
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -479,7 +484,7 @@ TEST_SUITE("PacketFactory")
         CHECK(secondCount == count);
         CHECK(secondBytes == totalBytes);
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
     }
 
@@ -488,8 +493,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("WavinFlag.aac");
+        // real-media: aac
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -545,7 +551,7 @@ TEST_SUITE("PacketFactory")
         CHECK(heldAtEnd <= maxPacketBytes * 2 + 16 * 1024);
         CHECK(static_cast<off64_t>(totalBytes) == extractor->getDataSize());
 
-        MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+        MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                      << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
     }
 
@@ -556,8 +562,9 @@ TEST_SUITE("PacketFactory")
     {
         RealMediaFixture fixture;
         const std::string name("Ringtones-耳聆网.ogg");
+        // real-media: ogg
         if (!fixture.exists(name)) {
-            MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -601,9 +608,10 @@ TEST_SUITE("PacketFactory")
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].name);
-            INFO(name);
+            INFO(std::string(name));
+            // real-media: aiff
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -700,7 +708,7 @@ TEST_SUITE("PacketFactory")
                 CHECK_MESSAGE(hostEndian, "aiff 首包没有换成主机字节序");
             }
 
-            MESSAGE(name << ": packets " << count << ", totalBytes " << totalBytes
+            MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                          << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
         }
     }

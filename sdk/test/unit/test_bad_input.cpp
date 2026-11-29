@@ -925,7 +925,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("corrupted mid-stream reports DataCorrupted after audio was heard")
     {
         RealMediaFixture fixture;
+        // real-media: mp3
         if (!fixture.exists("像我这样的人-毛不易.128.mp3")) {
+            skipCase("real-media: 像我这样的人-毛不易.128.mp3 未随仓库下发");
             return;
         }
         TempFileSet tmp("codec");
@@ -961,7 +963,9 @@ TEST_SUITE("BadInput Rejection")
         RealMediaFixture fixture;
         // #37 之后单包坏帧是「跳过继续」，错误要等 EOS 才汇总，所以素材必须短到能在
         // 用例超时内播完：3.7 s 的 ogg，坏页在 50% 处，播到 2.7 s 就 EOS 并汇总。
+        // real-media: ogg
         if (!fixture.exists("Ringtones-耳聆网.ogg")) {
+            skipCase("real-media: Ringtones-耳聆网.ogg 未随仓库下发");
             return;
         }
         TempFileSet tmp("player");
@@ -1109,7 +1113,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("flac streaminfo with zero sample rate is rejected without crash")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists("小镇姑娘-陶喆.flac")) {
+            skipCase("real-media: 小镇姑娘-陶喆.flac 未随仓库下发");
             return;
         }
         TempFileSet tmp("flac_zero_sr");
@@ -1136,7 +1142,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("flac oversized metadata block does not allocate on the stack")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists("小镇姑娘-陶喆.flac")) {
+            skipCase("real-media: 小镇姑娘-陶喆.flac 未随仓库下发");
             return;
         }
         TempFileSet tmp("flac_big_block");
@@ -1164,7 +1172,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("asf object with zero size terminates instead of spinning")
     {
         RealMediaFixture fixture;
+        // real-media: asf
         if (!fixture.exists("萨克斯机.asf")) {
+            skipCase("real-media: 萨克斯机.asf 未随仓库下发");
             return;
         }
         TempFileSet tmp("asf_zero_obj");
@@ -1189,7 +1199,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("wma object with zero size terminates instead of spinning")
     {
         RealMediaFixture fixture;
+        // real-media: wma
         if (!fixture.exists("十七岁-陶喆.96.wma")) {
+            skipCase("real-media: 十七岁-陶喆.96.wma 未随仓库下发");
             return;
         }
         TempFileSet tmp("wma_zero_obj");
@@ -1215,7 +1227,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("aac header with zero sync word is rejected")
     {
         RealMediaFixture fixture;
+        // real-media: aac
         if (!fixture.exists("WavinFlag.aac")) {
+            skipCase("real-media: WavinFlag.aac 未随仓库下发");
             return;
         }
         TempFileSet tmp("aac_zero_sync");
@@ -1232,7 +1246,9 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("aac header with zero channel configuration is rejected")
     {
         RealMediaFixture fixture;
+        // real-media: aac
         if (!fixture.exists("WavinFlag.aac")) {
+            skipCase("real-media: WavinFlag.aac 未随仓库下发");
             return;
         }
         TempFileSet tmp("aac_zero_ch");
@@ -1528,7 +1544,9 @@ TEST_SUITE("BadInput Rejection")
     {
         RealMediaFixture fixture;
         const char *name = "俱乐部音乐循环-Freesound.aiff";
+        // real-media: aiff
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -1560,7 +1578,9 @@ TEST_SUITE("BadInput Rejection")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.flac";
+        // real-media: flac
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -1592,7 +1612,9 @@ TEST_SUITE("BadInput Rejection")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.128.mp3";
+        // real-media: mp3
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -1631,7 +1653,9 @@ TEST_SUITE("BadInput Rejection")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -1683,7 +1707,9 @@ TEST_SUITE("BadInput Rejection")
     {
         RealMediaFixture fixture;
         const char *name = "Ringtones-耳聆网.ogg";
+        // real-media: ogg
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         TempFileSet tmp("ogg60");
@@ -1775,7 +1801,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.flac";
+        // real-media: flac
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1792,7 +1820,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "像我这样的人-毛不易.128.mp3";
+        // real-media: mp3
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1806,7 +1836,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "WavinFlag.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1823,7 +1855,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "music-ape.ape";
+        // real-media: ape
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1838,7 +1872,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "摇滚乐_Freesound.m4a";
+        // real-media: m4a
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1852,7 +1888,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "萨克斯机.asf";
+        // real-media: asf
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1870,7 +1908,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "Ringtones-耳聆网.ogg";
+        // real-media: ogg
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1913,7 +1953,9 @@ TEST_SUITE("BadInput Frames")
     {
         RealMediaFixture fixture;
         const char *name = "摇滚乐_Freesound.m4a";
+        // real-media: m4a
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -1964,7 +2006,9 @@ TEST_SUITE("BadInput Duration")
     {
         RealMediaFixture fixture;
         const char *name = "俱乐部音乐循环-Freesound.aiff";
+        // real-media: aiff
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -1979,7 +2023,9 @@ TEST_SUITE("BadInput Duration")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         BadFrameMeasurement run
@@ -2000,7 +2046,9 @@ TEST_SUITE("BadInput Duration")
     {
         RealMediaFixture fixture;
         const char *name = "摇滚乐_Freesound.m4a";
+        // real-media: m4a
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -2029,7 +2077,9 @@ TEST_SUITE("BadInput Duration")
     {
         RealMediaFixture fixture;
         const char *name = "萨克斯机.asf";
+        // real-media: asf
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -2067,7 +2117,9 @@ TEST_SUITE("BadInput Duration")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.flac";
+        // real-media: flac
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath   = fixture.mediaPath(name);
@@ -2098,7 +2150,9 @@ TEST_SUITE("BadInput Duration")
     {
         RealMediaFixture fixture;
         const char *name = "Ringtones-耳聆网.ogg";
+        // real-media: ogg
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::vector<char> data = readWholeFile(fixture.mediaPath(name));
@@ -2179,7 +2233,9 @@ TEST_SUITE("BadInput Tags")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.128.mp3";
+        // real-media: mp3
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         const std::string goodPath = fixture.mediaPath(name);
@@ -2225,7 +2281,9 @@ TEST_SUITE("BadInput Tags")
     {
         RealMediaFixture fixture;
         const char *name = "WavinFlag.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         const std::string goodPath = fixture.mediaPath(name);
@@ -2276,7 +2334,9 @@ TEST_SUITE("BadInput Tags")
         const char *wavName = "music.wav";
         const char *mp3Name = "小镇姑娘-陶喆.128.mp3";
         const char *aacName = "WavinFlag.aac";
+        // real-media: wav/mp3/aac
         if (!fixture.exists(wavName) || !fixture.exists(mp3Name) || !fixture.exists(aacName)) {
+            skipCase((std::string("real-media: ") + wavName + " / " + mp3Name + " / " + aacName + " 未随仓库下发").c_str());
             return;
         }
         TempFileSet tmp("batch_tag");
@@ -2334,7 +2394,9 @@ TEST_SUITE("BadInput Tags")
     {
         RealMediaFixture fixture;
         const char *name = "像我这样的人-毛不易.128.mp3";
+        // real-media: mp3
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::vector<char> good = readWholeFile(fixture.mediaPath(name));
@@ -2386,7 +2448,9 @@ TEST_SUITE("BadInput Tags")
     {
         RealMediaFixture fixture;
         const char *name = "摇滚乐_Freesound.m4a";
+        // real-media: m4a
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath = fixture.mediaPath(name);
@@ -2414,7 +2478,9 @@ TEST_SUITE("BadInput Tags")
     {
         RealMediaFixture fixture;
         const char *name = "WavinFlag.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
         std::string goodPath = fixture.mediaPath(name);
@@ -2458,7 +2524,9 @@ TEST_SUITE("BadInput Tags")
         RealMediaFixture fixture;
         TempFileSet tmp("reject_all");
         for (const Item &item : items) {
+            // real-media: aac
             if (!fixture.exists(item.name)) {
+                skipCase((std::string("real-media: ") + item.name + " 未随仓库下发").c_str());
                 continue;
             }
             std::vector<char> broken = readWholeFile(fixture.mediaPath(item.name));

@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioDecodeProcess.h>
@@ -73,8 +74,9 @@ TEST_SUITE("PacketSupply")
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].fileName);
+            // real-media: mp3
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 

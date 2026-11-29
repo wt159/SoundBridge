@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
@@ -265,8 +266,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("instruments are readable on the playback path for short and long tracks")
     {
         RealMediaFixture fixture;
+        // real-media: ogg/wma
         if (!fixture.exists(kShortOgg) || !fixture.exists(kLongWma)) {
-            std::printf("[SKIP] %s / %s (素材未随仓库下发)\n", kShortOgg, kLongWma);
+            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发").c_str());
             return;
         }
 
@@ -486,8 +488,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("flac stays inside the held bytes cap and decodes in parallel with delivery")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists(kFlac)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kFlac);
+            skipCase((std::string("real-media: ") + kFlac + " 未随仓库下发").c_str());
             return;
         }
 
@@ -525,8 +528,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("whole view supply is red under both criteria")
     {
         RealMediaFixture fixture;
+        // real-media: flac
         if (!fixture.exists(kFlac)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kFlac);
+            skipCase((std::string("real-media: ") + kFlac + " 未随仓库下发").c_str());
             return;
         }
 
@@ -570,8 +574,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.flac";
+        // real-media: flac
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -597,7 +602,7 @@ TEST_SUITE("StreamingBudget")
         CHECK(second.bytes == 52513104);
         CHECK(second.metrics.packetsPulled == first.metrics.packetsPulled);
 
-        MESSAGE(name << ": packets " << first.metrics.packetsPulled
+        MESSAGE(std::string(name) << ": packets " << first.metrics.packetsPulled
                      << ", peakHeldBytes " << first.metrics.peakHeldBytes
                      << ", startToFirstPcmUs " << first.metrics.startToFirstPcmUs
                      << ", deliveredBytes " << first.bytes << ", replay bytes "
@@ -611,8 +616,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "小镇姑娘-陶喆.128.mp3";
+        // real-media: mp3
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -661,8 +667,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "WavinFlag.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -711,8 +718,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("ogg vorbis plays to end without a page table")
     {
         RealMediaFixture fixture;
+        // real-media: ogg
         if (!fixture.exists(kShortOgg)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kShortOgg);
+            skipCase((std::string("real-media: ") + kShortOgg + " 未随仓库下发").c_str());
             return;
         }
 
@@ -750,8 +758,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "48000_fltp_1.aac";
+        // real-media: aac
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -789,8 +798,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -848,8 +858,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -876,8 +887,9 @@ TEST_SUITE("StreamingBudget")
     {
         RealMediaFixture fixture;
         const char *name = "music-mkv.mkv";
+        // real-media: mkv
         if (!fixture.exists(name)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", name);
+            skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
 
@@ -903,8 +915,9 @@ TEST_SUITE("StreamingBudget")
 
     TEST_CASE("silence fill counter only covers the silence windows")    {
         RealMediaFixture fixture;
+        // real-media: ogg
         if (!fixture.exists(kShortOgg)) {
-            std::printf("[SKIP] %s (素材未随仓库下发)\n", kShortOgg);
+            skipCase((std::string("real-media: ") + kShortOgg + " 未随仓库下发").c_str());
             return;
         }
 
@@ -936,8 +949,9 @@ TEST_SUITE("StreamingBudget")
     TEST_CASE("instrument readings are reproducible across two runs")
     {
         RealMediaFixture fixture;
+        // real-media: ogg/wma
         if (!fixture.exists(kShortOgg) || !fixture.exists(kLongWma)) {
-            std::printf("[SKIP] %s / %s (素材未随仓库下发)\n", kShortOgg, kLongWma);
+            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发").c_str());
             return;
         }
 
@@ -1007,9 +1021,10 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < kPcmCaseCount; ++i) {
             const std::string name(kPcmCases[i].name);
-            INFO(name);
+            INFO(std::string(name));
+            // real-media: aiff
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1054,7 +1069,7 @@ TEST_SUITE("StreamingBudget")
                           name << ": 交付 " << observation.bytes << " 字节，覆盖度基线 "
                                << facts.payloadBytes);
 
-            MESSAGE(name << ": packets " << profile.count << ", maxPacket "
+            MESSAGE(std::string(name) << ": packets " << profile.count << ", maxPacket "
                          << profile.maxPacketBytes << " -> upper " << upper << ", peak "
                          << observation.metrics.peakHeldBytes << "; firstPcm packets "
                          << observation.metrics.packetsPulledAtFirstPcm << "/"
@@ -1128,7 +1143,7 @@ TEST_SUITE("StreamingBudget")
         CHECK_MESSAGE(observation.bytes <= expected + tolerance,
                       "重采样后的交付量 " << observation.bytes << " 多于期望 " << expected);
 
-        MESSAGE(name << ": resampled delivered " << observation.bytes << " / expected "
+        MESSAGE(std::string(name) << ": resampled delivered " << observation.bytes << " / expected "
                      << expected << ", packets " << observation.metrics.packetsPulled);
     }
 
@@ -1140,9 +1155,10 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < kPcmCaseCount; ++i) {
             const std::string name(kPcmCases[i].name);
-            INFO(name);
+            INFO(std::string(name));
+            // real-media: multi
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1191,7 +1207,7 @@ TEST_SUITE("StreamingBudget")
                           name << ": seek 后交付 " << delivered << " 字节，多于期望 " << expectedAfter
                                << "（容差 " << toleranceBytes << "）");
 
-            MESSAGE(name << ": seek " << plan.seekTargetMs << " ms, firstPcm " << firstMs
+            MESSAGE(std::string(name) << ": seek " << plan.seekTargetMs << " ms, firstPcm " << firstMs
                          << " ms, delivered after seek " << delivered << " / expected "
                          << expectedAfter << ", total " << observation.bytes << ", packets "
                          << observation.metrics.packetsPulled);
@@ -1218,9 +1234,10 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < sizeof(raCases) / sizeof(raCases[0]); ++i) {
             const std::string name(raCases[i].name);
-            INFO(name);
+            INFO(std::string(name));
+            // real-media: multi
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1274,7 +1291,7 @@ TEST_SUITE("StreamingBudget")
                           name << ": seek 后交付 " << delivered << " 字节，多于期望 "
                                << expectedAfter << "（容差 " << toleranceBytes << "）");
 
-            MESSAGE(name << ": seek " << targetMs << " ms, firstPcm " << firstMs
+            MESSAGE(std::string(name) << ": seek " << targetMs << " ms, firstPcm " << firstMs
                          << " ms, delivered after seek " << delivered << " / expected "
                          << expectedAfter << ", tolerance " << toleranceMs << " ms / "
                          << toleranceBytes << " bytes, total " << observation.bytes
@@ -1299,9 +1316,10 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             const std::string name(cases[i].name);
-            INFO(name);
+            INFO(std::string(name));
+            // real-media: wav
             if (!fixture.exists(name)) {
-                MESSAGE("[SKIP] " << name << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 continue;
             }
 
@@ -1331,7 +1349,7 @@ TEST_SUITE("StreamingBudget")
                                << static_cast<int>(observation.endState));
             CHECK_MESSAGE(!observation.errorDetail.empty(),
                           name << ": EOS 汇总没有给出错误原因");
-            MESSAGE(name << ": seek " << plan.seekTargetMs << " ms / declared " << declaredMs
+            MESSAGE(std::string(name) << ": seek " << plan.seekTargetMs << " ms / declared " << declaredMs
                          << " ms -> error " << static_cast<int>(observation.error) << " ("
                          << observation.errorDetail << "), delivered after seek "
                          << observation.bytesAfterSeek << ", total " << observation.bytes);
@@ -1349,9 +1367,10 @@ TEST_SUITE("StreamingBudget")
                                           size_t decoderWorkspaceBytes = 0)
         {
             const std::string fileName(name);
-            INFO(fileName);
+            INFO(std::string(fileName));
+            // real-media: multi
             if (!fixture.exists(fileName)) {
-                MESSAGE("[SKIP] " << fileName << " (素材未随仓库下发)");
+                skipCase((std::string("real-media: ") + fileName + " 未随仓库下发").c_str());
                 return;
             }
 
@@ -1359,7 +1378,7 @@ TEST_SUITE("StreamingBudget")
                 = measurePacketProfile(fixture.mediaDir(), name, extension);
             REQUIRE(profile.count > 1);
             REQUIRE(profile.maxPacketBytes > 0);
-            MESSAGE(fileName << ": maxPacket " << profile.maxPacketBytes);
+            MESSAGE(std::string(fileName) << ": maxPacket " << profile.maxPacketBytes);
 
             const PlaybackObservation observation
                 = playWholeTrack(fixture.mediaDir(), fileName, extension, timeoutMs);
@@ -1392,7 +1411,7 @@ TEST_SUITE("StreamingBudget")
             CHECK(deliveredMs + tolerance >= declaredMs);
             CHECK(deliveredMs <= declaredMs + tolerance);
 
-            MESSAGE(fileName << ": packets " << profile.count << " (maxPacket "
+            MESSAGE(std::string(fileName) << ": packets " << profile.count << " (maxPacket "
                              << profile.maxPacketBytes << "), peak "
                              << observation.metrics.peakHeldBytes << " / upper " << upper
                              << ", firstPcm packets "

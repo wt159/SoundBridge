@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SkipGuard.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioDecodeProcess.h>
@@ -57,8 +58,9 @@ TEST_SUITE("MediaCoverage")
         bool checkCoverage(const RealMediaFixture &fixture, const MediaCase &item)
         {
             const std::string name(item.fileName);
+            // real-media: wma
             if (!fixture.exists(name)) {
-                std::printf("[SKIP] %s (素材未随仓库下发)\n", name.c_str());
+                skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
                 return false;
             }
 
@@ -114,7 +116,7 @@ TEST_SUITE("MediaCoverage")
                 = declared.durationMs > tolerance ? declared.durationMs - tolerance : 0;
             const uint64_t upper = declared.durationMs + tolerance;
 
-            MESSAGE(name << ": declared " << declared.durationMs << "ms, measured " << measuredMs
+            MESSAGE(std::string(name) << ": declared " << declared.durationMs << "ms, measured " << measuredMs
                          << "ms, tolerance " << tolerance << "ms");
 
             CHECK_MESSAGE(measuredMs >= lower,
