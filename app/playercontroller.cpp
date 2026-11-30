@@ -40,8 +40,15 @@ QString PlayerController::errorReasonText(soundbridge::ErrorCode code)
 // 位置来自已播到的 curPositionMs（规格 8.3：必须带已播到的位置）。
 QString PlayerController::composeErrorSubtitle(soundbridge::ErrorCode code, bool autoSkip,
                                                qulonglong positionMs, int trackIndex,
-                                               const QString &detail)
+                                               const QString &detail, const QString &path)
 {
+    /* 显式命令失败（§5.2 注记 1）：trackIndex < 0 且 path 非空 = addTrack 单文件加入失败。
+       detail 是内部英文术语，不得外显；本次也没有发生播放跳过/停止与播放位置，
+       故只给错误码基础文案，既不拼 ` - SKIPPED/STOPPED` 也不拼 ` AT mm:ss`。 */
+    if (trackIndex < 0 && !path.isEmpty()) {
+        return errorReasonText(code);
+    }
+
     // 批量扫描汇总（不绑定曲目）：detail 就是「N 个文件无法播放」，直接显示计数
     if (trackIndex < 0 && !detail.isEmpty()) {
         return detail.toUpper();
@@ -74,6 +81,11 @@ PlayerController::~PlayerController() = default;
 void PlayerController::addMusicDirectory(const std::string &path)
 {
     m_player->addMusicDirectory(path);
+}
+
+void PlayerController::addTrack(const std::string &path)
+{
+    m_player->addTrack(path);
 }
 
 /* 列表编辑（地图 #260 / 执行票 #269）：下标语义与越界丢弃完全交给 SDK，
@@ -257,13 +269,14 @@ void PlayerController::onError(soundbridge::ErrorCode code, const std::string &d
                                int trackIndex, const std::string &path, const std::string &traceId)
 {
     const QString detailText = QString::fromUtf8(detail.c_str());
-    m_viewState.subtitle
-        = composeErrorSubtitle(code, m_autoSkipOnError, m_viewState.positionMs, trackIndex, detailText);
+    const QString pathText   = QString::fromUtf8(path.c_str());
+    m_viewState.subtitle     = composeErrorSubtitle(code, m_autoSkipOnError,
+                                                m_viewState.positionMs, trackIndex, detailText,
+                                                pathText);
     m_errorSubtitleActive = true;
     publishViewState();
-    emit errorOccurred(static_cast<int>(code), detailText, trackIndex,
-                       QString::fromUtf8(path.c_str()), QString::fromUtf8(traceId.c_str()),
-                       m_autoSkipOnError);
+    emit errorOccurred(static_cast<int>(code), detailText, trackIndex, pathText,
+                       QString::fromUtf8(traceId.c_str()), m_autoSkipOnError);
 }
 
 void PlayerController::publishViewState()

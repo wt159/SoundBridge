@@ -8,11 +8,17 @@ Copyright (c) Deng Zhimao Co., Ltd. 1990-2021. All rights reserved.
 * @date          2021-04-20
 *******************************************************************/
 #include "mainwindow.h"
+#include "ExtractorFactory.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
 #include <QFileInfoList>
 #include <QGuiApplication>
+#include <QMimeData>
+#include <QUrl>
 #include <QMessageBox>
 #include <QPainter>
 #include <QScreen>
@@ -94,6 +100,41 @@ void warnIfSettingsWriteFailed(const QSettings &settings)
                   static_cast<int>(settings.status()));
     }
 }
+
+/* 文件过滤器与拖放预过滤的唯一来源 = ExtractorFactory 注册表（规格 §8.10）。
+   不维护第二套白名单：注册表增删格式时 UI 自动跟随，大小写口径与扫描同源。 */
+QString audioFileFilter()
+{
+    const std::vector<std::string> extensions = ExtractorFactory::registeredExtensions();
+    QStringList patterns;
+    for (const std::string &extension : extensions) {
+        patterns.push_back("*" + QString::fromStdString(extension));
+    }
+    return "Audio files (" + patterns.join(QStringLiteral(" ")) + ")";
+}
+
+bool isSupportedAudioPath(const QString &path)
+{
+    return ExtractorFactory::isSupportedExtension(QFileInfo(path).suffix().toStdString());
+}
+
+/* 只接受 file://（规格 §8.10）：其它 MIME 或任一非本地 URL 整体拒绝。 */
+bool hasOnlyLocalFileUrls(const QMimeData *mimeData)
+{
+    if (mimeData == nullptr || !mimeData->hasUrls()) {
+        return false;
+    }
+    const QList<QUrl> urls = mimeData->urls();
+    if (urls.isEmpty()) {
+        return false;
+    }
+    for (const QUrl &url : urls) {
+        if (!url.isLocalFile()) {
+            return false;
+        }
+    }
+    return true;
+}
 }
 
 QString MainWindow::playbackModeText(PlaybackMode mode) const
@@ -139,6 +180,8 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     /* Initialize UI layout */
     musicLayout();
     applyWindowPolicy();
+    /* 拖放（规格 §8.10）：主窗口接外部拖入；两个列表不启用内建拖放。 */
+    setAcceptDrops(true);
 
     /* Initialize media player */
     mediaPlayerInit(ports.player);
@@ -146,15 +189,15 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
        接口本身不是 QObject，无法从 PlayerCommandPort* 交叉转型，由注入方显式给出。 */
     m_signalSource = (ports.player != nullptr) ? ports.playerSignals : mController.get();
 
-    /* 曲库根（ADR 0016）：注入优先，缺省维持现状。 */
-    mMusicDirectory = ports.musicDirectory;
-    if (mMusicDirectory.isEmpty()) {
-        mMusicDirectory = QCoreApplication::applicationDirPath() + "/../../music";
-    }
+    /* 曲库根（规格 §8.10）：注入 > `library/music_root` > 默认探测；默认值不落盘。 */
+    mMusicDirectory  = resolveMusicRoot(ports.musicDirectory);
+    mSelectFiles     = ports.selector.selectFiles;
+    mSelectDirectory = ports.selector.selectDirectory;
 
     /* 浮层（ADR 0015）：与触发按钮同窗口，Qt::Popup 自带点外部关闭。 */
     mVolumePopup   = new VolumePopup(mPushButton[6]);
     mPlaylistPopup = new PlaylistPopup(mPushButton[5]);
+    mAddPopup      = new AddPopup(mPushButton[7]);
 
     /* 音量写盘去抖（规格 §6.1）：滑杆拖动每像素一次 valueChanged，不能逐次写盘。 */
     mVolumeSaveTimer = new QTimer(this);
@@ -175,6 +218,10 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
             SLOT(panelTrackRemoveRequested(int)));
     connect(mPlaylistPopup, SIGNAL(clearPlaylistRequested()), this,
             SLOT(panelClearPlaylistRequested()));
+    connect(mAddPopup, SIGNAL(openFilesRequested()), this, SLOT(requestOpenFiles()));
+    connect(mAddPopup, SIGNAL(setLibraryFolderRequested()), this,
+            SLOT(requestSetLibraryFolder()));
+    connect(mAddPopup, SIGNAL(rescanRequested()), this, SLOT(requestRescanLibrary()));
 
     restoreWindowState();
 
@@ -189,6 +236,7 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     connect(mPushButton[4], SIGNAL(clicked()), this, SLOT(btn_playMode_clicked()));
     connect(mPushButton[5], SIGNAL(clicked()), this, SLOT(btn_playList_clicked()));
     connect(mPushButton[6], SIGNAL(clicked()), this, SLOT(btn_volume_clicked()));
+    connect(mPushButton[7], SIGNAL(clicked()), this, SLOT(btn_add_clicked()));
 
     /* List signals */
     connect(mListWidget, SIGNAL(itemClicked(QListWidgetItem *)), this,
@@ -217,7 +265,7 @@ void MainWindow::musicLayout()
     QPalette pal;
 
     /* Buttons */
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 8; i++)
         mPushButton[i] = new QPushButton();
 
     /* Labels */
@@ -293,6 +341,7 @@ void MainWindow::musicLayout()
     mPushButton[4]->setObjectName("btn_mode");
     mPushButton[5]->setObjectName("btn_menu");
     mPushButton[6]->setObjectName("btn_volume");
+    mPushButton[7]->setObjectName("btn_add");
 
     /* Set button state（doc/app-ui-spec.md §8.4–§8.6）：收藏 checkable、菜单可点性由列表驱动、
        音量不做 checkable（静音由浮层里的 btn_mute 表达）。 */
@@ -305,6 +354,15 @@ void MainWindow::musicLayout()
     mPushButton[5]->setAccessibleDescription("Playlist");
     mPushButton[6]->setToolTip("Volume: 100%");
     mPushButton[6]->setAccessibleDescription("Volume: 100%");
+    /* 曲库入口（规格 §8.10）：文本按钮，恒 enabled——空列表恰是最需要入口的场景。 */
+    mPushButton[7]->setText("Add music");
+    mPushButton[7]->setToolTip("Add music");
+    mPushButton[7]->setAccessibleDescription("Add music");
+    mPushButton[7]->setMinimumSize(92, 25);
+    mPushButton[7]->setMaximumSize(92, 25);
+    QFont addFont = mPushButton[7]->font();
+    addFont.setPixelSize(10);
+    mPushButton[7]->setFont(addFont);
 
     /* H0 layout */
     /* 两栏只锁宽度；高度交给布局计算，否则 480 的死值会盖掉最小窗口下的实际需求。 */
@@ -476,6 +534,7 @@ void MainWindow::musicLayout()
     QSpacerItem *hSpacer6 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
     QSpacerItem *hSpacer7 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
     QSpacerItem *hSpacer8 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer10 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
     QSpacerItem *hSpacer9 = new QSpacerItem(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
 
     for (int i = 3; i < 7; i++) {
@@ -491,6 +550,8 @@ void MainWindow::musicLayout()
     mHBoxLayout[3]->addWidget(mPushButton[5]);
     mHBoxLayout[3]->addSpacerItem(hSpacer8);
     mHBoxLayout[3]->addWidget(mPushButton[6]);
+    mHBoxLayout[3]->addSpacerItem(hSpacer10);
+    mHBoxLayout[3]->addWidget(mPushButton[7]);
     mHBoxLayout[3]->addSpacerItem(hSpacer9);
     mHBoxLayout[3]->setContentsMargins(0, 0, 0, 0);
     mHBoxLayout[3]->setAlignment(Qt::AlignHCenter);
@@ -578,6 +639,11 @@ void MainWindow::persistWindowState()
     settings.setValue("playback/volume", m_commands->volume());
     settings.setValue("playback/muted", m_commands->muted());
     settings.setValue("library/favorites", favoritesToList(mFavorites));
+    /* 曲库根兜底（§8.10）：确认目录时已即时写过，这里只防中途异常丢写；
+       默认探测结果永不落盘。 */
+    if (mMusicRootFromUser) {
+        settings.setValue("library/music_root", mMusicDirectory);
+    }
     warnIfSettingsWriteFailed(settings);
 }
 
@@ -626,6 +692,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::btn_play_clicked()
 {
+    clearFilesIgnoredNotice();
     m_commands->playPause();
 }
 
@@ -743,11 +810,13 @@ void MainWindow::panelTrackRemoveRequested(int index)
 
 void MainWindow::panelClearPlaylistRequested()
 {
+    clearFilesIgnoredNotice();
     m_commands->clearPlaylist();
 }
 
 void MainWindow::requestRemoveTrack(int row)
 {
+    clearFilesIgnoredNotice();
     /* 行号来自某次渲染的快照，命令执行时刻列表可能已经变短（面板上一次重建之后又删过）：
        越界直接丢弃，也不记锚点——否则锚点会劫持之后某次重扫的 currentRow。 */
     if (row < 0 || row >= m_commands->trackCount()) {
@@ -765,6 +834,7 @@ void MainWindow::requestRemoveTrack(int row)
    被新命令取代 = 重启计时（已上屏的 SWITCHING 保留——仍在切歌中）。 */
 void MainWindow::beginSwitchGuard()
 {
+    clearFilesIgnoredNotice();
     mSwitchFromIndex = m_commands->currentTrackIndex();
     mSwitchGuardTimer->start();
 }
@@ -846,14 +916,169 @@ void MainWindow::autoSkipToggled(bool checked)
 
 void MainWindow::scanSongs()
 {
-    QDir dir(mMusicDirectory);
+    scanLibraryRoot(mMusicDirectory);
+}
+
+void MainWindow::scanLibraryRoot(const QString &root)
+{
+    QDir dir(root);
     QDir dirbsolutePath(dir.absolutePath());
     if (dirbsolutePath.exists()) {
         m_commands->addMusicDirectory(dirbsolutePath.absolutePath().toUtf8().constData());
     } else {
         LogMessage(LogLevel::Warning, kTag, "dir not exist");
-        LogPrintf(LogLevel::Warning, kTag, "dir is %s",
-                  mMusicDirectory.toUtf8().constData());
+        LogPrintf(LogLevel::Warning, kTag, "dir is %s", root.toUtf8().constData());
+    }
+}
+
+QString MainWindow::resolveMusicRoot(const QString &injected) const
+{
+    /* 规格 §8.10 三级：注入 > `library/music_root` > 默认探测。默认探测结果不写键
+       ——否则 portable 包首次运行就把「包旁的 music」固化成用户设置。 */
+    if (!injected.isEmpty()) {
+        return injected;
+    }
+    QSettings settings;
+    const QString stored = settings.value("library/music_root").toString();
+    if (!stored.isEmpty()) {
+        return stored;
+    }
+    const QString appDir    = QCoreApplication::applicationDirPath();
+    const QString besideExe = appDir + "/music";
+    if (QDir(besideExe).exists()) {
+        return besideExe;
+    }
+    return appDir + "/../../music";
+}
+
+void MainWindow::restartLibraryScan(const QString &root)
+{
+    if (root.isEmpty()) {
+        return;
+    }
+    if (m_commands->trackCount() == 0) {
+        /* 空列表的清空是幂等丢弃、不发列表帧——链式等待会永久挂起（§8.10）。 */
+        scanLibraryRoot(root);
+        return;
+    }
+    /* `clearPlaylistSync` 内置 `cancelScan()`（ADR 0021 决策 6「清空胜」）：先清后扫与
+       先扫后清都会被取消，只能等清空的空帧到达后再提交扫描（renderPlayerViewState 消费）。 */
+    mPendingLibraryScan = root;
+    m_commands->clearPlaylist();
+}
+
+void MainWindow::clearFilesIgnoredNotice()
+{
+    mFilesIgnoredActive = false;
+    mFilesIgnoredText.clear();
+}
+
+void MainWindow::btn_add_clicked()
+{
+    LogPrintf(LogLevel::Debug, kTag, "btn_add_clicked visible=%d",
+              mAddPopup->isVisible() ? 1 : 0);
+    if (mAddPopup->isVisible()) {
+        mAddPopup->hide();
+        return;
+    }
+    mAddPopup->popup();
+}
+
+void MainWindow::requestOpenFiles()
+{
+    clearFilesIgnoredNotice();
+    QStringList paths;
+    if (mSelectFiles) {
+        paths = mSelectFiles();
+    } else {
+        paths = QFileDialog::getOpenFileNames(this, "Open files", mMusicDirectory,
+                                              audioFileFilter());
+    }
+    /* 按返回顺序逐个下发（§8.10）；取消/空返回零命令。UI 侧不去重、不预过滤：
+       对话框已按注册扩展名过滤，手输路径交 SDK sniff。 */
+    for (const QString &path : paths) {
+        if (!path.isEmpty()) {
+            m_commands->addTrack(path.toUtf8().constData());
+        }
+    }
+}
+
+void MainWindow::requestSetLibraryFolder()
+{
+    clearFilesIgnoredNotice();
+    QString directory;
+    if (mSelectDirectory) {
+        directory = mSelectDirectory();
+    } else {
+        directory = QFileDialog::getExistingDirectory(this, "Set library folder",
+                                                      mMusicDirectory);
+    }
+    if (directory.isEmpty()) {
+        return; /* 取消：零命令、零可见变化（§8.10）。 */
+    }
+    mMusicDirectory    = directory;
+    mMusicRootFromUser = true;
+    QSettings settings;
+    settings.setValue("library/music_root", directory);
+    warnIfSettingsWriteFailed(settings);
+    restartLibraryScan(directory);
+}
+
+void MainWindow::requestRescanLibrary()
+{
+    clearFilesIgnoredNotice();
+    if (mMusicDirectory.isEmpty()) {
+        LogPrintf(LogLevel::Warning, kTag, "rescan without library root");
+        return;
+    }
+    restartLibraryScan(mMusicDirectory);
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    /* 只接受 file://（§8.10）；其它 MIME 或任一非本地 URL 在进入即拒绝，系统给禁止光标。 */
+    if (hasOnlyLocalFileUrls(event->mimeData())) {
+        event->acceptProposedAction();
+        return;
+    }
+    event->ignore();
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    if (!hasOnlyLocalFileUrls(event->mimeData())) {
+        event->ignore();
+        return;
+    }
+
+    QStringList files;
+    QStringList directories;
+    int ignored = 0;
+    for (const QUrl &url : event->mimeData()->urls()) {
+        const QString path = url.toLocalFile();
+        const QFileInfo info(path);
+        if (info.isDir()) {
+            directories.push_back(path);
+        } else if (info.isFile() && isSupportedAudioPath(path)) {
+            files.push_back(path);
+        } else {
+            /* 未注册扩展名，或既非文件也非目录（路径已失效）。 */
+            ++ignored;
+        }
+    }
+
+    event->acceptProposedAction();
+    /* 顺序固定先文件后目录（§8.10）；目录内容不预筛，交 SDK 扫描白名单。 */
+    for (const QString &path : files) {
+        m_commands->addTrack(path.toUtf8().constData());
+    }
+    for (const QString &path : directories) {
+        m_commands->addMusicDirectory(path.toUtf8().constData());
+    }
+    if (ignored > 0) {
+        mFilesIgnoredText   = QString("%1 FILES IGNORED - UNSUPPORTED FORMAT").arg(ignored);
+        mFilesIgnoredActive = true;
+        mNowPlayingSubtitle->setText(mFilesIgnoredText);
     }
 }
 
@@ -924,10 +1149,20 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         && (viewState.playlist.isEmpty() || viewState.currentTrackIndex < 0)) {
         clearSwitchGuard();
     }
+    /* 换根/重扫的链式第二步（§8.10）：清空的空帧到达后才提交扫描（ADR 0021 决策 6）。 */
+    if (!mPendingLibraryScan.isEmpty() && viewState.playlist.isEmpty()) {
+        const QString root = mPendingLibraryScan;
+        mPendingLibraryScan.clear();
+        scanLibraryRoot(root);
+    }
     /* subtitle 上屏：切换中优先于已到达的状态文案。错误到达时 handlePlayerError
        先撤回守卫，本处自然回落到错误文案（错误优先于一切已到达的结果）。 */
-    mNowPlayingSubtitle->setText(mSwitchingActive ? QStringLiteral("SWITCHING")
-                                                  : viewState.subtitle);
+    /* 剔除汇总档（§5.2 注记 2）优先于状态文案、低于 SWITCHING；保留到下一次显式
+       用户命令或新错误——否则随后到达的渲染帧会立刻把它覆盖掉（§9.3 步骤 25）。 */
+    mNowPlayingSubtitle->setText(mSwitchingActive
+                                     ? QStringLiteral("SWITCHING")
+                                     : (mFilesIgnoredActive ? mFilesIgnoredText
+                                                            : viewState.subtitle));
 
     /* 收藏态（§8.4）：键来自 TrackInfo::id；切曲瞬间允许一帧残留，下一次渲染校正。 */
     mCurrentTrackId.clear();
@@ -1078,6 +1313,7 @@ void MainWindow::handlePlayerError(int codeValue, const QString &detail, int tra
                                    bool autoSkipEnabled)
 {
     /* 错误优先（#289）：撤回「切换中」，错误文案覆盖等待期文案。 */
+    clearFilesIgnoredNotice();
     const bool wasSwitching = mSwitchingActive;
     clearSwitchGuard();
     if (wasSwitching) {

@@ -5,12 +5,12 @@
 // 本头文件是接缝的唯一声明点：
 // 1. `PlayerViewState`：三层真相源的唯一状态事实（ADR 0012），从 playercontroller.h
 //    上移至此——命令口与渲染入口都以它为载体，放在一起避免循环包含。
-// 2. `PlayerCommandPort`：纯虚命令口，19 个公开方法与 `PlayerController` 同名同签名
+// 2. `PlayerCommandPort`：纯虚命令口，20 个公开方法与 `PlayerController` 同名同签名
 //    （app/playercontroller.h）。`MainWindow` 只依赖本接口；生产实现是
 //    `PlayerController`，测试注入记录型 fake（QObject + 同签名信号，
 //    复用既有 `SLOT()` 字符串连接）。
-// 3. `AppUiPorts`：构造注入参数。三字段全空缺省 = 生产现状（自建 `PlayerController`、
-//    曲库取 `applicationDirPath()/../../music`）。
+// 3. `AppUiPorts`：构造注入参数。四字段全空缺省 = 生产现状（自建 `PlayerController`、
+//    曲库根按规格 §8.10 三级解析、选择器弹 `QFileDialog`）。
 //    `playerSignals` 与 `player` 指向同一对象：接口本身不是 QObject（不能让
 //    `PlayerController` 出现第二个 QObject 子对象），信号连接需要 QObject 面，
 //    故由注入方显式给出；生产路径由 `mediaPlayerInit()` 自填。
@@ -21,6 +21,8 @@
 #include <QMetaType>
 #include <QString>
 #include <QStringList>
+
+#include <functional>
 
 #include "soundbridge/sdk.h"
 
@@ -45,14 +47,16 @@ struct PlayerViewState {
 
 Q_DECLARE_METATYPE(PlayerViewState)
 
-/* 命令口（ADR 0016）：19 个方法与 PlayerController 公开面逐一对应。
-   列表编辑两条（removeTrack / clearPlaylist，地图 #260 / 执行票 #269）只覆盖 UI 有的
-   入口；`addTrack` 无 UI 入口，故不进端口。 */
+/* 命令口（ADR 0016）：20 个方法与 PlayerController 公开面逐一对应。
+   列表编辑两条（removeTrack / clearPlaylist，地图 #260 / 执行票 #269）与单文件加入
+   （addTrack，地图 #374 / 规格 §8.10）都只覆盖 UI 真正有的入口。 */
 class PlayerCommandPort {
 public:
     virtual ~PlayerCommandPort() = default;
 
     virtual void addMusicDirectory(const std::string &path)      = 0;
+    /* 单文件加入（规格 §8.10）：打开文件与拖入文件两个入口共用；不复制、不改根、不去重。 */
+    virtual void addTrack(const std::string &path)               = 0;
     /* 下标按「执行时刻」解释，越界丢弃（与 SDK 的 `Player::removeTrack` 同语义）。 */
     virtual void removeTrack(int index)                          = 0;
     /* 空列表上幂等；非空则变为「无当前曲目」并停下（ADR 0018）。 */
@@ -75,12 +79,24 @@ public:
     virtual const PlayerViewState &viewState() const             = 0;
 };
 
+/* 选择器注入（规格 §8.10 测试接缝）：文件/目录选择结果的提供者。
+   两个成员都为空函数 ⇒ 生产路径弹 `QFileDialog`；注入后测试不弹真对话框
+   （offscreen 下静态入口模态阻塞，见 docs/research/library-entry-test-facts.md）。 */
+struct UiSelectionProvider {
+    /* 返回选中的文件路径列表（按用户选择顺序）；空列表 = 取消。 */
+    std::function<QStringList()> selectFiles;
+    /* 返回选中目录（绝对路径）；空串 = 取消。 */
+    std::function<QString()> selectDirectory;
+};
+
 /* 构造注入参数（ADR 0016 / ADR 0017）：缺省 = 生产现状。 */
 struct AppUiPorts {
     /* 命令口替身；nullptr ⇒ 自建 PlayerController（生产路径）。 */
     PlayerCommandPort *player = nullptr;
     /* 同一对象的 QObject 面（信号源），供 `SLOT()` 字符串连接复用；生产自填。 */
     QObject *playerSignals = nullptr;
-    /* 曲库根；空 ⇒ applicationDirPath() + "/../../music"（现状）。 */
+    /* 曲库根；空 ⇒ 规格 §8.10 三级解析（`library/music_root` > 默认探测）。 */
     QString musicDirectory;
+    /* 选择器注入；两个成员皆为空函数 ⇒ 生产路径弹 QFileDialog。 */
+    UiSelectionProvider selector;
 };

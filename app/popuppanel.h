@@ -110,3 +110,30 @@ private:
     QPushButton *m_confirmButton;
     QPushButton *m_cancelButton;
 };
+
+// 添加音乐菜单（规格 §8.10）：三个动作的容器，不承载设置项。
+// 点击任一项都先关浮层再发信号——与 §8.9 确认条同一纪律，一次点击只发一条命令。
+class AddPopup : public PopupPanel {
+    Q_OBJECT
+
+public:
+    explicit AddPopup(QWidget *anchor);
+
+signals:
+    void openFilesRequested();
+    void setLibraryFolderRequested();
+    void rescanRequested();
+
+protected:
+    void showEvent(QShowEvent *event) override;
+
+private slots:
+    void openFilesClicked();
+    void setLibraryFolderClicked();
+    void rescanClicked();
+
+private:
+    QPushButton *m_openFiles;
+    QPushButton *m_setLibraryFolder;
+    QPushButton *m_rescan;
+};

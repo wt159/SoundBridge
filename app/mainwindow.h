@@ -27,6 +27,7 @@ Copyright (c) Deng Zhimao Co., Ltd. 1990-2021. All rights reserved.
 #include <QSpacerItem>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <functional>
 #include <memory>
 using namespace soundbridge;
 
@@ -85,7 +86,7 @@ private:
     QSlider *mDurationSlider;
 
     /* Player control buttons. */
-    QPushButton *mPushButton[7];
+    QPushButton *mPushButton[8];
 
     /* Vertical layouts. */
     QVBoxLayout *mVBoxLayout[3];
@@ -108,6 +109,7 @@ private:
     /* 浮层（ADR 0015）。mListMask 已删除。 */
     VolumePopup *mVolumePopup;
     PlaylistPopup *mPlaylistPopup;
+    AddPopup *mAddPopup;
 
     /* 收藏（本地偏好，ADR 0014）。 */
     QSet<QString> mFavorites;
@@ -125,6 +127,17 @@ private:
     bool mSwitchingActive     = false;
     int mSwitchFromIndex      = -1;
 
+    /* 选择器注入（§8.10 测试接缝）：为空函数 ⇒ 生产路径弹 QFileDialog。 */
+    std::function<QStringList()> mSelectFiles;
+    std::function<QString()> mSelectDirectory;
+    /* 换根/重扫的链式第二步（§8.10）：非空 = 等列表空帧后要提交的根。 */
+    QString mPendingLibraryScan;
+    /* 剔除汇总档（§5.2 注记 2）：保留到下一次显式用户命令或新错误。 */
+    QString mFilesIgnoredText;
+    bool mFilesIgnoredActive = false;
+    /* 曲库根是否由用户确认过（§6.1）：只有为真时 closeEvent 才兜底写键。 */
+    bool mMusicRootFromUser = false;
+
     std::string mAppDir;
     std::string mLogDir;
 
@@ -137,8 +150,19 @@ protected:
     /* 主列表的 Delete（§8.9）：QListWidget 不处理该键，事件自然上抛到这里。 */
     void keyPressEvent(QKeyEvent *event) override;
 
+    /* 拖放（规格 §8.10）：只接受 file://，先文件后目录。 */
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+
     /* Scan local songs. */
     void scanSongs();
+    /* 扫描指定根（启动扫描、换根与重扫共用；目录不存在只记 Warning）。 */
+    void scanLibraryRoot(const QString &root);
+    /* 清空 + 重扫的链式第一步（§8.10）：列表非空时等空帧，空列表直接扫。 */
+    void restartLibraryScan(const QString &root);
+    /* 曲库根三级解析（§8.10）：注入 > `library/music_root` > 默认探测。 */
+    QString resolveMusicRoot(const QString &injected) const;
+    void clearFilesIgnoredNotice();
 
     /* Initialize media player. */
     void mediaPlayerInit(PlayerCommandPort *injectedPort);
@@ -180,6 +204,12 @@ private slots:
 
     /* Volume button clicked. */
     void btn_volume_clicked();
+
+    /* 曲库入口（规格 §8.10）：btn_add 与三项菜单的槽。 */
+    void btn_add_clicked();
+    void requestOpenFiles();
+    void requestSetLibraryFolder();
+    void requestRescanLibrary();
 
     /* List item clicked. */
     void listWidgetCliked(QListWidgetItem *);

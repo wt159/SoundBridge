@@ -19,11 +19,13 @@ public:
     /* 错误副标题组装（UI-E3/E4/E5/E6 表驱动断言的测试缝，实现在 .cpp 匿名命名
        空间上移为静态方法；生产路径 onError 内部仍走同一份代码）。 */
     static QString errorReasonText(soundbridge::ErrorCode code);
+    /* path 用于区分「批量扫描汇总」（path 空）与「显式命令失败」（path 非空，§5.2 注记 1）。 */
     static QString composeErrorSubtitle(soundbridge::ErrorCode code, bool autoSkip,
                                         qulonglong positionMs, int trackIndex,
-                                        const QString &detail);
+                                        const QString &detail, const QString &path);
 
     void addMusicDirectory(const std::string &path) override;
+    void addTrack(const std::string &path) override;
     void removeTrack(int index) override;
     void clearPlaylist() override;
     void playPause() override;

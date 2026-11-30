@@ -351,6 +351,63 @@ void PlaylistPopup::setTracks(const QStringList &names, int currentIndex, int pr
     }
 }
 
+AddPopup::AddPopup(QWidget *anchor)
+    : PopupPanel("mAddPopup", anchor)
+    , m_openFiles(nullptr)
+    , m_setLibraryFolder(nullptr)
+    , m_rescan(nullptr)
+{
+    /* 三项内容自适应：3 × 28 高 + 2 × 2 间距 + 上下留白 12 = 100（§8.10）。 */
+    setPreferredSize(200, 100);
+
+    QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(2);
+
+    m_openFiles = new QPushButton("Open files", this);
+    m_openFiles->setObjectName("btn_addFiles");
+    layout->addWidget(m_openFiles);
+
+    m_setLibraryFolder = new QPushButton("Set library folder", this);
+    m_setLibraryFolder->setObjectName("btn_addDir");
+    layout->addWidget(m_setLibraryFolder);
+
+    m_rescan = new QPushButton("Rescan library", this);
+    m_rescan->setObjectName("btn_rescan");
+    layout->addWidget(m_rescan);
+
+    connect(m_openFiles, SIGNAL(clicked()), this, SLOT(openFilesClicked()));
+    connect(m_setLibraryFolder, SIGNAL(clicked()), this, SLOT(setLibraryFolderClicked()));
+    connect(m_rescan, SIGNAL(clicked()), this, SLOT(rescanClicked()));
+}
+
+void AddPopup::openFilesClicked()
+{
+    hide();
+    emit openFilesRequested();
+}
+
+void AddPopup::setLibraryFolderClicked()
+{
+    hide();
+    emit setLibraryFolderRequested();
+}
+
+void AddPopup::rescanClicked()
+{
+    hide();
+    emit rescanRequested();
+}
+
+void AddPopup::showEvent(QShowEvent *event)
+{
+    PopupPanel::showEvent(event);
+    /* 焦点落在第一项：Tab/回车即可走完三项，Esc 由底座处理（§8.7）。 */
+    if (m_openFiles != nullptr) {
+        m_openFiles->setFocus(Qt::PopupFocusReason);
+    }
+}
+
 void PlaylistPopup::updateCurrentIndex(int index)
 {
     if (m_list == nullptr) {

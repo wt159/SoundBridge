@@ -44,6 +44,10 @@ find_package(Qt5 COMPONENTS Widgets Test REQUIRED)
 
 add_library(app_core STATIC ${APP_CORE_SOURCES})
 target_link_libraries(app_core PUBLIC Qt5::Widgets sdk)
+# 曲库入口的格式白名单直接查 ExtractorFactory 注册表（规格 §8.10「不留第二套白名单」）：
+# sdk/extractor 与 sdk/audio/common 由 Extractor 的 PUBLIC include 传递过来，
+# 只有 cosmos 是 sdk 目录级 include，需要在这里补一条（仅编译期可见，不改 SDK 源码/ABI）。
+target_include_directories(app_core PRIVATE ${SDK_DIR}/cosmos)
 
 add_executable(${PROJECT_NAME} WIN32 ${APP_SOURCES})
 
