@@ -843,7 +843,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | VOL | `UI-VOL3`–`UI-VOL4` | 半自动 | 持久化值与 `volume` / `muted` 状态全自动；「输出音量一致」用 `PcmGain` 数学 + ring 采样取证，**不做人耳判断** |
 | M | `UI-M1`–`UI-M5` | 自动 | `btn_menu->isEnabled()` 两态、面板条目数与加粗字重、点第 3 行 → `selectTrack(2)` + 面板关闭 + 主列表同步、`next` 后高亮行在视口内 |
 | D | `UI-D1`–`UI-D8` | 自动 | `keyClick(Key_Delete)` → `removeTrack(row)` 一次 / 零次；面板内删后 `isVisible()` 仍为真；`CLEAR` → 确认条可见且零命令；`CANCEL` → 复位且零命令；确认 → `clearPlaylist()` 一次且面板关闭；空列表 ⇒ `btn_menu` 禁用且面板不可停留；删后 `currentRow == min(p, n-1)` |
-| LIB | `UI-LIB1`–`UI-LIB11` | 自动 10 / 半自动 1 | `btn_add` 恒可用、三项菜单可见；选择器注入 → `FakeCommandPort` 记录 `addTrack` 顺序与次数；取消/空返回零命令；空列表首条 → `currentRow == 0` 且选中；选目录 → `clearPlaylist` 先于 `addMusicDirectory`（空帧后）且写键；列表空时选目录 → 无 `clearPlaylist`；合成 `QDropEvent` → 先 `addTrack` 后 `addMusicDirectory`；剔除档文案与全剔除零命令；启动根解析三级（真实临时目录两态 + 预置 ini + 日志）；显式失败 → 基础文案无后缀 |
+| LIB | `UI-LIB1`–`UI-LIB11` | 自动 10 / 半自动 1 | `btn_add` 恒可用、三项菜单可见；选择器注入 → `FakeCommandPort` 记录 `addTrack` 顺序与次数；取消/空返回零命令；空列表首条 → `currentRow == 0` 且选中；选目录 → `clearPlaylist` 先于 `addMusicDirectory`（空帧后）且写键；列表空时选目录 → 无 `clearPlaylist`；合成 `QDropEvent` → 先 `addTrack` 后 `addMusicDirectory`；剔除档文案 `N FILES IGNORED - UNSUPPORTED FORMAT`；全剔除 → 零命令；启动根解析三级（真实临时目录两态 + 预置 ini + 日志）；显式失败 → 基础文案无后缀 |
 
 合计：自动 50 条、半自动 4 条、人工 3 条（`UI-E2` 计入「自动（文案）+ 人工（呈现）」，只在其人工半边计数）。
 
