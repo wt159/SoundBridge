@@ -35,6 +35,7 @@ sdk/test/unit/
 | LIVE 重连 / 停发形态判据 | `test_live_source.cpp` | `LiveSourceReconnect` 套件；mock 注入见 `../mocks/HttpMocks.hpp`；契约见 `doc/live-source-spec.md` §5.3 / §10 |
 | LIVE / ICY 手工冒烟 | `../LiveSmoke.cpp` | 独立可执行、不注册 ctest；稳态 8s + `stop()` 上界，D23 判据载体 |
 | 基础工具/容器 | `test_utils.cpp`, `test_cosmos.cpp` | 纯单元级，无媒体依赖 |
+| 日志目录回收 | `test_log_housekeeping.cpp` | `TestLogHousekeeping` 套件：上界/活着进程/外来文件/幂等/缺目录（票 #387） |
 | 软件增益数学 | `test_audio_common.cpp` | `PcmGain` 套件：按格式缩放的半幅/零增益/U8 中点/渐变端点 + 未识别格式直通（判据 `UI-VOL2`，ADR 0013） |
 | 音量契约（钳制与静音） | `test_player.cpp` | `MusicPlayerVolume` 套件：默认 100 与越界钳制、静音不改取值（判据 `UI-VOL1`） |
 | 曲目身份键派生 | `test_playlist.cpp` | `MusicId` 套件：空路径 / URL 原样 / 点段折叠（含越根）/ 重复分隔符 / 相对路径绝对化 / 混合分隔符与大小写 / 盘符与 UNC（ADR 0014） |

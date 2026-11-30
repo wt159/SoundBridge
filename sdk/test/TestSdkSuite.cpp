@@ -145,7 +145,7 @@ bool init_logger()
     std::string log_dir   = "./log";
     constexpr int k5MB    = 5 * 1024 * 1024;
     constexpr int k5Files = 5;
-    sb_test::ensureDirectory(log_dir);
+    sb_test::prepareLogDir(log_dir); // 建目录 + 回收陈旧日志（#387）
     LogWrapper::getInstanceInitialize(log_dir, log_file, k5MB, k5Files);
     LOG_INFO("TestSdkSuite", "logger initialized");
     return check(LogWrapper::getInstance() != nullptr, "LogWrapper init");
