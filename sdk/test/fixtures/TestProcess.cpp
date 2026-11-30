@@ -165,11 +165,12 @@ int pruneAbandonedLogs(const std::string &dir)
         }
         abandoned.push_back(all[i]);
     }
-    if (static_cast<int>(abandoned.size()) <= kKeepAbandonedLogFiles) {
-        return 0;
+    const int surplus = static_cast<int>(abandoned.size()) - kKeepAbandonedLogFiles;
+    if (surplus <= 0) {
+        return 0; // 没超上界：一个也不删，最近几轮的失败现场要留着
     }
     std::sort(abandoned.begin(), abandoned.end(), olderFirst);
-    const size_t removeCount = abandoned.size() - static_cast<size_t>(kKeepAbandonedLogFiles);
+    const size_t removeCount = static_cast<size_t>(surplus);
     int removed              = 0;
     for (size_t i = 0; i < removeCount; ++i) {
         // 删不掉（被占用 / 已被兄弟进程删掉）不算错：回收只是为了本地目录有界，
