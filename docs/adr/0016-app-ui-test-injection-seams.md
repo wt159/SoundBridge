@@ -58,3 +58,9 @@
 - `Player` 新增 `addTrack` / `removeTrack` / `clearPlaylist` 三个非虚成员函数（ADR [0018](0018-playlist-edit-contract.md)）；`PlayerCallbacks` 与 `TrackInfo` 的字段一字未动，`SOUNDBRIDGE_ABI_VERSION` **仍为 2**。
 - 因此「决策」第 1 条的「17 个公开方法」涨到 **19**：新增 `removeTrack` / `clearPlaylist`。`addTrack` **不进端口**——它在 UI 层没有入口（`QFileDialog` 是 `QDialog` 子类，被 ADR [0015](0015-popup-base-and-list-mask-removal.md) 否决），进端口会让「端口方法与 UI 实际能发出的命令一一对应」这条核对失去意义。
 - 其余结论不变：`AppUiPorts` 三字段、`renderPlayerViewState` 提升 public、fake 口不进生产目标、`PlayerController` 仍是生产唯一构造点。
+
+## 追加注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）
+
+「决策」第 1 条的端口方法数再涨一次：**19 → 20**，新增 `addTrack`。上一条注记的「`addTrack` **不进端口**——它在 UI 层没有入口」两句前提已随本图失效（「打开文件」与拖入文件两个入口，规格 §8.10），按本注记作废；其余结论不变。
+
+「决策」第 3 条的 `AppUiPorts` 再增一个字段：**选择器注入**（文件/目录选择结果的提供者，为空时生产路径弹 `QFileDialog`），实为**四字段**（`player` / `musicDirectory` / `playerSignals` / 选择器）。注入形状与既有两缝同构：缺省即生产行为，测试不弹真对话框。`soundbridge::Player` 公开面与 `SOUNDBRIDGE_ABI_VERSION` 仍不动。上文全部保留原文。

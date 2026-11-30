@@ -6,6 +6,7 @@
 - 关系：SDK 公开契约仍以 [`player-state-contract.md`](player-state-contract.md) 为准；本文只覆盖 `app/`。既有 SDK 规格的既有行一字不动，只在该文件 §1 加一行纯新增指针。
 - 术语：**界面状态**（`PlayerViewState` 的值）、**可见状态**（截图/控件属性可观察到的结果）、**判据锚点**（被本文锁定的 `objectName`）、**占位控件**（已存在但功能未实现的控件）。
 - 增补（2026-11-21）：三控件转正来自地图 [占位控件转正](https://github.com/wt159/SoundBridge/issues/235) 下的决策票 [#238](https://github.com/wt159/SoundBridge/issues/238) / [#239](https://github.com/wt159/SoundBridge/issues/239) / [#240](https://github.com/wt159/SoundBridge/issues/240) / [#241](https://github.com/wt159/SoundBridge/issues/241) / [#242](https://github.com/wt159/SoundBridge/issues/242) / [#243](https://github.com/wt159/SoundBridge/issues/243) / [#244](https://github.com/wt159/SoundBridge/issues/244) 与研究 [#236](https://github.com/wt159/SoundBridge/issues/236) / [#237](https://github.com/wt159/SoundBridge/issues/237)。
+- 增补（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）：曲库入口与文件接入（打开文件/目录、外部拖放、曲库根配置与重扫），范围见 §8.10。
 
 ## 1. 边界、真相源与锚点
 
@@ -62,6 +63,11 @@
 | `mPanelConfirm` | `QWidget` | 新增 | 面板内嵌确认条容器，默认隐藏（§8.9） |
 | `btn_confirmClear` | `QPushButton` | 新增 | 确认条的确认按钮（§8.9） |
 | `btn_cancelClear` | `QPushButton` | 新增 | 确认条的取消按钮（§8.9） |
+| `btn_add` | `QPushButton` | 新增 | 「添加音乐」入口，弹 `mAddPopup`（§8.10） |
+| `mAddPopup` | `QWidget`（`Qt::Popup`） | 新增 | 添加音乐菜单浮层容器（§8.10） |
+| `btn_addFiles` | `QPushButton` | 新增 | 菜单项「打开文件」（§8.10） |
+| `btn_addDir` | `QPushButton` | 新增 | 菜单项「设为曲库文件夹」（§8.10） |
+| `btn_rescan` | `QPushButton` | 新增 | 菜单项「重扫曲库」（§8.10） |
 
 **注（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`btn_favorite` / `btn_menu` / `btn_volume` 三行的「角色」列保留时点原文（占位），现行角色以 §8.4–§8.6 为准；`mListMask` 行随死代码删除作废，见 §7 更正四。
 
@@ -74,6 +80,7 @@
 - 文案大小写与连字符按本文逐字取；改字视为破坏契约。
 - **解锁控件文案（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`Volume: <n>%`（`<n>` 为 0–100 的十进制、无前导零）、`Volume: muted`、`MUTE`（`btn_mute` 文本）、`Favorite` / `Favorited`（`btn_favorite` 提示）、`Playlist`（`btn_menu` 提示）。`Not implemented` 不再是任何控件的提示文案。
 - **列表编辑文案（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：`CLEAR`（`btn_clear` 文本）、`CANCEL`（`btn_cancelClear` 文本）、`Clear all <n> tracks?`（`mPanelConfirm` 的提示，`<n>` 为剩余条数的十进制、无前导零，与 `Volume: <n>%` 同一格式约定）、`CLEAR`（`btn_confirmClear` 文本，与触发按钮同名，不引入第二套词汇）。`Delete` 键不设控件文案——键盘手势没有控件，且不为列表行增加装饰（§8.6「不显示序号、时长、收藏标记、失败标记」同精神）。
+- **曲库入口文案（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`Add music`（`btn_add` 文本与提示）、`Open files`（`btn_addFiles` 文本）、`Set library folder`（`btn_addDir` 文本）、`Rescan library`（`btn_rescan` 文本）。四条均为按钮/菜单项文本，无前缀、无标点。剔除汇总文案 `N FILES IGNORED - UNSUPPORTED FORMAT` 属 subtitle 档，逐字定义见 §5.2 注记（`N` 为十进制、无前导零）。
 
 ### 1.5 新增控件流程
 
@@ -195,6 +202,8 @@
 - 目录不存在：列表为空，写一条 Warning 日志；不弹窗、不阻塞启动。
 - 扫描顺序即列表顺序；本文不承诺排序规则（归 SDK）。
 
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：上列第一条是 #216 时点行为，现行口径为**两层来源**（§8.10）：① **曲库根**——唯一、持久化（`library/music_root`）、启动即扫，默认根按两级探测（`<exe>/music` 存在则用，否则 `<exe>/../../music`）；② **瞬态加入**——`btn_addFiles` 打开的单曲与拖入的文件/目录，会话内有效、不持久化、不改根。其余两条（目录不存在不弹窗、扫描顺序即列表顺序）不变。
+
 ### 3.6 判据
 
 | 编号 | 输入/前置 | 期望 | 类 |
@@ -289,6 +298,11 @@
 
 每个错误码一句独立文案，禁止共用。
 
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：后缀规则 3 的适用条件被收窄，并新增一条剔除汇总档。
+
+1. **规则 3 的判别键 = `path`**：原句「`trackIndex < 0` 且 `detail` 非空」只对应**批量扫描汇总**（`path` 为空）。显式命令失败（如 `addTrack` 单文件加入失败）是 `trackIndex < 0` 且 **`path` 非空**，其 `detail` 是内部英文术语，**不得外显**：按上表六条之一显示基础文案，**不拼** ` - SKIPPED` / ` - STOPPED`（未发生播放跳过/停止），**不拼** ` AT mm:ss`（`PositionMs` 属当前播放曲目，与本次失败无关）。`path` 为空时规则 3 逐字不变。
+2. **剔除汇总档（新增）**：拖放单文件预过滤剔除时显示 `N FILES IGNORED - UNSUPPORTED FORMAT`（`N` 为被剔除文件数的十进制、无前导零）。该档只在**有剔除**时出现；全部剔除时同样显示且**零命令下发**（§8.10）。与错误码基础文案互斥，不与 ` - SKIPPED` / ` AT mm:ss` 组合。
+
 ### 5.3 保留
 
 见 §2.2：保留到 `onTrackChanged`，状态变化不覆盖。
@@ -336,6 +350,7 @@
 | `playback/volume` | `int` | `100` | `0..100` | 钳制到端点（并回写修正值） | 构造期 | 变更后去抖 400 ms，另在关闭时兜底 |
 | `playback/muted` | `bool` | `false` | true/false | `false` | 构造期 | 变更即写，另在关闭时兜底 |
 | `library/favorites` | `QStringList` | 空 | 任意字符串，空串丢弃 | 丢弃非法项 | 构造期 | 变更即写 |
+| `library/music_root` | `QString` | 空 | 任意路径字符串 | 空 → 走 §8.10 的默认探测 | 构造期 | 变更即写，另在关闭时兜底 |
 
 - 新增键必须登记在本表，且留在 `playback/*` 或 `window/*` 命名区。
 - 写入时机唯一：`closeEvent`；不在运行期零散写入（模式回写修正值除外）。
@@ -346,6 +361,8 @@
 2. **写入时机分三档**：窗口几何 / 最大化 / 模式 / autoSkip 仍只在 `closeEvent` 写；音量与静音在变更后**去抖 400 ms** 写一次（滑杆拖动每像素一次 `valueChanged`，逐次写会把 `QSettings` 变成同步 IO）；收藏在**每次 toggle 后立即写**（低频、且用户预期「点了就存住」）。四类值都在 `closeEvent` 兜底写一次。
 3. **去抖窗口内的崩溃会丢最后一次音量调整**，这是刻意接受的代价；不引入额外的落盘线程或原子写。
 4. **不引入 schema 版本键**：收藏仍是 `QStringList`，形态变化时再加 `schema/version`。`QSettings::status()` 只检查并写 Warning 日志，不向用户弹窗（写入失败属环境问题，不是播放错误）。
+
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：新增键 `library/music_root` 属 `library/*` 命名区，写入档位与收藏同档（变更即写 + `closeEvent` 兜底）。**默认值不落盘**：只有用户显式「设为曲库文件夹」才写键，默认探测结果不写入——避免升级或打包布局变化后键把应用锁死在旧路径。键值**不做存在性校验**：目录缺失按 §3.5 处理（空列表 + Warning、不弹窗），**不清键**——目录恢复后下次启动自动生效。表下两条时点注释（「留在 `playback/*` 或 `window/*`」「写入时机唯一：`closeEvent`」）的现行口径同 #235 注记，本键按三命名区与三档写入处理。
 
 ### 6.2 窗口
 
@@ -370,6 +387,8 @@
 5. `show()`。
 
 设置必须在首次渲染前生效；扫描必须在首次渲染前发起（结果可异步到达）。
+
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：第 4 步的「扫描 `music`」现行为「**解析曲库根后扫描根**」——根解析优先级 = `AppUiPorts::musicDirectory` 注入 > `library/music_root` 键 > 默认探测（`<exe>/music` 存在则用，否则 `<exe>/../../music`），见 §8.10。启动扫描仍只下发一次 `addMusicDirectory`（单根），「首次渲染前发起、结果可异步到达」不变。
 
 ### 6.4 字体
 
@@ -499,6 +518,8 @@
 - **焦点**：打开时浮层取焦点（Esc 与键盘操作需要）；关闭后 `setFocus()` 回到触发按钮。
 - **不做**：动画、阴影、圆角之外的装饰、多显示器边界的特殊处理。
 
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：本节原「两个浮层」现为**三个**——新增 `mAddPopup`（添加音乐菜单，§8.10），与另两个共用同一底座与同一套关闭/定位规则，不构成第二套浮层机制。菜单浮层的尺寸按内容自适应（`sizeHint()` + 内边距），本文不锁定具体像素。
+
 ### 8.8 判据
 
 | 编号 | 输入/前置 | 期望 | 类 |
@@ -569,6 +590,77 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **判据**：`UI-D1`–`UI-D8`，分级与判别式见 §9.7.2。
 
+### 8.10 曲库入口与文件接入（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）
+
+**能力边界 = 两层模型**，界面不引入第三种来源：
+
+| 层 | 来源 | 生命周期 | 是否改根 |
+|---|---|---|---|
+| **曲库根** | `library/music_root` 键 / 默认探测；`btn_addDir` 设置 | 持久，启动即扫 | 是（唯一根） |
+| **瞬态加入** | `btn_addFiles` 打开的文件；拖入的文件与目录 | 会话内，重启即丢 | 否 |
+
+**入口**
+
+按钮行在既有 7 个按钮之后新增第 8 个 `btn_add`（文本与提示均 `Add music`，**恒 `enabled`**——空列表恰是最需要入口的场景）。点击弹 `mAddPopup`（`PopupPanel` 底座，§8.7 的机制、定位、关闭与焦点规则全部适用），含三项：
+
+| 菜单项 | 文本 | 动作 |
+|---|---|---|
+| `btn_addFiles` | `Open files` | 多选文件 → 逐个 `addTrack`（瞬态） |
+| `btn_addDir` | `Set library folder` | 选目录 → 写键 + 清空重扫（设为曲库根） |
+| `btn_rescan` | `Rescan library` | 清空重扫当前根；无根可解析时零命令 + Warning 日志 |
+
+- 三项恒 `enabled`；**取消 / 空返回一律零命令、零可见变化**。
+- 本浮层只是三个动作的容器，**不承载设置项**；将来「打开 URL」可作第四项自然扩展（网络源接入的 UI 入口不在本图）。
+- 按钮行宽度约束：`960×540` 下不得因第 8 个按钮出现裁切（`UI-V2` 复验）；放不下时只允许压缩间距，不允许隐藏按钮。
+
+**打开文件（`btn_addFiles`）**
+
+- 对话框为模态 `QFileDialog`，**默认 native**（不传 `DontUseNativeDialog`）；文件过滤器由 `ExtractorFactory` 注册扩展名生成（`*.wav *.mp3 ...`）。对话框外观不属本契约（§1.2）。
+- 选择结果按**返回顺序逐个**下发 `addTrack`（路径按 UTF-8 传入）；**不复制文件、不改根、不持久化**。
+- **不自动播放**。**选中语义**：空列表加入首条 → 该条成为当前曲目（SDK 发 TC），按 §3.4 选中并居中，状态仍 `Stopped`；非空列表追加 → 只有列表变化，当前曲目与选中不变，新行落在尾部，**不承诺保持滚动位置**、**不选中新行**。
+- **重复路径不去重**：SDK 允许同一路径入列两次（两条记录共享同一 `id`，`id` 不保证列表内唯一）。收藏态按 `id` 判定，两行在各自成为当前曲目时都显示已收藏；删除其一另一条保留。**已知代价，不修**；UI 不做重复检测或提示。
+- **失败**：逐个上报，不做 UI 层事后汇总；subtitle 按 §5.2 注记的「显式命令失败」档显示基础文案。
+
+**设为曲库根（`btn_addDir`）与重扫（`btn_rescan`）**
+
+- 两者都是「清空 + 重扫当前根」，**必须链式执行**：`clearPlaylist()` → **等列表空帧**（`onPlaylistChanged([])`）→ `addMusicDirectory(root)`。
+  - 依据：`clearPlaylistSync` 内置 `cancelScan()`（ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md) 决策 6「清空胜」），任何直接串联都会取消新扫描。
+- **列表已空时直接扫**：不下发 `clearPlaylist`（空列表的清空是幂等丢弃、不发列表帧，链式等待会永久挂起）。
+- **中间态**：允许可见空帧（空列表 + `IDLE`，形态同 §2.5），**不新增「扫描中」状态**、不做进度指示；结果按扫描序增量出现，**不承诺防闪烁**。
+- **不做增量重扫**：SDK 无路径去重，重复扫同一根会让列表翻倍。
+- 键写入：目录确认后**立即写** `library/music_root`，`closeEvent` 兜底。
+
+**拖放**
+
+`MainWindow` 启用 `setAcceptDrops(true)`；`mListWidget` 与 `mPanelList` **不启用** Qt 内建拖放（避免与外部拖入混淆）。
+
+| 拖入内容 | 处置 |
+|---|---|
+| 单个/多个文件 | 逐个 `addTrack`（瞬态） |
+| 单个/多个目录 | 逐个 `addMusicDirectory`（递归扫描由 SDK 扫描线程完成；不改根、不写键） |
+| 文件 + 目录混合 | **先文件后目录**：先逐个 `addTrack`，再逐个 `addMusicDirectory` |
+| 非 `file://` URL、其它 MIME | 拒绝（`dragEnterEvent` 即 `ignore()`） |
+
+- **分派依据 = UI 线程单层 `QFileInfo` 判断**（`isFile` / `isDir`）。UI 线程**只做单层 stat**，不递归遍历、不读文件内容——ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md) 的「UI 线程零文件系统访问」指扫描遍历，单次 stat 不违背。
+- **预过滤只作用于拖放的单个文件**：大小写不敏感匹配注册扩展名；不匹配者剔除并计数，subtitle 显示 `N FILES IGNORED - UNSUPPORTED FORMAT`（§5.2）。**全部剔除 ⇒ 零命令** + 同档文案；部分剔除 ⇒ 正常下发其余 + 同档文案。目录内容**不预筛**（不遍历即无从预筛），由 SDK 扫描白名单负责。
+- **接受态反馈 = 系统光标**（`acceptProposedAction()`），不做自绘高亮/边框；拒绝态 `ignore()`，系统显示禁止光标；无进行中指示（扫描结果增量入列即唯一可见性）。
+- **连续添加目录接受「后者胜」**（ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md) 决策 6）：后一次取代前一次，已入列条目保留，未完成部分取消且不产汇总。串行排队**不可实现**——`PlayerCallbacks` 无扫描完成/成功汇总信号（只有失败形态的 `onError`），UI 无法得知扫描何时结束。若将来需要排队或进度，须先扩 SDK 回调面（登记为 fog，不属本图）。
+- **不做**：播放列表内部拖放重排、从应用内向外拖出（§10 界外）。
+
+**测试接缝**
+
+`AppUiPorts` 增**选择器注入**字段（文件/目录选择结果的提供者，形态与既有两缝同构；为空 ⇒ 生产路径弹 `QFileDialog`）。判据只锁两层：**注入返回值 → 命令口调用**（含顺序与次数）与**取消/空返回 → 零命令**。对话框本体的外观、native 与否**不做**自动化判据，真机冒烟覆盖「能弹出、能选、能取消」。测试**不弹真对话框**（offscreen 下静态入口模态阻塞），也**不用**「程序化点击内建 Open 按钮」路径。
+
+**已知代价（明确接受，不修）**
+
+1. 换根/重扫清掉瞬态加入（不记忆、不重放）。
+2. 换根/重扫停止播放（清空是终态命令；#260 语义：非空列表清空后无当前曲目、`Stopped`）。
+3. 可见空帧一闪。
+4. 键指向缺失目录时不弹窗、不清键。
+5. 多选多失败逐个上报；autoSkip 关时按 §5.4 各自弹窗，次数 = 失败文件数。
+
+**判据**：`UI-LIB1`–`UI-LIB11`，分级与判别式见 §9.7.2；A 类静态核对见 `UI-A14`–`UI-A18`。
+
 ## 9. 判据与验收
 
 ### 9.1 编号与两类判据
@@ -576,6 +668,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 编号：`UI-<区>-<序号>`；区 = `S`（状态）/ `L`（列表）/ `T`（传输）/ `E`（错误）/ `P`（持久化）/ `V`（视觉）/ `H`（占位）。
 - **新增区（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`F`（收藏）、`M`（播放列表面板）、`VOL`（音量）。`VOL` 是三字母区，编号写作 `UI-VOL1` 不带连字符，以免与视觉区的 `UI-V1` 混淆。`H` 区自本日起无在册判据（占位清单为空），编号保留不复用。
 - **新增区（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：`D`（删除 / 编辑），编号 `UI-D1` 起。不并入 `M` 区——该区判据多数作用于**主列表**，并入「播放列表面板」区会误导读者。
+- **新增区（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`LIB`（曲库入口 / 文件接入），编号 `UI-LIB1` 起。三字母区，写法与 `VOL` 同约定（不带连字符），避免与列表区 `UI-L1` 混淆。`LIB` 区判据多数作用于**入口控件与命令口记录**，不并入 `L` 区（列表渲染）或 `M` 区（播放列表面板）。
 - **A 类**：可脚本核对（锚点、选择器、资源、常量、键名）；当前不新增自动化测试，核对方式是 `grep` + 人工读代码，证据贴票。
 - **B 类**：手工冒烟；按步骤操作，截图/日志取证。
 
@@ -596,6 +689,18 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | `UI-A11` | 身份键派生 | `UnitTests -ts=MusicId`（7 例全绿）：空路径 / URL 原样 / 点段折叠（含越根）/ 重复分隔符 / 相对路径绝对化 / 混合分隔符与大小写折叠 / 盘符与 UNC 前缀 |
 | `UI-A12` | 增益数学与音量钳制 | `UnitTests -ts=PcmGain`（6 例全绿，S16 半幅 / 零增益 / U8 绕中点 / S32 与 FLT32 逐格式 / 渐变端点 / 未识别格式直通）与 `-ts=MusicPlayerVolume`（2 例全绿，默认 100 与越界钳制 / 静音不改取值） |
 | `UI-A13` | 浮层与对话框的禁区 | `grep -rn 'QMenu\|QDialog\|QFileDialog\|getOpenFileName\|QMessageBox' app/ --include=*.cpp --include=*.h`：`QMessageBox` 只允许出现在 `handlePlayerError` 的错误弹窗分支（§9.7.5 永久人工），其余五者**零命中**。同时把「`addTrack` 无 UI 入口」与「ADR 0015 未被绕过」变成可复核的静态判据 |
+| `UI-A14` | 曲库根解析 | 读 `MainWindow` 的根解析：`AppUiPorts::musicDirectory` > `library/music_root` > 默认探测（`<exe>/music` 存在则用，否则 `<exe>/../../music`），三级顺序与 §8.10 一致；默认探测结果**不写键** |
+| `UI-A15` | 命令口方法数 | 读 `app/playerport.h` / `app/playercontroller.h` / `app/tests/FakeCommandPort.hpp`：`PlayerCommandPort` 共 **20** 个方法，`addTrack(const std::string &)` 三处同名同签名；`playerport.h` 不再保留「`addTrack` 无 UI 入口」注释 |
+| `UI-A16` | 显式失败与批量汇总的分档 | 读 `PlayerController::composeErrorSubtitle`：`trackIndex < 0` 时以 `path` 空/非空分档——非空走基础文案且不拼 ` - SKIPPED/STOPPED`、不拼 ` AT`，与 §5.2 注记一致 |
+| `UI-A17` | 清空-扫描链 | 读 `MainWindow` 的换根/重扫分支：`clearPlaylist()` 后只在**列表空帧**到达时才发 `addMusicDirectory`；下发前列表已空则不发 `clearPlaylist` |
+| `UI-A18` | 新增文案逐字 | 读 `mainwindow.cpp` 的四处文本：`Add music` / `Open files` / `Set library folder` / `Rescan library`，与 §1.4 逐字一致 |
+
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`UI-A13` 行的「其余五者**零命中**」与「`addTrack` 无 UI 入口」两句**已被本图收窄**，行原文保留为 #260 时点口径。现行口径：
+
+1. `QFileDialog` 的静态入口只允许 `getOpenFileNames` / `getExistingDirectory` 出现在 `btn_addFiles` / `btn_addDir` 的**生产分支**（选择器为空时）；其它 `QFileDialog` 用法零命中。
+2. `QMenu` / `QDialog` 仍零命中——模态文件选择不属浮层范畴（ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) 追加注记）。
+3. `QMessageBox` 仍只允许出现在 `handlePlayerError` 的错误弹窗分支（§9.7.5 永久人工）。
+4. 「ADR 0015 未被绕过」改述为「**浮层底座仍一律 `PopupPanel`**」。
 
 ### 9.3 B 类冒烟清单
 
@@ -624,6 +729,10 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 19 | 打开面板按 `Delete` ×2 | 每次移除一行，面板保持打开；列表不空时 `btn_menu` 保持可用 | `UI-D3` |
 | 20 | 点 `CLEAR` → `CANCEL` → 再点 `CLEAR` → 确认 | 第一次无变化；第二次清空后列表为空、出现 `IDLE`、`btn_menu` 变为禁用、**面板自动关闭** | `UI-D4`、`UI-D5`、`UI-D6`、`UI-D7` |
 | 21 | 本机 SSD 上连续点下一首数次 | 全程不出现 `SWITCHING`（本地盘切换亚毫秒级，迟滞不闪烁）；文案直接 `NOW PLAYING`（#285 / #289） | `UI-S9`（SSD 快路径人工半边） |
+| 22 | 点 `Add music` → `Open files`，选 1 个可播文件 + 1 个坏文件 | 对话框正常弹出/选择/关闭；列表 +1（坏文件不入列）；subtitle 为错误码基础文案，无 ` - SKIPPED`、无 ` AT`；autoSkip 关时弹 1 次错误窗 | `UI-LIB2`、`UI-LIB11` |
+| 23 | 点 `Add music` → `Set library folder` 选另一目录 | 播放停止；列表经空帧后出现该目录内容；重启后自动扫该目录 | `UI-LIB5`、`UI-LIB10` |
+| 24 | 在曲库目录外新增一个音频文件，再点 `Rescan library` | 列表清空后重新出现该目录内容，新文件在列 | `UI-LIB5` |
+| 25 | 从资源管理器拖入 1 个文件 + 1 个目录；再拖入一个 `.txt` | 文件与目录内容先后出现（**先文件后目录**）；`.txt` 被剔除并显示 `1 FILES IGNORED - UNSUPPORTED FORMAT` | `UI-LIB7`、`UI-LIB8`、`UI-LIB9` |
 
 **注（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285)）**：步骤 21 为本图新增，是「切换中」呈现的人工观察项（自动判据已覆盖迟滞与撤回逻辑，本步骤只观察常态路径不闪烁）。慢盘路径（`SWITCHING` 实际出现）不在本机可验，属「待验证」，验证环境 = 真机网盘 / 机械盘（见 #290 的判据落点）。
 
@@ -632,6 +741,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注记（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：步骤 12 随 `UI-H1` / `UI-H2` 退役作废，三控件改由步骤 13–17 覆盖；本表行保留时点原文。
 
 **注记（2026-11-21，[#228](https://github.com/wt159/SoundBridge/issues/228) 落地）**：步骤 11 的期望「`960×540` 记录裁切现状（已知缺口 #228，不计入通过）」在缺口关闭后改为「`960×540` 与 `1200×720` 两档均无裁切」。行内文字保留时点原样，实际执行按本注记。
+
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：步骤 22–25 为本图新增。步骤 23 的「重启后自动扫该目录」是人工半边，自动半边（根解析三级）由 `UI-LIB10` 承担。
 
 ### 9.4 取证
 
@@ -692,6 +803,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 1. **命令口** `PlayerCommandPort`（`app/playerport.h`）：纯虚接口，17 个方法与 `PlayerController` 同名同签名（`playPause` / `nextTrack` / `previousTrack` / `selectTrack` / `seekSeconds` / `setPlaybackMode` / `setAutoSkipOnError` / `setVolume` / `setMuted` / `addMusicDirectory` / 六个只读状态与 `viewState()`），由 `PlayerController` 实现。测试注入记录型 fake，断言「点哪个控件 → 下发哪条命令、几次」。
    > **注记（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260) / 执行票 [#269](https://github.com/wt159/SoundBridge/issues/269)）**：本条「17 个方法」是 #248 时点值。现行端口为 **19**（新增 `removeTrack` / `clearPlaylist`）；`addTrack` 没有 UI 入口（`QFileDialog` 被 ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) 否决），不进端口。权威表述见 §10 注记与 ADR [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 追加注记。
+   > **注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：端口 19 → **20**——`addTrack` 进端口。上条注记「`addTrack` 没有 UI 入口…不进端口」的排除理由随本图失效（「打开文件」与拖入文件两个入口，§8.10），该两句按本注记作废；其余表述不变。
 2. **渲染入口** `MainWindow::renderPlayerViewState(const PlayerViewState &)`：由 `private slots` 提升为 `public slots`，**不改名**（`SLOT(renderPlayerViewState(PlayerViewState))` 连接不变）。测试直接调用它注入一帧状态。
 
 构造注入 `MainWindow(const AppUiPorts &ports = AppUiPorts(), QWidget *parent = nullptr)`，`AppUiPorts` 两个字段：
@@ -702,6 +814,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | `QString musicDirectory` | 曲库根 | 空 ⇒ `applicationDirPath() + "/../../music"`（现状） |
 
 **不变量**：`soundbridge::Player` 公开面零改动，`SOUNDBRIDGE_ABI_VERSION` 保持 2；`PlayerController` 的构造时机不改——注入时根本不构造它，测试进程不拉起 SDL。
+
+> **注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`AppUiPorts` 再增一个**选择器注入**字段（文件/目录选择结果的提供者；为空 ⇒ 生产路径弹 `QFileDialog`），实为**四字段**。注入形状与既有两缝同构，不新增构造参数；`soundbridge::Player` 公开面与 `SOUNDBRIDGE_ABI_VERSION` 仍不动。
 
 ### 9.7.2 判据分级（在册 57 条）
 
@@ -729,6 +843,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | VOL | `UI-VOL3`–`UI-VOL4` | 半自动 | 持久化值与 `volume` / `muted` 状态全自动；「输出音量一致」用 `PcmGain` 数学 + ring 采样取证，**不做人耳判断** |
 | M | `UI-M1`–`UI-M5` | 自动 | `btn_menu->isEnabled()` 两态、面板条目数与加粗字重、点第 3 行 → `selectTrack(2)` + 面板关闭 + 主列表同步、`next` 后高亮行在视口内 |
 | D | `UI-D1`–`UI-D8` | 自动 | `keyClick(Key_Delete)` → `removeTrack(row)` 一次 / 零次；面板内删后 `isVisible()` 仍为真；`CLEAR` → 确认条可见且零命令；`CANCEL` → 复位且零命令；确认 → `clearPlaylist()` 一次且面板关闭；空列表 ⇒ `btn_menu` 禁用且面板不可停留；删后 `currentRow == min(p, n-1)` |
+| LIB | `UI-LIB1`–`UI-LIB11` | 自动 10 / 半自动 1 | `btn_add` 恒可用、三项菜单可见；选择器注入 → `FakeCommandPort` 记录 `addTrack` 顺序与次数；取消/空返回零命令；空列表首条 → `currentRow == 0` 且选中；选目录 → `clearPlaylist` 先于 `addMusicDirectory`（空帧后）且写键；列表空时选目录 → 无 `clearPlaylist`；合成 `QDropEvent` → 先 `addTrack` 后 `addMusicDirectory`；剔除档文案与全剔除零命令；启动根解析三级（真实临时目录两态 + 预置 ini + 日志）；显式失败 → 基础文案无后缀 |
 
 合计：自动 50 条、半自动 4 条、人工 3 条（`UI-E2` 计入「自动（文案）+ 人工（呈现）」，只在其人工半边计数）。
 
@@ -737,6 +852,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注记（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：上表新增 `D` 区 8 条，全部为自动分级。在册总数 **57 → 65**，自动 **50 → 58**，半自动 4、人工 3 不变。本小节标题「（在册 57 条）」与上表之后的「合计」行保留时点原文，实际计数以本注记为准。`D` 区的判别式全部落在既有 `sdk_app_ui_tests`（第 15 个目标），不新增 ctest 目标——ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md) 的一次性例外已用掉。
 
 **注记（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285) / 执行票 [#289](https://github.com/wt159/SoundBridge/issues/289)）**：上表新增 `S` 区 `UI-S9`–`UI-S10` 两行，全部为自动分级。在册总数 **65 → 67**，自动 **58 → 60**，半自动 4、人工 3 不变（合计行与标题计数保留时点原文）。判据落在既有 `sdk_app_ui_tests`，不新增 ctest 目标；不新增锚点（复用 `mNowPlayingSubtitle`）。
+
+**注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：上表新增 `LIB` 区 11 条，在册总数 **67 → 78**，自动 **60 → 70**，半自动 **4 → 5**，人工 3 不变（合计行与标题计数保留时点原文）。`UI-LIB10`（启动根解析三级）为半自动：需真实临时目录两态 + 预置 ini + 日志捕获。全部落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md) 的一次性例外已用掉）；新增锚点 5 个（§1.3）。
 
 ### 9.7.3 环境与隔离
 
@@ -759,6 +876,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | `UI-E2`（弹窗字段与呈现） | Windows + offscreen 下 `QMessageBox` 必崩；文案由纯函数自动断言，弹窗呈现永久人工 |
 | `UI-V3`（深色主题可读性） | 判据本身是「目测可读」，且明确不以特定色值为判据 |
 | `UI-P4`（无 CJK 字体环境） | 需在无字体机器上跑，CI 无法稳定模拟 |
+| `UI-LIB*` 的对话框呈现半边 | native `QFileDialog` 的外观与真实选择结果无法在 offscreen 下程序化驱动（静态入口模态阻塞；程序化点内建 Open 按钮会挂死）；文案与命令口已由 `UI-LIB*` 自动判据覆盖，呈现永久人工 |
 
 ### 9.7.6 落地状态（2026-11-22，执行票 [#257](https://github.com/wt159/SoundBridge/issues/257)）
 
@@ -819,6 +937,14 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 2. **「播放列表面板」的「增删」被覆盖一半**：删除单条与清空纳入（§8.9），**重排、搜索、拖放、多选仍属界外**。
 3. 其余条目一律不动，其中「打开文件/目录」仍是界外——这正是 `addTrack` 只有 SDK 面、没有 UI 入口的原因（`QFileDialog` 是 `QDialog`，被 ADR 0015 否决）。列表跨启动持久化同样不动。
 
+**注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：本图对上列条目的解除是**定向**的，其余一字不动——
+
+1. **「打开文件/目录、拖放、曲库扫描策略与排序」按能力拆解**：「打开文件/目录」（`btn_addFiles` / `btn_addDir`）、「外部文件与目录拖入」、「曲库扫描策略」中的**根配置与重扫**已转正，范围见 §8.10。**仍在界外**：排序（含排序 UI 与排序规则）、曲库多根管理、扫描进度/完成提示、播放列表内部拖放重排、从应用内向外拖出。
+2. **「SDK 公开契约」本图零改动**：`Player::addTrack` 早已存在（ADR [0018](../docs/adr/0018-playlist-edit-contract.md)），本图只把它接进 `PlayerCommandPort`（app 层接缝，19 → 20）；`SOUNDBRIDGE_ABI_VERSION` 保持 2。ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) 的适用边界由追加注记澄清（模态文件选择不属浮层范畴），ADR 0015 本身未修订。
+3. **「键盘快捷键」仍属界外**：`btn_add` 系列只有鼠标路径，未配快捷键。
+4. **「打包、安装器、便携版路径策略」仍属界外**：本图只改**运行期根解析**（两级默认探测），未改打包脚本。
+5. 其余条目（列表搜索、元数据编辑、封面、视觉重设计、多语言、自动化 UI 测试目标与 CI、空状态引导）一律不动。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。
@@ -835,3 +961,5 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-11-22（地图 [#260](https://github.com/wt159/SoundBridge/issues/260) 收口）：新增播放列表编辑能力（删除单条 / 清空）。§1.3 增 4 个锚点（`btn_clear` / `mPanelConfirm` / `btn_confirmClear` / `btn_cancelClear`）；§1.4 增编辑文案；§2.5 增「运行期删空」注；§8.6 增注说明「不做」中的增删清空已部分解除；新增 §8.9（入口、选中落点、确认条三态、空列表不变量、与 `GLOSSARY.md` 的冲突登记）；§9.1 增 `D` 区，§9.2 增 `UI-A13`，§9.3 增步骤 18–20，§9.7.2 增 `D` 行与计数注记（57 → 65，自动 50 → 58）；§10 增定向解除注记。ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 同批落地。既有行一字未改。
 - 2026-11-25（[地图：扫描不阻塞控制面](https://github.com/wt159/SoundBridge/issues/313) 收口，ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md)）：§8.6 与「扫描顺序即列表顺序」两处既有承诺**不变**——扫描改为专用线程后仍按扫描顺序增量插入（串行产出 + 按到达序插入，ADR 0021 决策 3），不需要重排机制。扫描期**不新增任何可见提示或控件**：不给 subtitle 加「扫描中」，列表逐步变长即唯一可见性；`PlayerState` 不新增状态位。
 - 2026-11-28（地图 [#325](https://github.com/wt159/SoundBridge/issues/325) 收口，ADR [0022](../docs/adr/0022-random-shuffle-bag.md)）：§4.2 补一条「显式导航恒顺序、`Random` 下 `next()` / `previous()` 恒为 ±1」；§4.4 补一行注记（随机只覆盖段末自动前进，tooltip 仍是唯一可见表达）。既有行一字未改。
+
+- 2026-11-30（地图 [#374](https://github.com/wt159/SoundBridge/issues/374) 收口）：曲库入口与文件接入。§1.3 增 5 个锚点（`btn_add` / `mAddPopup` / `btn_addFiles` / `btn_addDir` / `btn_rescan`）；§1.4 增四条入口文案；§3.5 增两层来源注记；§5.2 增「显式失败 vs 批量汇总」判别键与剔除汇总档；§6.1 增 `library/music_root` 行与写入档位注记；§6.3 启动顺序第 4 步注记；§8.7 浮层数注记；新增 §8.10（两层模型 / 入口 / 打开文件 / 换根与重扫 / 拖放 / 测试接缝 / 已知代价）；§9.1 增 `LIB` 区，§9.2 增 `UI-A14`–`UI-A18` 与 `UI-A13` 收窄注记，§9.3 增步骤 22–25，§9.7.1 端口 19 → 20 与 `AppUiPorts` 四字段注记，§9.7.2 增 `LIB` 行与计数注记（67 → 78，自动 60 → 70），§9.7.5 增对话框呈现人工项，§10 增定向解除注记。ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) / [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 各追加注记。本图零代码。
