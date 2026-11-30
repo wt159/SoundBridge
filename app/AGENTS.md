@@ -16,7 +16,7 @@
 - UI 代码不要直接摸底层 audio/extractor；统一经 `PlayerController` 调 `soundbridge::Player`。
 - `PlayerController` 负责把 `std::string` 转成 `QString`，以及把播放状态整理成 `PlayerViewState`；不要把这些转换散回 `MainWindow`。
 - `MainWindow` 里已有大量旧式 `connect(... SIGNAL ... SLOT ...)`；在这个目录内改动时先跟随现状，不混入另一套信号风格造成半新半旧。
-- 浮层一律挂在 `PopupPanel` 底座上：`Qt::Popup` + 自绘，关闭时机（点外 / Esc）、焦点回触发按钮、上方空间不足翻转都在底座里，子类只管内容。`QMenu` / `QDialog` 已被否决，不要再新增第二套机制（ADR 0015）。
+- 浮层一律挂在 `PopupPanel` 底座上：`Qt::Popup` + 自绘，关闭时机（点外 / Esc）、焦点回触发按钮、上方空间不足翻转都在底座里，子类只管内容。`QMenu` / 非模态 `QDialog` **不得作为浮层底座**，也不要新增第二套浮层机制（ADR 0015）。模态文件/目录选择（`QFileDialog`，入口 `btn_add` 系列）不属浮层范畴，见 `doc/app-ui-spec.md` §8.10 与 ADR 0015 追加注记。
 - 持久化项集中在 `QSettings` 的三个命名区：`window/*`（窗口几何与最大化）、`playback/*`（播放参数：模式、autoSkip、音量、静音）、`library/*`（曲库级本地状态：收藏集合）。键表以 `doc/app-ui-spec.md` §6.1 为准，新增键必须先登记。
 
 ## ANTI-PATTERNS
@@ -32,5 +32,5 @@ ctest --test-dir build -R sdk_player_tests --output-on-failure
 
 ## NOTES
 - `app/README.md` 只说明资源来源；构建/运行/打包说明以仓库根 `AGENTS.md` 和 `README.md` 为准。
-- `MainWindow::scanSongs()` 目前按 `QCoreApplication::applicationDirPath() + "/../../music"` 扫描样本目录；改启动目录或打包路径时要同时顾及构建态与 portable 运行。
+- 曲库根解析顺序：`AppUiPorts::musicDirectory` > `library/music_root` > 默认探测（`<exe>/music` 存在则用，否则 `<exe>/../../music`）；改启动目录或打包路径时要同时顾及构建态与 portable 运行（`doc/app-ui-spec.md` §8.10）。
 - 这个目录文件不多，但职责与 SDK 明显不同，适合单独挂本地说明。

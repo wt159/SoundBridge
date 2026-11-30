@@ -43,3 +43,9 @@
 - `APP_SOURCES` 增加一对文件；`MainWindow` 增加两个成员，`resizeEvent` 不再需要处理遮罩几何（随之简化）。
 - 删除 `mListMask` 使 `UI-V8` 与 §1.3 该行作废；`style.qss` 的 `#mListMask` 规则一并删除——否则 `UI-V6` 的"选择器只能指向锚点"会立刻红。
 - 不引入动画、阴影或圆角之外的装饰；`Qt::Popup` 在部分 Linux 窗管下没有阴影，这是可接受的降级。
+
+## 追加注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）
+
+本 ADR 的否决域是**非模态 `QDialog` 作为浮层底座**（见「考虑过的替代方案 (b)」），不是「`QDialog` 族的任何用法」。模态 `QFileDialog` 承担的是系统级文件/目录选择任务，与浮层的「点外关闭 / 不进任务栏 / 统一关闭语义」不同类，本 ADR 的否决理由对它不成立。
+
+因此：`app/` 的文件与目录选择使用模态 `QFileDialog`（默认 native），**不属本 ADR 的浮层范畴**，也**不构成第二套浮层机制**；浮层底座仍一律 `PopupPanel`，`QMenu` 的否决（(a) / (d)）不受影响。上文全部保留原文。
