@@ -24,7 +24,10 @@ recursiveFileSearch(const std::string &rootDir,
     fs::recursive_directory_iterator end;
 
     while (iter != end) {
-        std::string extensionName = iter->path().extension().string();
+        // 扩展名是格式线索而非路径比较：归一化（补前导点 + 小写）后再查白名单，
+        // 与 ExtractorFactory::isSupportedExtension 同口径（#382：`.WAV` 曾被静默漏掉）。
+        const std::string extensionName
+            = normalizeExtractorExtension(iter->path().extension().string());
         if (fs::is_regular_file(*iter) && extractorMap.find(extensionName) != extractorMap.end()) {
             fileVec.push_back(sdk_utils::toUtf8String(iter->path()));
             LOG_DEBUG(LOG_TAG, "file name:%s",

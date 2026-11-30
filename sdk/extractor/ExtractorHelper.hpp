@@ -43,6 +43,26 @@ static const std::unordered_map<std::string, standardExtractors> defaultExtracto
     { ".wma", ASF_EXTRACTOR }
 };
 
+// 扩展名归一化：补前导点 + ASCII 小写。注册表键、工厂查询（isSupportedExtension）
+// 与目录扫描（FileSearch）必须共用这一口径——扩展名是格式线索、不是路径比较，
+// 因此大小写不敏感（#382：`.WAV` 曾因大小写敏感被判不支持，扫描时静默漏掉）。
+inline std::string normalizeExtractorExtension(const std::string &extensionName)
+{
+    if (extensionName.empty()) {
+        return std::string();
+    }
+    std::string out = extensionName;
+    if (out[0] != '.') {
+        out = "." + out;
+    }
+    for (char &ch : out) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
 // 提取器只上报「容器里能确定的事实」。AudioSpec 的契约（来源 #21）：
 //   - sampleRate / numChannel：必须有效（> 0）。ExtractorFactory::createExtractor 在出口校验，
 //     不合格直接返回 nullptr；

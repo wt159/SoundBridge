@@ -26,23 +26,6 @@ const size_t ExtractorHelper::kUnknownPacketCount;
 
 namespace {
 
-std::string normalizeExtension(const std::string &extensionName)
-{
-    if (extensionName.empty()) {
-        return std::string();
-    }
-    std::string out = extensionName;
-    if (out[0] != '.') {
-        out = "." + out;
-    }
-    for (char &ch : out) {
-        if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
-    return out;
-}
-
 bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
 {
     if (source == nullptr || buf == nullptr || size == 0) {
@@ -204,7 +187,7 @@ bool ExtractorFactory::registerExtractor(const std::string &extensionName, Extra
 bool ExtractorFactory::registerExtractor(const std::string &extensionName, ExtractorCreator creator,
                                          ExtractorSniffer sniffer, bool allowEmptySpec)
 {
-    const std::string normalized = normalizeExtension(extensionName);
+    const std::string normalized = normalizeExtractorExtension(extensionName);
     if (normalized.empty() || !creator) {
         LOGW("registerExtractor ignore invalid extensionName/creator");
         return false;
@@ -235,7 +218,7 @@ ExtractorHelper *ExtractorFactory::createExtractor(DataSourceBase *source,
                                                    const std::string &extensionName,
                                                    bool enableSniff)
 {
-    const std::string normalized = normalizeExtension(extensionName);
+    const std::string normalized = normalizeExtractorExtension(extensionName);
     ExtractorEntry registeredEntry;
     if (lookupEntry(normalized, &registeredEntry)) {
         ExtractorHelper *extractor = createFromEntry(registeredEntry, source, normalized);
@@ -306,7 +289,7 @@ ExtractorHelper *ExtractorFactory::createExtractor(DataSourceBase *source,
 
 bool ExtractorFactory::isSupportedExtension(const std::string &extensionName)
 {
-    const std::string normalized = normalizeExtension(extensionName);
+    const std::string normalized = normalizeExtractorExtension(extensionName);
     if (normalized.empty()) {
         return false;
     }
