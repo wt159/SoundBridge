@@ -11,7 +11,8 @@ sdk/test/
 ├── unit/*.cpp                # doctest 主力测试；看 unit/AGENTS.md
 ├── fixtures/                 # 真实媒体 / 并行隔离工具
 │   ├── RealMediaFixture.hpp  # 真实媒体路径获取（推荐使用）
-│   └── TestProcess.hpp       # processId() / ensureDirectory()：并行测试的路径隔离
+│   └── TestProcess.hpp       # processId() / prepareLogDir()：并行测试的路径隔离 + 日志回收
+│       TestProcess.cpp       # 回收实现（windows.h 隔离在这里，不污染头文件）
 ├── mocks/                    # 音频 mock
 └── thirdparty/doctest/       # 本地 doctest 头文件；不要手改
 ```
@@ -107,6 +108,14 @@ ctest --test-dir build -R sdk_media_smoke --output-on-failure
 同一秒启动就撞名字，先打开的那个轮转时另一个 `open` 直接 EIO。
 `TempFileSet`（`test_bad_input.cpp`）、`TempMediaDir`（`test_player_integration.cpp`）
 都已经是 pid 前缀；新增临时目录请照抄。
+
+**代价与回收**（票 [#387](https://github.com/wt159/SoundBridge/issues/387)）：带 pid 的代价是
+LogRotate 的 `maxArchiveLogCount` 只管同一个基名，目录只增不减。
+`sdk/test/log` 曾积到 10,402 个文件 / 1.9 GB，使 rejection 段多付 36 s 并顶穿
+60 s TIMEOUT（假红）。现在两个入口都走 `sb_test::prepareLogDir()`：
+建目录 + 回收「写它的进程已退出」的日志，只留最新
+`kKeepAbandonedLogFiles`（40）个；本进程与仍在跑的兄弟进程、以及不认识的文件一律不动。
+**不要再用裸 `ensureDirectory` 初始化日志目录。**
 
 ## NOTES
 - `doc/testing_arch_design.md` 是测试设计背景；当前命令与注册名仍以本目录 `CMakeLists.txt` 为准。

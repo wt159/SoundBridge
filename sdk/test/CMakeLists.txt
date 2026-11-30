@@ -47,6 +47,7 @@ set(SDK_TEST_COMMON_INCLUDES
 # ============================================================
 set(SDK_TEST_SOURCES
     TestSdkSuite.cpp
+    fixtures/TestProcess.cpp
 )
 
 add_executable(TestSdkSuite ${SDK_TEST_SOURCES})
@@ -146,6 +147,7 @@ set_tests_properties(sdk_extractor_spec_tests PROPERTIES
 # ============================================================
 set(UNIT_TEST_SOURCES
     unit/UnitTestsMain.cpp
+    fixtures/TestProcess.cpp
     unit/test_cosmos.cpp
     unit/test_utils.cpp
     unit/test_audio.cpp
@@ -177,6 +179,7 @@ set(UNIT_TEST_SOURCES
     unit/test_streaming_budget.cpp
     unit/test_http_source.cpp
     unit/test_live_source.cpp
+    unit/test_log_housekeeping.cpp
 )
 
 add_executable(UnitTests ${UNIT_TEST_SOURCES})
