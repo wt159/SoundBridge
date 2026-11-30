@@ -1,6 +1,6 @@
 // AppUiTests —— app 层 UI 判据自动化（地图 #248 / 执行票 #257）。
 //
-// 判据真源：doc/app-ui-spec.md §9.7.2（在册 67 条：自动 60 / 半自动 4 / 人工 3）。
+// 判据真源：doc/app-ui-spec.md §9.7.2（在册 78 条：自动 70 / 半自动 5 / 人工 3）。
 // 本文件按判据编号命名用例；`UI-VOL1` / `UI-VOL2` 由既有 MusicPlayerVolume +
 // PcmGain 单测承担，本目标不重复（§9.7.2）；永久人工三条（UI-E2 呈现半边 /
 // UI-V3 / UI-P4）不写用例（§9.7.5）。
@@ -24,9 +24,13 @@
 #include <QCheckBox>
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMimeData>
+#include <QUrl>
 #include <QLabel>
 #include <QListWidget>
 #include <QPointer>
@@ -52,7 +56,8 @@ const QStringList kAnchors = {
     "btn_menu",        "btn_volume",      "mNowPlayingTitle",   "mNowPlayingSubtitle",
     "mPositionLabel",  "mDurationLabel",  "mVolumePopup",       "mVolumeSlider",
     "btn_mute",        "mPlaylistPopup",  "mPanelList",         "btn_clear",
-    "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",
+    "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",   "btn_add",
+    "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -89,6 +94,44 @@ MainWindow *makeWindow(FakeCommandPort *port, const QString &musicDir = g_musicD
     ports.playerSignals = port;
     ports.musicDirectory = musicDir;
     return new MainWindow(ports);
+}
+
+/* LIB 区用：在默认注入之上再带选择器（§8.10 测试接缝）。 */
+MainWindow *makeWindowWithPorts(FakeCommandPort *port, const AppUiPorts &basePorts)
+{
+    AppUiPorts ports    = basePorts;
+    ports.player        = port;
+    ports.playerSignals = port;
+    return new MainWindow(ports);
+}
+
+/* 拖放判据的直投口（规格 §9.7.2「合成 QDropEvent 直投」）：把两个 protected
+   处理器提升为 public。不依赖平台层拖放会话——offscreen 下 QApplication::sendEvent
+   不会把 QDropEvent 派发到 dropEvent（无 QDragManager 会话），直投才是判据要锁的那一层。 */
+class DropTestWindow : public MainWindow {
+public:
+    explicit DropTestWindow(const AppUiPorts &ports)
+        : MainWindow(ports)
+    {
+    }
+    using MainWindow::dragEnterEvent;
+    using MainWindow::dropEvent;
+};
+
+DropTestWindow *makeDropWindow(FakeCommandPort *port, const QString &musicDir = g_musicDir)
+{
+    AppUiPorts ports;
+    ports.player         = port;
+    ports.playerSignals  = port;
+    ports.musicDirectory = musicDir;
+    return new DropTestWindow(ports);
+}
+
+void removeIni(const QString &key)
+{
+    QSettings settings;
+    settings.remove(key);
+    settings.sync();
 }
 
 void inject(MainWindow *w, FakeCommandPort *port) { w->renderPlayerViewState(port->state); }
@@ -225,6 +268,19 @@ private slots:
     void d6_confirm_clears_once_and_closes_panel();
     void d7_empty_playlist_closes_panel();
     void d8_selection_follows_removed_row_once();
+
+    /* LIB 区：曲库入口与文件接入（规格 §8.10 / §9.7.2，地图 #374）。 */
+    void lib1_add_button_enabled_and_menu_visible();
+    void lib2_open_files_injects_add_track_in_order();
+    void lib3_cancel_zero_commands();
+    void lib4_first_track_becomes_current_row_zero();
+    void lib5_set_folder_chains_clear_then_scan_and_writes_key();
+    void lib6_empty_list_set_folder_scans_without_clear();
+    void lib7_drop_files_then_dirs_order();
+    void lib8_drop_prefilter_notice_text();
+    void lib9_drop_all_ignored_zero_commands();
+    void lib10_root_resolution_three_levels();
+    void lib11_explicit_failure_subtitle_has_no_suffix();
 
     // ---- 生命周期 ----
     void initTestCase();
@@ -807,7 +863,7 @@ void AppUiTests::e3_recoverable_error_carries_position()
     m_lastWindow = w.get();
 
     const QString subtitle = PlayerController::composeErrorSubtitle(
-        soundbridge::ErrorCode::DataTruncated, true, 3000, 0, QString());
+        soundbridge::ErrorCode::DataTruncated, true, 3000, 0, QString(), QString());
     QCOMPARE(subtitle, QString("FILE MAY BE INCOMPLETE AT 00:03 - SKIPPED"));
 
     fake.state.subtitle = subtitle;
@@ -819,7 +875,7 @@ void AppUiTests::e4_unrecoverable_codes_never_carry_position()
 {
     for (const int codeValue : kUnrecoverableCodes) {
         const QString subtitle = PlayerController::composeErrorSubtitle(
-            static_cast<soundbridge::ErrorCode>(codeValue), true, 5000, 0, QString());
+            static_cast<soundbridge::ErrorCode>(codeValue), true, 5000, 0, QString(), QString());
         QVERIFY2(!subtitle.contains(" AT "),
                  qPrintable(QString("code %1: %2").arg(codeValue).arg(subtitle)));
     }
@@ -832,7 +888,8 @@ void AppUiTests::e5_batch_summary_is_uppercase_detail_only()
     m_lastWindow = w.get();
 
     const QString subtitle = PlayerController::composeErrorSubtitle(
-        soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1, "3 files cannot be played");
+        soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1, "3 files cannot be played",
+        QString());
     QCOMPARE(subtitle, QString("3 FILES CANNOT BE PLAYED"));
 
     fake.state.subtitle = subtitle;
@@ -988,6 +1045,8 @@ void AppUiTests::p6_minimum_size_no_overlap_and_scrollable()
     QVERIFY(insideWindow(slider));
     QVERIFY(insideWindow(btnOf(w.get(), "btn_play")));
     QVERIFY(insideWindow(btnOf(w.get(), "btn_volume")));
+    /* §8.10：第 8 个按钮（btn_add）在 960×540 下不得裁切——UI-V2 复验。 */
+    QVERIFY(insideWindow(btnOf(w.get(), "btn_add")));
     QVERIFY(insideWindow(w->findChild<QLabel *>("mDurationLabel")));
 
     /* 两栏不重叠。 */
@@ -1090,7 +1149,7 @@ void AppUiTests::v6_qss_selectors_stay_within_anchors()
     QRegularExpression singleColon("(?<!:):(handle|sub-page|add-line|sub-line)\\b");
     QVERIFY2(!singleColon.match(qss).hasMatch(), "single-colon pseudo element found");
 
-    /* ⑤ 23 个锚点全部落在实际窗口树里。 */
+    /* ⑤ 28 个锚点全部落在实际窗口树里。 */
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
@@ -1708,6 +1767,364 @@ void AppUiTests::d8_selection_follows_removed_row_once()
     fake.state.currentTrackIndex = 1;
     inject(w.get(), &fake);
     QCOMPARE(list->currentRow(), 1);
+}
+
+// ============ LIB 区（曲库入口与文件接入，规格 §8.10） ============
+
+void AppUiTests::lib1_add_button_enabled_and_menu_visible()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    QPushButton *add = btnOf(w.get(), "btn_add");
+    QVERIFY(add != nullptr);
+    /* 空列表恰是最需要入口的场景：恒 enabled（§8.10）。 */
+    QVERIFY(add->isEnabled());
+    QCOMPARE(add->text(), QString("Add music"));
+    QCOMPARE(add->toolTip(), QString("Add music"));
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_add_clicked"));
+    QTest::qWait(20);
+    QPushButton *files = btnOf(w.get(), "btn_addFiles");
+    QPushButton *dir   = btnOf(w.get(), "btn_addDir");
+    QPushButton *scan  = btnOf(w.get(), "btn_rescan");
+    QVERIFY(files != nullptr && dir != nullptr && scan != nullptr);
+    QVERIFY(files->isVisible());
+    QVERIFY(dir->isVisible());
+    QVERIFY(scan->isVisible());
+    QCOMPARE(files->text(), QString("Open files"));
+    QCOMPARE(dir->text(), QString("Set library folder"));
+    QCOMPARE(scan->text(), QString("Rescan library"));
+
+    QWidget *popup = w->findChild<QWidget *>("mAddPopup");
+    QVERIFY(popup != nullptr);
+    QTest::keyClick(popup, Qt::Key_Escape);
+    QTest::qWait(20);
+    QVERIFY(!popup->isVisible());
+    /* 关闭后焦点回到触发按钮（§8.7）。 */
+    QCOMPARE(w->focusWidget(), static_cast<QWidget *>(add));
+}
+
+void AppUiTests::lib2_open_files_injects_add_track_in_order()
+{
+    FakeCommandPort fake;
+    AppUiPorts ports;
+    ports.musicDirectory       = g_musicDir;
+    ports.selector.selectFiles = []() { return QStringList() << "/p/a.wav" << "/p/b.mp3"; };
+    std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+    m_lastWindow = w.get();
+    fake.calls.clear();
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenFiles"));
+    QCOMPARE(fake.countOf("addTrack"), 2);
+    QCOMPARE(fake.calls.size(), 2);
+    /* 按返回顺序逐个下发（§8.10）。 */
+    QCOMPARE(fake.calls.at(0).name, QString("addTrack"));
+    QCOMPARE(fake.calls.at(0).args.first(), QString("/p/a.wav"));
+    QCOMPARE(fake.calls.at(1).name, QString("addTrack"));
+    QCOMPARE(fake.calls.at(1).args.first(), QString("/p/b.mp3"));
+    /* 不复制、不改根、不持久化：无扫描与清空命令。 */
+    QCOMPARE(fake.countOf("addMusicDirectory"), 0);
+    QCOMPARE(fake.countOf("clearPlaylist"), 0);
+    QVERIFY(!QSettings().contains("library/music_root"));
+}
+
+void AppUiTests::lib3_cancel_zero_commands()
+{
+    FakeCommandPort fake;
+    AppUiPorts ports;
+    ports.musicDirectory           = g_musicDir;
+    ports.selector.selectFiles     = []() { return QStringList(); };
+    ports.selector.selectDirectory = []() { return QString(); };
+    std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+    m_lastWindow = w.get();
+    fake.calls.clear();
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenFiles"));
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestSetLibraryFolder"));
+    /* 取消 / 空返回 ⇒ 零命令、零可见变化（§8.10）。 */
+    QCOMPARE(fake.calls.size(), 0);
+    QVERIFY(!QSettings().contains("library/music_root"));
+}
+
+void AppUiTests::lib4_first_track_becomes_current_row_zero()
+{
+    FakeCommandPort fake;
+    AppUiPorts ports;
+    ports.musicDirectory       = g_musicDir;
+    ports.selector.selectFiles = []() { return QStringList() << "/p/first.wav"; };
+    std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenFiles"));
+    QCOMPARE(fake.countOf("addTrack"), 1);
+
+    /* 空列表首条 → 该条成为当前曲目（SDK 发 TC），按 §3.4 选中并居中、状态仍 Stopped。 */
+    fake.state.playlist          = (QStringList() << "first.wav");
+    fake.state.trackIds          = (QStringList() << "id-first");
+    fake.state.currentTrackIndex = 0;
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Stopped);
+    fake.state.subtitle          = "IDLE";
+    fake.state.title             = "first.wav";
+    inject(w.get(), &fake);
+
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QCOMPARE(list->currentRow(), 0);
+    QVERIFY(list->item(0)->isSelected());
+    QCOMPARE(btnOf(w.get(), "btn_play")->isChecked(), false);
+    QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(), QString("IDLE"));
+}
+
+void AppUiTests::lib5_set_folder_chains_clear_then_scan_and_writes_key()
+{
+    const QString target = QDir::tempPath() + "/app_ui_tests_lib_a_"
+        + QString::number(sb_test::processId());
+    QDir().mkpath(target);
+
+    FakeCommandPort fake;
+    AppUiPorts ports;
+    ports.musicDirectory           = g_musicDir;
+    ports.selector.selectDirectory = [target]() { return target; };
+    std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist          = (QStringList() << "A");
+    fake.state.trackIds          = (QStringList() << "id-a");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    fake.calls.clear();
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestSetLibraryFolder"));
+    /* 第一步：只清空；键在目录确认后立即写（§8.10 / §6.1）。 */
+    QCOMPARE(fake.countOf("clearPlaylist"), 1);
+    QCOMPARE(fake.countOf("addMusicDirectory"), 0);
+    QCOMPARE(QSettings().value("library/music_root").toString(), target);
+
+    /* 第二步：空帧到达后才提交扫描——clearPlaylistSync 内置 cancelScan（ADR 0021 决策 6）。 */
+    fake.state.playlist.clear();
+    fake.state.currentTrackIndex = -1;
+    fake.state.title             = "—";
+    inject(w.get(), &fake);
+    QCOMPARE(fake.countOf("addMusicDirectory"), 1);
+    QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(target).absolutePath());
+    QCOMPARE(fake.calls.size(), 2);
+    QCOMPARE(fake.calls.at(0).name, QString("clearPlaylist"));
+    QCOMPARE(fake.calls.at(1).name, QString("addMusicDirectory"));
+}
+
+void AppUiTests::lib6_empty_list_set_folder_scans_without_clear()
+{
+    const QString target = QDir::tempPath() + "/app_ui_tests_lib_b_"
+        + QString::number(sb_test::processId());
+    QDir().mkpath(target);
+
+    FakeCommandPort fake;
+    AppUiPorts ports;
+    ports.musicDirectory           = g_musicDir;
+    ports.selector.selectDirectory = [target]() { return target; };
+    std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+    m_lastWindow = w.get();
+    fake.calls.clear();
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestSetLibraryFolder"));
+    /* 列表已空：不下发 clearPlaylist（空清空是幂等丢弃、不发列表帧），直接扫。 */
+    QCOMPARE(fake.countOf("clearPlaylist"), 0);
+    QCOMPARE(fake.countOf("addMusicDirectory"), 1);
+    QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(target).absolutePath());
+}
+
+void AppUiTests::lib7_drop_files_then_dirs_order()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<DropTestWindow> w(makeDropWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.calls.clear();
+
+    const QString file = g_musicDir + "/drop.wav";
+    QFile probe(file);
+    QVERIFY(probe.open(QIODevice::WriteOnly));
+    probe.close();
+    const QString directory = g_musicDir + "/dropdir";
+    QDir().mkpath(directory);
+
+    /* 混合拖入且目录在前：分派仍必须先文件后目录（§8.10）。 */
+    QMimeData mime;
+    mime.setUrls(QList<QUrl>() << QUrl::fromLocalFile(directory) << QUrl::fromLocalFile(file));
+    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    w->dropEvent(&drop);
+
+    QCOMPARE(fake.countOf("addTrack"), 1);
+    QCOMPARE(fake.countOf("addMusicDirectory"), 1);
+    QCOMPARE(fake.calls.size(), 2);
+    QCOMPARE(fake.calls.at(0).name, QString("addTrack"));
+    QCOMPARE(fake.lastArgOf("addTrack"), file);
+    QCOMPARE(fake.calls.at(1).name, QString("addMusicDirectory"));
+    QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(directory).absolutePath());
+}
+
+void AppUiTests::lib8_drop_prefilter_notice_text()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<DropTestWindow> w(makeDropWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.calls.clear();
+
+    const QString good = g_musicDir + "/good.wav";
+    QFile probe(good);
+    QVERIFY(probe.open(QIODevice::WriteOnly));
+    probe.close();
+    const QString bad = g_musicDir + "/note.txt";
+    QFile text(bad);
+    QVERIFY(text.open(QIODevice::WriteOnly));
+    text.close();
+
+    QMimeData mime;
+    mime.setUrls(QList<QUrl>() << QUrl::fromLocalFile(good) << QUrl::fromLocalFile(bad));
+    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    w->dropEvent(&drop);
+
+    /* 部分剔除：正常下发其余 + 剔除档文案（§5.2 注记 2）。 */
+    QCOMPARE(fake.countOf("addTrack"), 1);
+    QCOMPARE(fake.lastArgOf("addTrack"), good);
+    QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(),
+             QString("1 FILES IGNORED - UNSUPPORTED FORMAT"));
+}
+
+void AppUiTests::lib9_drop_all_ignored_zero_commands()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<DropTestWindow> w(makeDropWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.calls.clear();
+
+    const QString bad = g_musicDir + "/only.txt";
+    QFile text(bad);
+    QVERIFY(text.open(QIODevice::WriteOnly));
+    text.close();
+
+    QMimeData mime;
+    mime.setUrls(QList<QUrl>() << QUrl::fromLocalFile(bad));
+    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    w->dropEvent(&drop);
+
+    /* 全部剔除 ⇒ 零命令 + 同档文案（§8.10）。 */
+    QCOMPARE(fake.calls.size(), 0);
+    QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(),
+             QString("1 FILES IGNORED - UNSUPPORTED FORMAT"));
+
+    /* 非 file:// ⇒ dragEnter 即拒绝（§8.10）。 */
+    QMimeData remote;
+    remote.setUrls(QList<QUrl>() << QUrl("https://example.com/a.mp3"));
+    QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &remote, Qt::LeftButton, Qt::NoModifier);
+    w->dragEnterEvent(&enter);
+    QVERIFY(!enter.isAccepted());
+}
+
+void AppUiTests::lib10_root_resolution_three_levels()
+{
+    const QString pid          = QString::number(sb_test::processId());
+    const QString injectedRoot = QDir::tempPath() + "/app_ui_tests_root_injected_" + pid;
+    const QString keyRoot      = QDir::tempPath() + "/app_ui_tests_root_key_" + pid;
+    const QString exeRoot      = QCoreApplication::applicationDirPath() + "/music";
+    QDir().mkpath(injectedRoot);
+    QDir().mkpath(keyRoot);
+
+    /* ① 注入优先：键同时存在时注入赢，且不改写键（closeEvent 兜底也不写）。 */
+    {
+        seedIni("library/music_root", keyRoot);
+        FakeCommandPort fake;
+        AppUiPorts ports;
+        ports.musicDirectory = injectedRoot;
+        std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+        m_lastWindow = w.get();
+        QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(injectedRoot).absolutePath());
+        QCOMPARE(QSettings().value("library/music_root").toString(), keyRoot);
+        w->close();
+        QCOMPARE(QSettings().value("library/music_root").toString(), keyRoot);
+    }
+
+    /* ② 键次之：无注入时用键，即便 <exe>/music 存在也不影响。 */
+    {
+        seedIni("library/music_root", keyRoot);
+        const bool hadExeMusic = QDir(exeRoot).exists();
+        QDir().mkpath(exeRoot);
+        FakeCommandPort fake;
+        AppUiPorts ports;
+        std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+        m_lastWindow = w.get();
+        QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(keyRoot).absolutePath());
+        if (!hadExeMusic) {
+            QDir(exeRoot).removeRecursively();
+        }
+    }
+
+    /* ③ 默认探测：<exe>/music 存在则用它，且结果不落盘。 */
+    {
+        removeIni("library/music_root");
+        const bool hadExeMusic = QDir(exeRoot).exists();
+        QDir().mkpath(exeRoot);
+        FakeCommandPort fake;
+        AppUiPorts ports;
+        std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+        m_lastWindow = w.get();
+        QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(exeRoot).absolutePath());
+        QVERIFY(!QSettings().contains("library/music_root"));
+        if (!hadExeMusic) {
+            QDir(exeRoot).removeRecursively();
+        }
+    }
+
+    /* ④ 兜底 <exe>/../../music：存在则扫它，不存在则零命令 + Warning 日志带该路径。 */
+    {
+        removeIni("library/music_root");
+        QDir(exeRoot).removeRecursively();
+        const QString fallbackRaw = QCoreApplication::applicationDirPath() + "/../../music";
+        const bool fallbackExists = QDir(fallbackRaw).exists();
+        FakeCommandPort fake;
+        AppUiPorts ports;
+        std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+        m_lastWindow = w.get();
+        if (fallbackExists) {
+            QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(fallbackRaw).absolutePath());
+        } else {
+            QCOMPARE(fake.countOf("addMusicDirectory"), 0);
+            QVERIFY(waitForLogText(fallbackRaw));
+        }
+        QVERIFY(!QSettings().contains("library/music_root"));
+    }
+
+    QDir(injectedRoot).removeRecursively();
+    QDir(keyRoot).removeRecursively();
+    QDir(exeRoot).removeRecursively();
+}
+
+void AppUiTests::lib11_explicit_failure_subtitle_has_no_suffix()
+{
+    /* 显式命令失败（addTrack）：trackIndex < 0 但 path 非空 ⇒ 基础文案，
+       不拼 ` - SKIPPED/STOPPED`、不拼 ` AT mm:ss`（§5.2 注记 1）。 */
+    const QString explicitFailure = PlayerController::composeErrorSubtitle(
+        soundbridge::ErrorCode::ExtractorInitFailed, true, 42000, -1,
+        "new DataSource failed", "/tmp/bad.mp3");
+    QCOMPARE(explicitFailure, QString("FILE IS DAMAGED - CANNOT PLAY"));
+
+    /* 对照：批量汇总（path 空）仍是 detail 全大写，规则 3 逐字不变。 */
+    const QString batch = PlayerController::composeErrorSubtitle(
+        soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1,
+        "3 files cannot be played", QString());
+    QCOMPARE(batch, QString("3 FILES CANNOT BE PLAYED"));
 }
 
 int main(int argc, char *argv[])

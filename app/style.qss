@@ -204,3 +204,34 @@ QWidget#mPanelConfirm QLabel {
 color: rgba(255,255,255,200);
 font-size: 10px;
 }
+
+/* 曲库入口（规格 §8.10）：文本按钮，与图标按钮同处一条次级按钮行。 */
+QPushButton#btn_add {
+color: #5edcf3;
+background: transparent;
+border: 1px solid rgba(255,255,255,60);
+border-radius: 2px;
+font-size: 10px;
+padding: 2px 6px;
+}
+
+QPushButton#btn_add:hover {
+border-color: #5edcf3;
+}
+
+/* 添加音乐菜单（规格 §8.10）：三项同构，左对齐便于扫读。 */
+QPushButton#btn_addFiles, QPushButton#btn_addDir, QPushButton#btn_rescan {
+color: rgba(255,255,255,220);
+background: transparent;
+border: none;
+border-radius: 2px;
+font-size: 11px;
+padding: 4px 8px;
+text-align: left;
+}
+
+QPushButton#btn_addFiles:hover, QPushButton#btn_addDir:hover,
+QPushButton#btn_rescan:hover {
+background: rgba(94, 220, 243, 40);
+color: #5edcf3;
+}

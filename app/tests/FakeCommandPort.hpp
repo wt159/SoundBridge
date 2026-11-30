@@ -64,6 +64,11 @@ public:
         calls.append(FakeCall{"addMusicDirectory", {QString::fromStdString(path)}});
     }
 
+    void addTrack(const std::string &path) override
+    {
+        calls.append(FakeCall{"addTrack", {QString::fromStdString(path)}});
+    }
+
     void removeTrack(int index) override
     {
         calls.append(FakeCall{"removeTrack", {QString::number(index)}});
