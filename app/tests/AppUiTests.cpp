@@ -1045,6 +1045,8 @@ void AppUiTests::p6_minimum_size_no_overlap_and_scrollable()
     QVERIFY(insideWindow(slider));
     QVERIFY(insideWindow(btnOf(w.get(), "btn_play")));
     QVERIFY(insideWindow(btnOf(w.get(), "btn_volume")));
+    /* §8.10：第 8 个按钮（btn_add）在 960×540 下不得裁切——UI-V2 复验。 */
+    QVERIFY(insideWindow(btnOf(w.get(), "btn_add")));
     QVERIFY(insideWindow(w->findChild<QLabel *>("mDurationLabel")));
 
     /* 两栏不重叠。 */
