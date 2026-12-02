@@ -46,6 +46,12 @@ rm -f "$prefix_dir"/lib/libavcodec.* "$prefix_dir"/lib/libavformat.* \
       "$prefix_dir"/lib/libavutil.* "$prefix_dir"/lib/libavfilter.* \
       "$prefix_dir"/lib/libavdevice.* "$prefix_dir"/lib/libswscale.* \
       "$prefix_dir"/lib/libswresample.* "$prefix_dir"/lib/libpostproc.*
+# pkg-config 的 .pc 也要清：残留的 libavfilter.pc 会让下一轮 configure 以为 avfilter
+# 还在（`--disable-avfilter` 之外又出现「pkg-config says avfilter exists」的歧义）。
+rm -f "$prefix_dir"/lib/pkgconfig/libavcodec.pc "$prefix_dir"/lib/pkgconfig/libavformat.pc \
+      "$prefix_dir"/lib/pkgconfig/libavutil.pc "$prefix_dir"/lib/pkgconfig/libavfilter.pc \
+      "$prefix_dir"/lib/pkgconfig/libavdevice.pc "$prefix_dir"/lib/pkgconfig/libswscale.pc \
+      "$prefix_dir"/lib/pkgconfig/libswresample.pc "$prefix_dir"/lib/pkgconfig/libpostproc.pc
 rm -rf "$prefix_dir"/include/libavcodec "$prefix_dir"/include/libavformat \
        "$prefix_dir"/include/libavutil "$prefix_dir"/include/libavfilter \
        "$prefix_dir"/include/libavdevice "$prefix_dir"/include/libswscale \

@@ -117,9 +117,10 @@ function Invoke-DataChecks {
     $whiteEntries = Get-WhitelistEntries $Whitelist $BuildType
     $binaries = $whiteEntries | Where-Object { $_ -match '\.(exe|dll)$' }
 
-    # §2 的唯一真源是根 VERSION；但通知与许可清单**必须**写出本体版本（§6.2 要求
-    # 通知说明「哪个版本」），于是这两处天然存在第二份字面量。不禁止出现，改为逐处
-    # 核对等于 VERSION —— 否则升版本时它们会静默漂移，而 A10 只看 exe 资源看不见。
+    # §2.2「除 VERSION 与生成物外任何一处硬编码版本号即失败」在许可侧有两条落地：
+    #   ① §6.1 表里本体那一行的版本列恒为「—」（不写数字就不存在第二个真源）；
+    #   ② 通知 / 清单 / README / Release 模板里不得出现 VERSION 的逐字副本。
+    # 不能只靠人眼：升版本时这些文件不会自动跟着改，而 A10 只看 exe 资源看不见。
     $versionPath = if ($VersionFile) { $VersionFile } else { Join-Path (Split-Path -Parent $cmakeDir) 'VERSION' }
     $expectedVersion = $null
     if (Test-Path -LiteralPath $versionPath) {
@@ -141,10 +142,8 @@ function Invoke-DataChecks {
         }
         # 列序（1 基，见 license_components.txt 表头）：4 许可文件列表 / 5 包内文件模式
         # / 7 证据 / 8 通知必须出现的字符串。
-        if ($cols[0] -eq 'SoundBridge 本体' -and $null -ne $expectedVersion) {
-            if ($cols[1] -ne $expectedVersion) {
-                $problems += "license table pins the app version as '$($cols[1])' but VERSION is '$expectedVersion'"
-            }
+        if ($cols[0] -eq 'SoundBridge 本体' -and $cols[1] -ne '—') {
+            $problems += "§6.1 pins the app row version to '—', found '$($cols[1])'"
         }
         foreach ($pattern in $cols[4].Split(' ')) {
             if ($pattern -ne '') { $covered += $pattern.Replace('${SDL2_NAME}', $sdl2) }
@@ -154,22 +153,24 @@ function Invoke-DataChecks {
         }
     }
 
-    # 通知里的本体版本（两处：抬头「版本：X」与逐组件「版本 X，许可 MIT。」）。
     if ($null -ne $expectedVersion) {
-        $noticesPath = Join-Path (Split-Path -Parent $cmakeDir) 'THIRD-PARTY-NOTICES.txt'
-        if (Test-Path -LiteralPath $noticesPath) {
-            $notices = Get-Content -LiteralPath $noticesPath -Raw -Encoding UTF8
-            $found = [regex]::Matches($notices, '版本[：\s]+([0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?)')
-            if ($found.Count -eq 0) {
-                $problems += "THIRD-PARTY-NOTICES.txt has no app version line (expected '版本：$expectedVersion')"
+        $rootDir = Split-Path -Parent $cmakeDir
+        $noLiteral = @(
+            'THIRD-PARTY-NOTICES.txt',
+            'cmake/license_components.txt',
+            'README.md',
+            'installer/windows/RELEASE_TEMPLATE.md'
+        )
+        foreach ($rel in $noLiteral) {
+            $p = Join-Path $rootDir $rel
+            if (-not (Test-Path -LiteralPath $p)) {
+                if ($rel -eq 'THIRD-PARTY-NOTICES.txt') { $problems += "THIRD-PARTY-NOTICES.txt missing: $p" }
+                continue
             }
-            foreach ($hit in $found) {
-                if ($hit.Groups[1].Value -ne $expectedVersion) {
-                    $problems += "THIRD-PARTY-NOTICES.txt says version '$($hit.Groups[1].Value)' but VERSION is '$expectedVersion'"
-                }
+            $body = Get-Content -LiteralPath $p -Raw -Encoding UTF8
+            if ($body.Contains($expectedVersion)) {
+                $problems += "$rel hardcodes the app version '$expectedVersion' (§2.2 forbids a second literal)"
             }
-        } else {
-            $problems += "THIRD-PARTY-NOTICES.txt missing: $noticesPath"
         }
     }
 
@@ -471,6 +472,25 @@ function Invoke-StageChecks {
             Add-Fail 'A10' ($versionProblems -join '; ')
         } else {
             Add-Pass 'A10' "FileVersion/ProductVersion == $raw, stage exe == build output"
+        }
+    }
+
+    # ---- 体积预算（§3.5）----
+    # 这不是 §8 的 A 类判据（§8.1 的编号表里没有它），因此独立成 PKG-BUDGET 行。
+    # 口径刻意与 §3.5 第 4 条一致：超限要**报备**而不是硬砍——该条明确「宁可超限并
+    # 公开说明，不做用户看不出但会出事的减法」，所以超预算只报不红。硬门禁放在 2 倍
+    # 预算上，防的是「悄悄退回 256 MB」那类回退，而不是正常的小幅超限。
+    # Debug 不评：§3.5 的三个数字是 Release 口径（Debug dist 本身大 60%）。
+    if ($ExpectRelease) {
+        $bytes = (Get-ChildItem -LiteralPath $Stage -Recurse -File | Measure-Object -Property Length -Sum).Sum
+        $mb = [math]::Round($bytes / 1e6, 2)
+        $limitMb = 70
+        if ($mb -gt ($limitMb * 2)) {
+            Add-Fail 'BUDGET' "stage is $mb MB, more than 2x the $limitMb MB budget (regression)"
+        } elseif ($mb -gt $limitMb) {
+            Write-Host ("PKG-BUDGET over: stage {0} MB > {1} MB budget (spec 3.5 step 4: report, do not hard-cut)" -f $mb, $limitMb)
+        } else {
+            Add-Pass 'BUDGET' ("stage $mb MB <= $limitMb MB")
         }
     }
 }

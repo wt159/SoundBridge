@@ -26,8 +26,10 @@ SetCompressorDictSize 64
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 
+; APP_VERSION 必须显式传入：给默认值（曾经是 "0.0.0"）会让漏传时**静默产出**一个
+; 属性页写着 0.0.0 的安装器，比编译失败危险得多。
 !ifndef APP_VERSION
-  !define APP_VERSION "0.0.0"
+  !error "APP_VERSION 未定义；用 /DAPP_VERSION=<VERSION 全文> 传入（真源是仓库根 VERSION）"
 !endif
 !ifndef STAGE_DIR
   !define STAGE_DIR "..\..\package\SoundBridge_portable"

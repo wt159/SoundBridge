@@ -240,7 +240,42 @@ jobs:
             $h = (Get-FileHash -LiteralPath (Join-Path 'package' $f) -Algorithm SHA256).Hash.ToLowerInvariant()
             $lines += "$h  $f"
           }
-          Set-Content -LiteralPath 'package\SHA256SUMS.txt' -Value $lines -Encoding ascii
+          # 必须写 LF：这个文件由 ubuntu 上的 publish job 用 `sha256sum -c` 与
+          # `grep " file$"` 消费。Set-Content 默认 CRLF，行尾 \r 会让 $ 锚点失配，
+          # 而且 sha256sum 会把 \r 当成文件名的一部分 ⇒ A12 恒红且看不出原因。
+          $target = Join-Path (Resolve-Path 'package').Path 'SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText($target, (($lines -join "`n") + "`n"),
+            (New-Object System.Text.UTF8Encoding($false)))
+
+      # §3.5 的三个上限。口径同 stage 那条：超限只报备，硬门禁在 2 倍上。
+      - name: Size budget report (spec 3.5)
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.ver.outputs.version }}'
+          $pairs = @(
+            @{ Name = 'stage'; Env = 'SIZE_STAGE'; Path = 'package\SoundBridge_portable'; Limit = 70 },
+            @{ Name = 'portable zip'; Env = 'SIZE_ZIP'; Path = "package\SoundBridge-$ver-win64-portable.zip"; Limit = 36 },
+            @{ Name = 'installer setup'; Env = 'SIZE_SETUP'; Path = "package\SoundBridge-$ver-win64-setup.exe"; Limit = 28 }
+          )
+          $failed = $false
+          foreach ($p in $pairs) {
+            if (Test-Path -LiteralPath $p.Path -PathType Container) {
+              $bytes = (Get-ChildItem -LiteralPath $p.Path -Recurse -File | Measure-Object Length -Sum).Sum
+            } else {
+              $bytes = (Get-Item -LiteralPath $p.Path).Length
+            }
+            $mb = [math]::Round($bytes / 1e6, 2)
+            if ($mb -gt ($p.Limit * 2)) {
+              Write-Host "PKG-BUDGET FAIL: $($p.Name) is $mb MB, more than 2x the $($p.Limit) MB budget"
+              $failed = $true
+            } elseif ($mb -gt $p.Limit) {
+              Write-Host "PKG-BUDGET over: $($p.Name) $mb MB > $($p.Limit) MB (report, do not hard-cut)"
+            } else {
+              Write-Host "PKG-BUDGET ok  : $($p.Name) $mb MB <= $($p.Limit) MB"
+            }
+            "SIZE_$($p.Env)=$mb" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          if ($failed) { exit 1 }
 
       # ---- Release 正文（在可读仓库的 job 里生成；publish 只负责上传）----
       - name: Render release body
@@ -272,7 +307,17 @@ jobs:
             else { $changelog = "基线 `${base}` 以来的变更：`n`n" + ($filtered -join "`n") }
           }
           $template = Get-Content -LiteralPath 'installer/windows/RELEASE_TEMPLATE.md' -Raw
+          # 体积占位符的取值来自 Size budget 步骤写进 GITHUB_ENV 的 SIZE_*；
+          # 那一步若被跳过，退化成 n/a 而不是把占位符留在正文里。
           $body = $template.Replace('{{VERSION}}', $ver).Replace('{{CHANGELOG}}', $changelog).Replace('{{TAG}}', $tag)
+          foreach ($pair in @(@('{{STAGE_MB}}', 'SIZE_STAGE'), @('{{ZIP_MB}}', 'SIZE_ZIP'), @('{{SETUP_MB}}', 'SIZE_SETUP'))) {
+            $value = [Environment]::GetEnvironmentVariable($pair[1])
+            if ([string]::IsNullOrWhiteSpace($value)) { $value = 'n/a' }
+            $body = $body.Replace($pair[0], $value)
+          }
+          if ($body -match '\{\{[A-Z_]+\}\}') {
+            throw "unreplaced placeholder in release body: $($Matches[0])"
+          }
           Set-Content -LiteralPath 'package\RELEASE_BODY.md' -Value $body -Encoding utf8
 
       - name: Upload artifacts
@@ -309,6 +354,10 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
+          # 防御性归一：SHA256SUMS 由 Windows 侧生成，即便哪天写盘方式变了（CRLF），
+          # 也不让行尾 \r 把 A12 变成假红——`grep " file$"` 会失配，`sha256sum -c`
+          # 还会把 \r 当文件名的一部分。
+          tr -d '\r' < SHA256SUMS.txt > SHA256SUMS.lf && mv SHA256SUMS.lf SHA256SUMS.txt
           zip_file="$(ls SoundBridge-*-win64-portable.zip)"
           setup_file="$(ls SoundBridge-*-win64-setup.exe)"
 

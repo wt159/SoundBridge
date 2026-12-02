@@ -18,7 +18,7 @@
 # 反例（防止审计时被误加，也防止将来悄悄复活）：g3log / g3::LogMessage 在 exe 内零命中
 #   （日志后端是 sdk/log/boost_log/）；doctest 只进测试目标。二者不随包，也在通知里显式排除。
 
-SoundBridge 本体 | 0.1.0 | MIT | LICENSE | SoundBridge.exe | 本体 | LICENSE:3（Copyright (c) 2023 weitping） | SoundBridge 本体
+SoundBridge 本体 | — | MIT | LICENSE | SoundBridge.exe | 本体 | LICENSE:3（Copyright (c) 2023 weitping） | SoundBridge 本体
 Qt（Core / Gui / Widgets + 4 插件） | 5.14.2 | LGPL-3.0-or-later | licenses/LGPL-3.0.txt licenses/GPL-3.0.txt | Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll platforms/qwindows.dll styles/qwindowsvistastyle.dll imageformats/qjpeg.dll imageformats/qico.dll | 动态链接 | exe 导入表前三项 + 插件随包 | Qt 5.14.2
 FFmpeg（avcodec / avformat / avutil / swresample） | 4.4.4 | LGPL-3.0-or-later | licenses/LGPL-3.0.txt licenses/GPL-3.0.txt | avcodec-58.dll avformat-58.dll avutil-56.dll swresample-3.dll | 动态链接 | exe 直接导入 4 个库 | FFmpeg 4.4.4
 FFmpeg 内 IJG 三文件（jfdctfst / jfdctint / jidctint） | 随 4.4.4 | libjpeg | | | 编入 avcodec | configure 输出 CONFIG_FDCTDSP=1 / CONFIG_IDCTDSP=1；条款正文在本文件内联 | 独立 JPEG 小组（IJG）

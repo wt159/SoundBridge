@@ -4,7 +4,8 @@ SoundBridge 第三方组件与许可通知
 本文件是纯文本，请勿以 Markdown 渲染器阅读：它是随安装目录分发的通知，
 用记事本或任意纯文本编辑器打开即可。
 
-版本：0.1.0
+适用版本：见安装目录内 SoundBridge.exe 的「属性 → 详细信息」与日志首行（本文件不写版本号：
+版本真源是仓库根的 VERSION，任何第二份字面量都会漂移，§2.2）。
 生成依据：doc/distribution-spec.md §6；组件清单见仓库 cmake/license_components.txt。
 
 一、先说三件用户可能关心的事
@@ -28,7 +29,7 @@ SoundBridge 第三方组件与许可通知
 
 
 【SoundBridge 本体】
-版本 0.1.0，许可 MIT。
+许可 MIT（版本见 exe 属性页，本文件不写版本号）。
 Copyright (c) 2023 weitping
 全文见安装目录下的 LICENSE。
 
