@@ -200,14 +200,24 @@ jobs:
       - name: Build portable zip
         shell: pwsh
         run: |
-          $stage = 'package\SoundBridge_portable'
           $ver = '${{ steps.ver.outputs.version }}'
-          $zip = "package\SoundBridge-$ver-win64-portable.zip"
+          $stage = (Resolve-Path 'package\SoundBridge_portable').Path
+          $zip = (Join-Path (Resolve-Path 'package').Path "SoundBridge-$ver-win64-portable.zip")
           # 便携态标记只在 zip 里出现；安装器构建前会删掉（安装态不带 marker）。
-          Set-Content -LiteralPath (Join-Path $stage 'portable.marker') -Value "portable" -NoNewline
-          if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
-          & $env:SEVEN_ZIP a -tzip -mm=Deflate -mx=9 $zip "$stage\*"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Content -LiteralPath (Join-Path $stage 'portable.marker') -Value 'portable' -NoNewline
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          # 必须**进到 stage 目录里**再用 `*` 打包。把 `package\SoundBridge_portable\*`
+          # 整条相对路径交给 7z 时，它按当前工作目录记账，zip 里会多出
+          # `package/SoundBridge_portable/` 两层前缀（2026-12-03 干跑实测，A12 正是
+          # 这样挂的：marker 与 exe 都不在根）。PowerShell 不替原生命令展开 `*`，
+          # 交给 7z 自己展开，条目名就等于相对名。
+          Push-Location -LiteralPath $stage
+          try {
+            & $env:SEVEN_ZIP a -tzip -mm=Deflate -mx=9 $zip '*'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
           Remove-Item -LiteralPath (Join-Path $stage 'portable.marker') -Force
 
       - name: Build NSIS installer
@@ -278,7 +288,9 @@ jobs:
             } else {
               Write-Host "PKG-BUDGET ok  : $($p.Name) $mb MB <= $($p.Limit) MB"
             }
-            "SIZE_$($p.Env)=$mb" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            # 键名本身已带 SIZE_ 前缀，这里不能再拼一次（曾经拼成 SIZE_SIZE_STAGE，
+            # 于是渲染正文时读到空值、体积全变成 n/a）。
+            "$($p.Env)=$mb" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
           if ($failed) { exit 1 }
 
@@ -369,6 +381,14 @@ jobs:
           # 不得套同名顶层目录：出现 `x/SoundBridge.exe` 即说明多包了一层。
           if unzip -Z1 "${zip_file}" | grep -Eq '^[^/]+/SoundBridge\.exe$'; then
             echo "A12 FAIL: zip nests the package inside a directory"
+            unzip -Z1 "${zip_file}" | head -5
+            exit 1
+          fi
+          # 同一根因的另一种形态：7z 按工作目录记账，条目变成
+          # `package/SoundBridge_portable/...`。上面那条正则只认单层前缀，漏掉这种，
+          # 于是失败会错误地表现为「marker 不在根」。这里直接指名。
+          if unzip -Z1 "${zip_file}" | grep -Eq '^package/'; then
+            echo "A12 FAIL: zip entries carry the staging path prefix (package/...)"
             unzip -Z1 "${zip_file}" | head -5
             exit 1
           fi
