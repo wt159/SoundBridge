@@ -56,47 +56,54 @@ if(WIN32)
         CACHE PATH "Qt bin directory used when running Windows SDK tests"
     )
 
-    set(SOUNDBRIDGE_PACKAGE_DIR
+    set(SOUNDBRIDGE_STAGE_DIR
         "${CMAKE_CURRENT_LIST_DIR}/package/SoundBridge_portable"
         CACHE PATH "Portable package output directory"
     )
-    if(DEFINED QT_MINGW_PATH)
-        set(_qt_bin_hint "${QT_MINGW_PATH}/bin")
+    # 校验脚本是 PowerShell（Windows 侧唯一跨版本可用的脚本宿主）。
+    find_program(SOUNDBRIDGE_POWERSHELL NAMES powershell pwsh)
+    if(NOT SOUNDBRIDGE_POWERSHELL)
+        message(FATAL_ERROR "powershell not found; package_portable requires it for verification")
     endif()
-    find_program(SOUNDBRIDGE_WINDEPLOYQT
-        NAMES windeployqt
-        HINTS "${_qt_bin_hint}" "${QT_LIB_PATH}/../bin"
-    )
-    set(SOUNDBRIDGE_WINDEPLOYQT
-        "${SOUNDBRIDGE_WINDEPLOYQT}"
-        CACHE FILEPATH "Path to windeployqt"
-    )
 
+    # 打包与校验不可分离（§8.4）：verify_package.ps1 是最后一条 COMMAND，
+    # 它失败则目标失败，因此任何人打出来的包都已被 A1–A10 检查过。
     add_custom_target(package_portable
         COMMAND ${CMAKE_COMMAND}
-            -DAPP_EXE="$<TARGET_FILE:SoundBridge>"
-            -DPACKAGE_DIR="${SOUNDBRIDGE_PACKAGE_DIR}"
-            -DWINDEPLOYQT_EXECUTABLE="${SOUNDBRIDGE_WINDEPLOYQT}"
-            -DTHIRD_PARTY_DLL_DIR="${3RDPARTY_DIST_DIR}/bin"
-            -DMUSIC_DIR="${CMAKE_CURRENT_LIST_DIR}/music"
+            "-DAPP_EXE=$<TARGET_FILE:SoundBridge>"
+            "-DPACKAGE_DIR=${SOUNDBRIDGE_STAGE_DIR}"
+            "-DWHITELIST_FILE=${CMAKE_CURRENT_LIST_DIR}/cmake/package_whitelist.txt"
+            "-DTHIRD_PARTY_DLL_DIR=${3RDPARTY_DIST_DIR}/bin"
+            "-DQT_BIN_DIR=${QT_MINGW_PATH}/bin"
+            "-DQT_PLUGIN_DIR=${QT_MINGW_PATH}/plugins"
+            "-DMINGW_BIN_DIR=${QT_TOOLS_BIN_PATH}"
+            "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
             -P "${CMAKE_CURRENT_LIST_DIR}/cmake/package_portable.cmake"
+        COMMAND "${SOUNDBRIDGE_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_LIST_DIR}/scripts/verify_package.ps1"
+            -Stage "${SOUNDBRIDGE_STAGE_DIR}"
+            -AppExe "$<TARGET_FILE:SoundBridge>"
+            -Whitelist "${CMAKE_CURRENT_LIST_DIR}/cmake/package_whitelist.txt"
+            -VersionFile "${CMAKE_CURRENT_LIST_DIR}/VERSION"
+            -BuildType "${CMAKE_BUILD_TYPE}"
+            $<$<STREQUAL:${CMAKE_BUILD_TYPE},Release>:-ExpectRelease>
         DEPENDS SoundBridge
-        COMMENT "Create portable Windows package"
+        COMMENT "Create and verify portable Windows package"
+        VERBATIM
     )
 endif()
 
 if(UNIX AND NOT APPLE)
-    set(SOUNDBRIDGE_PACKAGE_DIR
+    set(SOUNDBRIDGE_STAGE_DIR
         "${CMAKE_CURRENT_LIST_DIR}/package/SoundBridge_portable"
         CACHE PATH "Portable package output directory"
     )
 
     add_custom_target(package_portable
         COMMAND ${CMAKE_COMMAND}
-            -DAPP_EXE="$<TARGET_FILE:SoundBridge>"
-            -DPACKAGE_DIR="${SOUNDBRIDGE_PACKAGE_DIR}"
-            -DTHIRD_PARTY_LIB_DIR="${3RDPARTY_DIST_DIR}/lib"
-            -DMUSIC_DIR="${CMAKE_CURRENT_LIST_DIR}/music"
+            "-DAPP_EXE=$<TARGET_FILE:SoundBridge>"
+            "-DPACKAGE_DIR=${SOUNDBRIDGE_STAGE_DIR}"
+            "-DTHIRD_PARTY_LIB_DIR=${3RDPARTY_DIST_DIR}/lib"
             -P "${CMAKE_CURRENT_LIST_DIR}/cmake/package_portable_linux.cmake"
         DEPENDS SoundBridge
         COMMENT "Create portable Linux package"

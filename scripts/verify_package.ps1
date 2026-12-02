@@ -1,0 +1,361 @@
+﻿<#
+.SYNOPSIS
+    便携包判据自动执行器：PKG-A1–A5、A9、A10（`-DataOnly` 时只跑 A13）。
+
+.DESCRIPTION
+    判据真源 doc/distribution-spec.md §8.2；数据真源 cmake/package_whitelist.txt。
+    本脚本挂在 `package_portable` 目标的最后一条 COMMAND 上（打包与校验不可分离），
+    也以 `-DataOnly` 形式进 PR CI（零依赖、约 5 s）。
+
+    一条判据只判一件事：红了能直接从编号看出是哪半条。
+
+.PARAMETER Stage
+    待校验的包目录（stage）。
+
+.PARAMETER AppExe
+    本次构建的 exe，用于 A10 的「包内 exe == 本次产物」比对。
+
+.PARAMETER Whitelist
+    cmake/package_whitelist.txt。
+
+.PARAMETER VersionFile
+    根 VERSION（单行真源）。
+
+.PARAMETER BuildType
+    Debug / Release，决定 ${SDL2_NAME} 的解析结果。
+
+.PARAMETER ExpectRelease
+    Release 口径的 flavor 断言：出现 `-d-` 依赖或 `SDL2d.dll` 即硬失败。
+#>
+param(
+    [string]$Stage,
+    [string]$AppExe,
+    [string]$Whitelist,
+    [string]$VersionFile,
+    [string]$BuildType = 'Debug',
+    [switch]$ExpectRelease,
+    [switch]$DataOnly
+)
+
+$ErrorActionPreference = 'Stop'
+
+$script:Failures = New-Object System.Collections.Generic.List[string]
+$script:Passes = New-Object System.Collections.Generic.List[string]
+
+function Add-Pass([string]$Id, [string]$Message) { $script:Passes.Add("PKG-$Id ok   : $Message") }
+function Add-Fail([string]$Id, [string]$Message) { $script:Failures.Add("PKG-$Id FAIL : $Message") }
+
+function Get-Sdl2Name([string]$type) {
+    if ($type -eq 'Release') { return 'SDL2.dll' }
+    return 'SDL2d.dll'
+}
+
+function Get-WhitelistEntries([string]$path, [string]$type) {
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "whitelist not found: $path"
+    }
+    $sdl2 = Get-Sdl2Name $type
+    $entries = @()
+    foreach ($raw in Get-Content -LiteralPath $path -Encoding UTF8) {
+        $line = $raw.Trim()
+        if ($line -eq '' -or $line.StartsWith('#')) { continue }
+        # 单引号：不让 PowerShell 展开 ${SDL2_NAME}
+        $entries += $line.Replace('${SDL2_NAME}', $sdl2)
+    }
+    return $entries
+}
+
+function Get-RelativePaths([string]$root) {
+    $resolved = (Resolve-Path -LiteralPath $root).Path.TrimEnd('\')
+    $prefix = $resolved + '\'
+    $rel = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
+        $full = $file.FullName
+        if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $rel[$full.Substring($prefix.Length).Replace('\', '/')] = $file
+        }
+    }
+    return $rel
+}
+
+function Format-Set([object[]]$items) {
+    if ($null -eq $items -or $items.Count -eq 0) { return '(none)' }
+    return ($items | Sort-Object) -join ', '
+}
+
+# 版本取证陷阱：`...VersionInfo` 的部分字段尾部会多显示一个 `X`（`0.1.0X`），
+# 而原始 UTF-16LE 字节是干净的。按前缀提取再做四段归一，不直接字符串相等。
+function Get-FourPart([string]$value) {
+    if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+    $m = [regex]::Match($value, '^(\d+(?:\.\d+){2,3})')
+    if (-not $m.Success) { return $null }
+    $parts = $m.Groups[1].Value.Split('.')
+    while ($parts.Count -lt 4) { $parts += '0' }
+    return ($parts -join '.')
+}
+
+# ---------------------------------------------------------------------------
+# A13：数据表交叉一致（-DataOnly，零依赖）
+# ---------------------------------------------------------------------------
+function Invoke-DataChecks {
+    $cmakeDir = Split-Path -Parent $Whitelist
+    $componentsPath = Join-Path $cmakeDir 'license_components.txt'
+    $checksumsPath = Join-Path $cmakeDir 'license_checksums.txt'
+
+    if (-not (Test-Path -LiteralPath $componentsPath)) {
+        Add-Fail 'A13' "license_components.txt missing: $componentsPath"
+        return
+    }
+    if (-not (Test-Path -LiteralPath $checksumsPath)) {
+        Add-Fail 'A13' "license_checksums.txt missing: $checksumsPath"
+        return
+    }
+
+    $sdl2 = Get-Sdl2Name $BuildType
+    $whitelist = Get-WhitelistEntries $Whitelist $BuildType
+    $binaries = $whitelist | Where-Object { $_ -match '\.(exe|dll)$' }
+
+    $covered = @()
+    $licenseFiles = @()
+    $problems = @()
+    $dataRows = Get-Content -LiteralPath $componentsPath -Encoding UTF8 |
+        Where-Object { $_.Trim() -ne '' -and -not $_.Trim().StartsWith('#') }
+    foreach ($row in $dataRows) {
+        $cols = $row.Split('|') | ForEach-Object { $_.Trim() }
+        if ($cols.Count -lt 8) {
+            $problems += "row has $($cols.Count) columns (expected 8): $row"
+            continue
+        }
+        foreach ($pattern in $cols[5].Split(' ')) {
+            if ($pattern -ne '') { $covered += $pattern.Replace('${SDL2_NAME}', $sdl2) }
+        }
+        foreach ($text in $cols[4].Split(' ')) {
+            if ($text -ne '') { $licenseFiles += $text }
+        }
+    }
+
+    foreach ($bin in $binaries) {
+        if ($covered -notcontains $bin) {
+            $problems += "binary has no license attribution: $bin"
+        }
+    }
+    foreach ($bin in $covered) {
+        if ($bin -ne '' -and $bin -ne 'qt.conf' -and ($whitelist -notcontains $bin)) {
+            $problems += "license table references a file not in whitelist: $bin"
+        }
+    }
+
+    $hashes = @{}
+    foreach ($line in Get-Content -LiteralPath $checksumsPath -Encoding UTF8) {
+        $t = $line.Trim()
+        if ($t -eq '' -or $t.StartsWith('#')) { continue }
+        $m = [regex]::Match($t, '^([0-9a-fA-F]{64})\s+\*?(.+)$')
+        if (-not $m.Success) {
+            $problems += "checksum row malformed: $t"
+            continue
+        }
+        $hashes[$m.Groups[2].Value.Trim()] = $m.Groups[1].Value.ToLowerInvariant()
+    }
+    foreach ($text in $licenseFiles) {
+        # LICENSE 是根文件、逐字复制、不参与 licenses/ 的哈希表（§6.2）。
+        if ($text -eq 'LICENSE') { continue }
+        if (-not $hashes.ContainsKey($text)) {
+            $problems += "license text has no checksum: $text"
+        }
+    }
+
+    if ($problems.Count -gt 0) {
+        Add-Fail 'A13' ("data tables inconsistent:`n    " + ($problems -join "`n    "))
+    } else {
+        Add-Pass 'A13' ("$($binaries.Count) binaries attributed, $($licenseFiles.Count) license texts, $($hashes.Count) checksums")
+    }
+}
+
+# ---------------------------------------------------------------------------
+# A1–A5 / A9 / A10（需要 stage）
+# ---------------------------------------------------------------------------
+function Invoke-StageChecks {
+    if (-not (Test-Path -LiteralPath $Stage)) {
+        throw "stage not found: $Stage"
+    }
+
+    $whitelist = Get-WhitelistEntries $Whitelist $BuildType
+    $files = Get-RelativePaths $Stage
+    $all = @($files.Keys | Sort-Object)
+
+    # ---- A1 白名单双向集合 ----
+    $shipped = @($all | Where-Object { $_ -match '\.(exe|dll)$' -or $_ -eq 'qt.conf' })
+    $missing = @($whitelist | Where-Object { $shipped -notcontains $_ })
+    $extra = @($shipped | Where-Object { $whitelist -notcontains $_ })
+    if ($missing.Count -gt 0 -or $extra.Count -gt 0) {
+        Add-Fail 'A1' ("whitelist mismatch; missing: " + (Format-Set $missing) + "; unexpected: " + (Format-Set $extra))
+    } else {
+        Add-Pass 'A1' ("$($whitelist.Count) entries, exact match")
+    }
+
+    # ---- A2 flavor ----
+    $sdl2 = Get-Sdl2Name $BuildType
+    $isRelease = $ExpectRelease -or ($BuildType -eq 'Release')
+    if ($isRelease) {
+        $debugish = @($all | Where-Object { $_ -match '-d-' -or $_ -eq 'SDL2d.dll' })
+        if ($debugish.Count -gt 0) {
+            Add-Fail 'A2' ("release package contains debug artifacts (build/packaging config mismatch): " + (Format-Set $debugish))
+        } elseif ($all -notcontains 'SDL2.dll') {
+            Add-Fail 'A2' "release package is missing SDL2.dll"
+        } else {
+            Add-Pass 'A2' 'no debug artifacts, SDL2.dll present'
+        }
+    } else {
+        if ($all -notcontains 'SDL2d.dll') {
+            Add-Fail 'A2' 'debug package is missing SDL2d.dll'
+        } else {
+            Add-Pass 'A2' 'SDL2d.dll present (debug flavor)'
+        }
+    }
+
+    # ---- A3 包内导入闭包自洽 ----
+    # 「系统依赖」的判据不用枚举名单（Win7..Win11 的系统 DLL 只会越来越多，硬编码
+    # 迟早漏掉 MFPlat / d3d11 / dxgi 这类），改为两条可判定的事实：
+    #   ① API set（api-ms-win-* / ext-ms-*）由 loader 虚拟解析；
+    #   ② 该名字存在于 %SystemRoot%\System32 —— 即回落到系统目录仍然能加载。
+    # 剩下的才必须能在**包内**解析；这类依赖如果能在 Qt 或 MinGW 安装目录找到，
+    # 说明包缺件、只是恰好被开发机的 PATH 掩盖了，同样算失败。
+    $objdump = Get-Command objdump -ErrorAction SilentlyContinue
+    if ($null -eq $objdump) {
+        Add-Fail 'A3' 'objdump not on PATH (MinGW bin missing); cannot verify import closure'
+    } else {
+        $stageNames = @{}
+        foreach ($key in $all) { $stageNames[[System.IO.Path]::GetFileName($key).ToLowerInvariant()] = $key }
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $unresolved = @()
+        foreach ($key in $all) {
+            if ($key -notmatch '\.(exe|dll)$') { continue }
+            $full = $files[$key].FullName
+            $imports = & $objdump.Source -p $full | ForEach-Object {
+                $m = [regex]::Match($_, 'DLL Name:\s*(\S+)')
+                if ($m.Success) { $m.Groups[1].Value }
+            }
+            foreach ($dep in $imports) {
+                $lower = $dep.ToLowerInvariant()
+                if ($stageNames.ContainsKey($lower)) { continue }
+                if ($lower -match '^(api-ms-win-|ext-ms-)') { continue }
+                if (Test-Path -LiteralPath (Join-Path $system32 $dep)) { continue }
+                $unresolved += "$key -> $dep"
+            }
+        }
+        if ($unresolved.Count -gt 0) {
+            Add-Fail 'A3' ("imports not resolvable inside the package:`n    " + ($unresolved -join "`n    "))
+        } else {
+            Add-Pass 'A3' 'every non-system import resolves inside the package'
+        }
+    }
+
+    # ---- A4 qt.conf ----
+    $qtConf = Join-Path $Stage 'qt.conf'
+    if (-not (Test-Path -LiteralPath $qtConf)) {
+        Add-Fail 'A4' 'qt.conf missing'
+    } else {
+        $text = Get-Content -LiteralPath $qtConf -Raw
+        if ($text -match '(?m)^\[Paths\]' -and $text -match '(?m)^Plugins=\.\s*$') {
+            Add-Pass 'A4' 'qt.conf has [Paths] and Plugins=.'
+        } else {
+            Add-Fail 'A4' "qt.conf content wrong: $($text -replace "`r?`n", ' | ')"
+        }
+    }
+
+    # ---- A5 无音频素材 ----
+    $musicProblems = @()
+    if (-not $files.ContainsKey('music/README.txt')) {
+        $musicProblems += 'music/README.txt missing'
+    }
+    $musicFiles = @($all | Where-Object { $_.StartsWith('music/') -and $_ -ne 'music/README.txt' })
+    if ($musicFiles.Count -gt 0) { $musicProblems += ('music/ has extra entries: ' + (Format-Set $musicFiles)) }
+    $audio = @($all | Where-Object { $_ -match '\.(mp3|flac|ogg|wav|m4a|ape)$' })
+    if ($audio.Count -gt 0) { $musicProblems += ('audio files shipped: ' + (Format-Set $audio)) }
+    if ($musicProblems.Count -gt 0) {
+        Add-Fail 'A5' ($musicProblems -join '; ')
+    } else {
+        Add-Pass 'A5' 'no audio assets, music/ holds only README.txt'
+    }
+
+    # ---- A9 无未认领文件 ----
+    $allowed = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $whitelist) { $allowed.Add($entry) }
+    $allowed.Add('music/README.txt')
+    if ($files.ContainsKey('LICENSE')) { $allowed.Add('LICENSE') }
+    if ($files.ContainsKey('THIRD-PARTY-NOTICES.txt')) { $allowed.Add('THIRD-PARTY-NOTICES.txt') }
+    foreach ($key in $all) {
+        if ($key.StartsWith('licenses/')) { $allowed.Add($key) }
+    }
+    if ($files.ContainsKey('portable.marker')) { $allowed.Add('portable.marker') }
+    $unclaimed = @($all | Where-Object { $allowed -notcontains $_ })
+    if ($unclaimed.Count -gt 0) {
+        Add-Fail 'A9' ("unclaimed files in package: " + (Format-Set $unclaimed))
+    } else {
+        Add-Pass 'A9' "$($all.Count) files, all claimed"
+    }
+
+    # ---- A10 版本一致 ----
+    $versionProblems = @()
+    $stageExe = Join-Path $Stage 'SoundBridge.exe'
+    if (-not (Test-Path -LiteralPath $stageExe)) {
+        Add-Fail 'A10' 'stage exe missing'
+    } else {
+        $raw = ''
+        if (Test-Path -LiteralPath $VersionFile) {
+            $raw = (Get-Content -LiteralPath $VersionFile -Raw).Trim()
+        }
+        $expected = Get-FourPart $raw
+        if ($null -eq $expected) {
+            $versionProblems += "VERSION file unreadable or not four-part: '$raw'"
+        } else {
+            $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $stageExe).Path)
+            foreach ($field in @('FileVersion', 'ProductVersion')) {
+                $got = Get-FourPart $info.$field
+                if ($got -ne $expected) {
+                    $versionProblems += "$field = '$($info.$field)' (normalized '$got'), VERSION = '$raw' (normalized '$expected')"
+                }
+            }
+        }
+        if (Test-Path -LiteralPath $AppExe) {
+            $a = (Get-FileHash -LiteralPath $AppExe -Algorithm SHA256).Hash
+            $b = (Get-FileHash -LiteralPath $stageExe -Algorithm SHA256).Hash
+            if ($a -ne $b) {
+                $versionProblems += "stage exe SHA256 != build output ($b != $a)"
+            }
+        } else {
+            $versionProblems += "build output not found: $AppExe"
+        }
+        if ($versionProblems.Count -gt 0) {
+            Add-Fail 'A10' ($versionProblems -join '; ')
+        } else {
+            Add-Pass 'A10' "FileVersion/ProductVersion == $raw, stage exe == build output"
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+if ([string]::IsNullOrWhiteSpace($Whitelist)) { throw '-Whitelist is required' }
+
+Invoke-DataChecks
+
+if (-not $DataOnly) {
+    if ([string]::IsNullOrWhiteSpace($Stage)) { throw '-Stage is required unless -DataOnly' }
+    if ([string]::IsNullOrWhiteSpace($VersionFile)) { throw '-VersionFile is required unless -DataOnly' }
+    Invoke-StageChecks
+}
+
+foreach ($line in $script:Passes) { Write-Host $line }
+foreach ($line in $script:Failures) { Write-Host $line -ForegroundColor Red }
+
+if ($script:Failures.Count -gt 0) {
+    Write-Host ""
+    Write-Host "$($script:Failures.Count) package criterion/criteria failed" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host ""
+Write-Host "package verification passed ($($script:Passes.Count) criteria)" -ForegroundColor Green
+exit 0

@@ -162,7 +162,8 @@ start .\package\SoundBridge_portable\SoundBridge.exe
 
 - 启动后无声音或播放失败：确认 `sdk/3rdparty/dist/<platform>` 已完成构建。
 - Linux 直接运行失败：优先使用 `run.sh` 启动（会自动设置 `LD_LIBRARY_PATH`）。
-- Windows 缺少 Qt/第三方 DLL：重新执行 `package_portable`，确保 `windeployqt` 路径正确。
+- Windows 缺少 Qt/第三方 DLL：重新执行 `package_portable`；包内容只认
+  `cmake/package_whitelist.txt`，缺项会在打包结束时由 `verify_package.ps1` 直接报错。
 
 ## 进度
 
@@ -189,50 +190,55 @@ start .\package\SoundBridge_portable\SoundBridge.exe
 
 ## Windows 打包（Portable）
 
-在完成编译后，可将可执行文件和运行依赖打包到 `package` 目录。
+在完成编译后，把可执行文件与运行依赖装配到 `package/SoundBridge_portable`。
+包内容由 `cmake/package_whitelist.txt` **逐项枚举**（20 个 DLL + exe + `qt.conf`），
+不用 `windeployqt` 的默认集、也不做 `*.dll` 全量拷贝——两者的产物都大到失真。
 
 ### 使用 CMake 目标（推荐）
 
-以下命令在 `build` 目录执行：
-
 ```bat
-# 生成后执行
-cmake --build . --target package_portable
+:: 在仓库根目录执行（构建配置决定 flavor：Debug 用 SDL2d.dll，Release 用 SDL2.dll）
+cmake --build build --target package_portable
 ```
+
+这条命令做两件事，且**不可分离**：先生成包，再跑 `scripts/verify_package.ps1`
+（`PKG-A1`–`A10`）。校验失败则目标失败——打出来的包一定已经被检查过。
 
 可选参数（首次配置时传入）：
 
 ```bat
-# 自定义输出目录、windeployqt 路径与 Qt 测试 bin 目录
-cmake .. -DSOUNDBRIDGE_PACKAGE_DIR="<package-dir>" ^
-         -DSOUNDBRIDGE_WINDEPLOYQT="<path-to-windeployqt>" ^
+:: 自定义暂存目录与 Qt 测试 bin 目录
+cmake .. -DSOUNDBRIDGE_STAGE_DIR="<stage-dir>" ^
          -DSOUNDBRIDGE_QT_TEST_BIN_DIR="<path-to-qt-tools-bin>"
 ```
 
-### 在 `cmd.exe` 中执行
+### 包内有什么
+
+| 组 | 内容 |
+|----|------|
+| 本体 | `SoundBridge.exe` |
+| 配置 | `qt.conf`（`[Paths]` / `Plugins=.`，插件根 = exe 目录） |
+| Qt | `Qt5Core/Gui/Widgets.dll` + `platforms/qwindows.dll` + `styles/qwindowsvistastyle.dll` + `imageformats/qjpeg.dll` `qico.dll` |
+| MinGW 运行时 | `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll` |
+| 解码 | `avcodec-58`、`avformat-58`、`avutil-56`、`swresample-3` |
+| 编解码 | `libFLAC`、`libFLAC++`、`libvorbis`、`libvorbisfile`、`libogg` |
+| 音频输出 | `SDL2d.dll`（Debug）/ `SDL2.dll`（Release） |
+| 曲库占位 | `music/README.txt`（不随包分发仓库里的回归素材） |
+
+不随包：`boost_*.dll`（26 个零引用）、`opengl32sw` / ANGLE（无 GL 表面）、
+`Qt5Svg` 与多余 imageformats、`avfilter` / `avdevice` / `swscale`、
+`music/` 回归素材（74 MB）。逐项依据见 `cmake/package_whitelist.txt` 的注释，
+口径与预算见 `doc/distribution-spec.md` §3。
+
+### 运行
 
 ```bat
-set "SB_ROOT=%CD%"
-set "SB_PKG=%SB_ROOT%\package\SoundBridge_portable"
-set "SB_QT_DEPLOY=<path-to-windeployqt>"
-set "SB_3RDPARTY_BIN=%SB_ROOT%\sdk\3rdparty\dist\<windows-dist>\bin"
-powershell -NoProfile -Command "$pkg=$env:SB_PKG; if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }; New-Item -ItemType Directory -Path $pkg | Out-Null; Copy-Item (Join-Path $env:SB_ROOT 'build\app\SoundBridge.exe') $pkg; & $env:SB_QT_DEPLOY --force --compiler-runtime \"$pkg\SoundBridge.exe\"; Copy-Item (Join-Path $env:SB_3RDPARTY_BIN '*.dll') $pkg -Force; if (Test-Path (Join-Path $env:SB_ROOT 'music')) { Copy-Item (Join-Path $env:SB_ROOT 'music') \"$pkg\music\" -Recurse -Force }"
+start .\package\SoundBridge_portable\SoundBridge.exe
 ```
 
-### 在 `PowerShell` 中执行
-
-```powershell
-$root = (Resolve-Path .).Path
-$pkg = Join-Path $root 'package\SoundBridge_portable'
-$qtDeploy = '<path-to-windeployqt>'
-$thirdPartyBin = Join-Path $root 'sdk\3rdparty\dist\<windows-dist>\bin'
-if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
-New-Item -ItemType Directory -Path $pkg | Out-Null
-Copy-Item (Join-Path $root 'build\app\SoundBridge.exe') $pkg
-& $qtDeploy --force --compiler-runtime "$pkg\SoundBridge.exe"
-Copy-Item (Join-Path $thirdPartyBin '*.dll') $pkg -Force
-if (Test-Path (Join-Path $root 'music')) { Copy-Item (Join-Path $root 'music') "$pkg\music" -Recurse -Force }
-```
+包内 `portable.marker` 存在即为便携态：设置写到 `<exe>\SoundBridge\SoundBridge.ini`，
+不碰注册表；日志写到 `<exe>\log`。没有 marker 则按安装态处理（注册表落点）。见
+`doc/distribution-spec.md` §4。
 
 ## Linux 打包（Portable）
 
