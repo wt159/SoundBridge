@@ -237,7 +237,12 @@ jobs:
           $ver = '${{ steps.ver.outputs.version }}'
           $lines = @()
           foreach ($f in @("SoundBridge-$ver-win64-portable.zip", "SoundBridge-$ver-win64-setup.exe")) {
-            $h = (Get-FileHash -LiteralPath (Join-Path 'package' $f) -Algorithm SHA256).Hash.ToLowerInvariant()
+            # 用 .NET 而不是 Get-FileHash：与 scripts/verify_package.ps1 保持同一手法，
+            # 免得将来这个 step 的 shell 改成非默认值时踩到模块自动加载的坑。
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $stream = [System.IO.File]::OpenRead((Join-Path 'package' $f))
+            try { $digest = $sha.ComputeHash($stream) } finally { $stream.Dispose(); $sha.Dispose() }
+            $h = ([System.BitConverter]::ToString($digest) -replace '-', '').ToLowerInvariant()
             $lines += "$h  $f"
           }
           # 必须写 LF：这个文件由 ubuntu 上的 publish job 用 `sha256sum -c` 与

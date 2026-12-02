@@ -83,6 +83,26 @@ function Format-Set([object[]]$items) {
     return ($items | Sort-Object) -join ', '
 }
 
+# SHA256 不用 Get-FileHash：它属于 Microsoft.PowerShell.Utility 模块，靠 PSModulePath
+# 自动加载。本脚本由 CMake 的 COMMAND 拉起（`cmake --build --target package_portable`），
+# 在 GitHub runner 上会继承 pwsh 的 PSModulePath 却启动 powershell.exe 5.1，模块自动
+# 加载失败 ⇒ `Get-FileHash : The term ... is not recognized`，打包目标整条失败。
+# 直接用 .NET，不依赖任何模块（2026-12-03 首次发布干跑实测踩到）。
+function Get-Sha256([string]$path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($path)
+        try {
+            $bytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
 # 版本取证陷阱：`...VersionInfo` 的部分字段尾部会多显示一个 `X`（`0.1.0X`），
 # 而原始 UTF-16LE 字节是干净的。按前缀提取再做四段归一，不直接字符串相等。
 function Get-FourPart([string]$value) {
@@ -376,7 +396,7 @@ function Invoke-StageChecks {
                 $hashProblems += "no checksum recorded: $key"
                 continue
             }
-            $actualHash = (Get-FileHash -LiteralPath $files[$key].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actualHash = Get-Sha256 $files[$key].FullName
             if ($actualHash -ne $expectedHashes[$key]) {
                 $hashProblems += "$key sha256 mismatch (packaged $actualHash, recorded $($expectedHashes[$key]))"
             }
@@ -460,8 +480,8 @@ function Invoke-StageChecks {
             }
         }
         if (Test-Path -LiteralPath $AppExe) {
-            $a = (Get-FileHash -LiteralPath $AppExe -Algorithm SHA256).Hash
-            $b = (Get-FileHash -LiteralPath $stageExe -Algorithm SHA256).Hash
+            $a = Get-Sha256 $AppExe
+            $b = Get-Sha256 $stageExe
             if ($a -ne $b) {
                 $versionProblems += "stage exe SHA256 != build output ($b != $a)"
             }
@@ -482,7 +502,10 @@ function Invoke-StageChecks {
     # 预算上，防的是「悄悄退回 256 MB」那类回退，而不是正常的小幅超限。
     # Debug 不评：§3.5 的三个数字是 Release 口径（Debug dist 本身大 60%）。
     if ($ExpectRelease) {
-        $bytes = (Get-ChildItem -LiteralPath $Stage -Recurse -File | Measure-Object -Property Length -Sum).Sum
+        # 不用 Measure-Object：同类模块自动加载的坑（见 Get-Sha256 上方注释），
+        # 这里用最简单的累加，行为一样且零依赖。
+        $bytes = 0
+        foreach ($f in Get-ChildItem -LiteralPath $Stage -Recurse -File) { $bytes += $f.Length }
         $mb = [math]::Round($bytes / 1e6, 2)
         $limitMb = 70
         if ($mb -gt ($limitMb * 2)) {
@@ -499,6 +522,10 @@ function Invoke-StageChecks {
 # main
 # ---------------------------------------------------------------------------
 if ([string]::IsNullOrWhiteSpace($Whitelist)) { throw '-Whitelist is required' }
+
+# 一行宿主自检：这个脚本会被三种宿主拉起（开发者手动、CMake COMMAND、CI 里 pwsh 下的
+# 子 powershell.exe），历史上正是在第三种宿主上踩到模块不可用。出问题先看这行的版本。
+Write-Host ("verify_package: PowerShell {0} / {1}" -f $PSVersionTable.PSVersion, $env:PROCESSOR_ARCHITECTURE)
 
 Invoke-DataChecks
 
