@@ -7,6 +7,7 @@
 - 术语：**界面状态**（`PlayerViewState` 的值）、**可见状态**（截图/控件属性可观察到的结果）、**判据锚点**（被本文锁定的 `objectName`）、**占位控件**（已存在但功能未实现的控件）。
 - 增补（2026-11-21）：三控件转正来自地图 [占位控件转正](https://github.com/wt159/SoundBridge/issues/235) 下的决策票 [#238](https://github.com/wt159/SoundBridge/issues/238) / [#239](https://github.com/wt159/SoundBridge/issues/239) / [#240](https://github.com/wt159/SoundBridge/issues/240) / [#241](https://github.com/wt159/SoundBridge/issues/241) / [#242](https://github.com/wt159/SoundBridge/issues/242) / [#243](https://github.com/wt159/SoundBridge/issues/243) / [#244](https://github.com/wt159/SoundBridge/issues/244) 与研究 [#236](https://github.com/wt159/SoundBridge/issues/236) / [#237](https://github.com/wt159/SoundBridge/issues/237)。
 - 增补（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）：曲库入口与文件接入（打开文件/目录、外部拖放、曲库根配置与重扫），范围见 §8.10。
+- 增补（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）：Windows 分发契约另立 [`distribution-spec.md`](distribution-spec.md)。本文只在形态相关处追加指针注记（§6.1 / §6.3 / §8.10 / §9.2）与 §10 定向解除，既有行一字未改。
 
 ## 1. 边界、真相源与锚点
 
@@ -364,6 +365,13 @@
 
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：新增键 `library/music_root` 属 `library/*` 命名区，写入档位与收藏同档（变更即写 + `closeEvent` 兜底）。**默认值不落盘**：只有用户显式「设为曲库文件夹」才写键，默认探测结果不写入——避免升级或打包布局变化后键把应用锁死在旧路径。键值**不做存在性校验**：目录缺失按 §3.5 处理（空列表 + Warning、不弹窗），**不清键**——目录恢复后下次启动自动生效。表下两条时点注释（「留在 `playback/*` 或 `window/*`」「写入时机唯一：`closeEvent`」）的现行口径同 #235 注记，本键按三命名区与三档写入处理。
 
+**注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：本表的键名、默认值、合法域、非法回退与写入档位不因分发形态而变；**落点**按形态分治，定义唯一在 [`distribution-spec.md`](distribution-spec.md) §4.2——
+
+1. **安装态**（缺省）：`HKCU\Software\SoundBridge\SoundBridge`，**零改动**，组织名/应用名仍为 `SoundBridge` / `SoundBridge`。
+2. **便携态**（`<exe>/portable.marker` 存在）：`IniFormat` 写到 `<exe>\SoundBridge\SoundBridge.ini`。六处无参 `QSettings` 一行不改，只在启动期加 `setDefaultFormat` + `setPath` 两行。
+3. **便携态不写注册表**是本注记的唯一行为变化。
+4. 便携态有一条已知限制：`QStringList` 在 `IniFormat` 下按逗号切分，`library/favorites` 的绝对路径若含 `, ` 会被拆成两条。登记，不修。
+
 ### 6.2 窗口
 
 - 类型：`Qt::Window`；标题 `SoundBridge`；无菜单栏、无托盘。
@@ -389,6 +397,12 @@
 设置必须在首次渲染前生效；扫描必须在首次渲染前发起（结果可异步到达）。
 
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：第 4 步的「扫描 `music`」现行为「**解析曲库根后扫描根**」——根解析优先级 = `AppUiPorts::musicDirectory` 注入 > `library/music_root` 键 > 默认探测（`<exe>/music` 存在则用，否则 `<exe>/../../music`），见 §8.10。启动扫描仍只下发一次 `addMusicDirectory`（单根），「首次渲染前发起、结果可异步到达」不变。
+
+**注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：第 1 步的日志根与第 4 步的曲库根在形态维度上有补充，定义唯一在 [`distribution-spec.md`](distribution-spec.md) §4.3 / §4.4——
+
+1. **日志根两形态都是 `<exe>/log`**，仅在不可写时兜底 `%LOCALAPPDATA%\SoundBridge\log`。日志跟二进制走、状态活过卸载，这个不对称是刻意的。
+2. **曲库根在安装态不做默认探测**：`AppUiPorts::musicDirectory` 注入 > `library/music_root` 键，两级之后即空根——不扫描、不告警。便携态两级默认探测（`<exe>/music` → `<exe>/../../music`）不变。
+3. **空根守卫是硬要求**：`scanLibraryRoot()` 在启动路径（`:919→922`）上现无守卫，而 `QDir("").absolutePath()` 会落到进程工作目录且 `.exists()` 为真。
 
 ### 6.4 字体
 
@@ -661,6 +675,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **判据**：`UI-LIB1`–`UI-LIB11`，分级与判别式见 §9.7.2；A 类静态核对见 `UI-A14`–`UI-A18`。
 
+**注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：本节「曲库根」一层的**默认探测只属便携态**——安装态无默认探测（空根 ⇒ 不扫描、不告警）。形态判定与落点定义唯一在 [`distribution-spec.md`](distribution-spec.md) §4。本节其余承诺（两层模型、入口三项、打开文件的瞬态语义、换根/重扫的链式执行、拖放、测试接缝、五条已知代价）在两种形态下完全相同，不因形态分支。
+
 ## 9. 判据与验收
 
 ### 9.1 编号与两类判据
@@ -701,6 +717,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 2. `QMenu` / `QDialog` 仍零命中——模态文件选择不属浮层范畴（ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) 追加注记）。
 3. `QMessageBox` 仍只允许出现在 `handlePlayerError` 的错误弹窗分支（§9.7.5 永久人工）。
 4. 「ADR 0015 未被绕过」改述为「**浮层底座仍一律 `PopupPanel`**」。
+
+**注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：`UI-A14` 行的「三级顺序」**仅在便携态成立**。安装态只有前两级（`AppUiPorts::musicDirectory` > `library/music_root`），第三级默认探测不存在，空根即终态；行的其余部分（默认探测结果**不写键**）两形态都成立。形态判定见 [`distribution-spec.md`](distribution-spec.md) §4。
 
 ### 9.3 B 类冒烟清单
 
@@ -945,6 +963,14 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 4. **「打包、安装器、便携版路径策略」仍属界外**：本图只改**运行期根解析**（两级默认探测），未改打包脚本。
 5. 其余条目（列表搜索、元数据编辑、封面、视觉重设计、多语言、自动化 UI 测试目标与 CI、空状态引导）一律不动。
 
+**注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：本图对上列条目的解除是**定向**的，其余一字不动——
+
+1. **「打包、安装器、便携版路径策略」整条解除**。契约落点 = 新建 [`distribution-spec.md`](distribution-spec.md)（版本 / 依赖集 / 形态 / 安装器 / 许可随包 / 发布流水线，含 `PKG-A1`–`A13` 与 `PKG-M1`–`M8`），配 ADR [0023](../docs/adr/0023-version-source-and-tag-mirror.md) / [0024](../docs/adr/0024-distribution-shape-and-runtime-state.md)。本文不复制其内容，只在上文四处挂指针注记。
+2. **解除的是「交付面」**，不是 UI 面：本文既有的锚点、文案、键表、启动顺序、判据零改动；形态带来的行为补充（便携态 ini、安装态不探测、日志兜底）已在 §6.1 / §6.3 / §8.10 / §9.2 挂注记。
+3. **仍在界外**：应用图标（仓库零 `.ico`）、代码签名与 SmartScreen 处理、自动更新与更新服务端、文件关联、依赖静态链接、Linux 分发形态升级与 macOS。逐项登记在 `distribution-spec.md` §9。
+4. **另有一道图外闸门**：[#401](https://github.com/wt159/SoundBridge/issues/401)（`app/mainwindow.{h,cpp}` 的第三方 `All rights reserved` 头）关闭前禁止创建任何公开 Release。它不属于本规格的条款，但它是发布的前置。
+5. 其余条目（SDK 公开契约、视觉重设计、快捷键与 Tab 顺序、列表搜索/排序/重排、元数据编辑、封面、多语言、空状态引导、关于对话框）一律不动。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。
@@ -963,3 +989,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-11-28（地图 [#325](https://github.com/wt159/SoundBridge/issues/325) 收口，ADR [0022](../docs/adr/0022-random-shuffle-bag.md)）：§4.2 补一条「显式导航恒顺序、`Random` 下 `next()` / `previous()` 恒为 ±1」；§4.4 补一行注记（随机只覆盖段末自动前进，tooltip 仍是唯一可见表达）。既有行一字未改。
 
 - 2026-11-30（地图 [#374](https://github.com/wt159/SoundBridge/issues/374) 收口）：曲库入口与文件接入。§1.3 增 5 个锚点（`btn_add` / `mAddPopup` / `btn_addFiles` / `btn_addDir` / `btn_rescan`）；§1.4 增四条入口文案；§3.5 增两层来源注记；§5.2 增「显式失败 vs 批量汇总」判别键与剔除汇总档；§6.1 增 `library/music_root` 行与写入档位注记；§6.3 启动顺序第 4 步注记；§8.7 浮层数注记；新增 §8.10（两层模型 / 入口 / 打开文件 / 换根与重扫 / 拖放 / 测试接缝 / 已知代价）；§9.1 增 `LIB` 区，§9.2 增 `UI-A14`–`UI-A18` 与 `UI-A13` 收窄注记，§9.3 增步骤 22–25，§9.7.1 端口 19 → 20 与 `AppUiPorts` 四字段注记，§9.7.2 增 `LIB` 行与计数注记（67 → 78，自动 60 → 70），§9.7.5 增对话框呈现人工项，§10 增定向解除注记。ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) / [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 各追加注记。本图零代码。
+- 2026-12-02（地图 [#390](https://github.com/wt159/SoundBridge/issues/390) 收口）：Windows 分发契约另立 [`distribution-spec.md`](distribution-spec.md)。本文文首加一行增补，§6.1 / §6.3 / §8.10 / §9.2 各追加指针注记（便携态 ini、安装态不探测、日志兜底、`UI-A14` 收窄），§10 追加定向解除注记。**既有行一字未改，在册判据总数不变，零代码**。ADR [0023](../docs/adr/0023-version-source-and-tag-mirror.md) / [0024](../docs/adr/0024-distribution-shape-and-runtime-state.md) 同批落地。
