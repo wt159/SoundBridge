@@ -1,0 +1,9 @@
+#pragma once
+// 由 cmake/version.cmake 从根 VERSION 生成（落构建目录，不入库，勿手工编辑）。
+// C++（main.cpp 的 setApplicationVersion 与日志首行）与 app/version.rc.in 共用本头，
+// 因此版本号全仓只有一份字面量。
+#define SB_VERSION "@SB_VERSION@"
+#define SB_VER_MAJOR @SB_VER_MAJOR@
+#define SB_VER_MINOR @SB_VER_MINOR@
+#define SB_VER_PATCH @SB_VER_PATCH@
+#define SB_VER_TWEAK @SB_VER_TWEAK@

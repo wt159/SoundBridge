@@ -49,7 +49,23 @@ target_link_libraries(app_core PUBLIC Qt5::Widgets sdk)
 # 只有 cosmos 是 sdk 目录级 include，需要在这里补一条（仅编译期可见，不改 SDK 源码/ABI）。
 target_include_directories(app_core PRIVATE ${SDK_DIR}/cosmos)
 
-add_executable(${PROJECT_NAME} WIN32 ${APP_SOURCES})
+# ---- 版本真源 → exe 元数据（doc/distribution-spec.md §2.2 / ADR 0023）----
+# version.rc 由 cmake/version.cmake 从根 VERSION 生成；CMAKE_RC_COMPILER（windres）
+# 由 CMake 自动解析，不需要手工指定。
+# --codepage=65001 不可省：同一份 UTF-8 .rc，不加时 windres 按 GBK 读，中文
+# FileDescription 静默乱码（不报错）。作用域只在本子目录，不进共享工具链。
+if(WIN32)
+    enable_language(RC)
+    set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --codepage=65001")
+endif()
+
+add_executable(${PROJECT_NAME} WIN32 ${APP_SOURCES} ${SB_VERSION_RC})
+
+if(WIN32)
+    target_include_directories(${PROJECT_NAME} PRIVATE "${SB_GENERATED_DIR}")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        SB_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
+endif()
 
 target_link_libraries(${PROJECT_NAME} app_core)
 

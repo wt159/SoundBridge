@@ -155,7 +155,7 @@ cmake --build build --target package_portable
 ```bat
 :: Windows
 cmake --build build --target package_portable
-start .\package\SoundBridge_portable_v3\SoundBridge.exe
+start .\package\SoundBridge_portable\SoundBridge.exe
 ```
 
 ### 常见问题
@@ -213,7 +213,7 @@ cmake .. -DSOUNDBRIDGE_PACKAGE_DIR="<package-dir>" ^
 
 ```bat
 set "SB_ROOT=%CD%"
-set "SB_PKG=%SB_ROOT%\package\SoundBridge_portable_v3"
+set "SB_PKG=%SB_ROOT%\package\SoundBridge_portable"
 set "SB_QT_DEPLOY=<path-to-windeployqt>"
 set "SB_3RDPARTY_BIN=%SB_ROOT%\sdk\3rdparty\dist\<windows-dist>\bin"
 powershell -NoProfile -Command "$pkg=$env:SB_PKG; if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }; New-Item -ItemType Directory -Path $pkg | Out-Null; Copy-Item (Join-Path $env:SB_ROOT 'build\app\SoundBridge.exe') $pkg; & $env:SB_QT_DEPLOY --force --compiler-runtime \"$pkg\SoundBridge.exe\"; Copy-Item (Join-Path $env:SB_3RDPARTY_BIN '*.dll') $pkg -Force; if (Test-Path (Join-Path $env:SB_ROOT 'music')) { Copy-Item (Join-Path $env:SB_ROOT 'music') \"$pkg\music\" -Recurse -Force }"
@@ -223,7 +223,7 @@ powershell -NoProfile -Command "$pkg=$env:SB_PKG; if (Test-Path $pkg) { Remove-I
 
 ```powershell
 $root = (Resolve-Path .).Path
-$pkg = Join-Path $root 'package\SoundBridge_portable_v3'
+$pkg = Join-Path $root 'package\SoundBridge_portable'
 $qtDeploy = '<path-to-windeployqt>'
 $thirdPartyBin = Join-Path $root 'sdk\3rdparty\dist\<windows-dist>\bin'
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }

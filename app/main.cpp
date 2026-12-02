@@ -1,4 +1,5 @@
 ﻿#include "mainwindow.h"
+#include "sb_version.h"
 
 #include "soundbridge/logging.h"
 
@@ -59,7 +60,13 @@ void initSdkLogSystem()
     soundbridge::InitializeLogging(config);
 
     qInstallMessageHandler(qtToSdkMessageHandler);
-    soundbridge::LogMessage(soundbridge::LogLevel::Info, kTag, "sdk log system initialized");
+
+    // 版本的用户可见面只有两处：exe 属性页与这行日志（doc/distribution-spec.md §2.4）。
+    // 带运行期 qVersion() 是刻意的：本图头号已证故障是「包里缺 / 装错 Qt DLL」，
+    // 编译期版本与运行期不一致是这类问题唯一能从日志直读的信号。
+    soundbridge::LogPrintf(soundbridge::LogLevel::Info, kTag,
+                           "SoundBridge %s starting (Qt %s runtime, %s build)", SB_VERSION,
+                           qVersion(), SB_BUILD_TYPE);
 }
 
 void initCJKFont()
@@ -105,6 +112,8 @@ int main(int argc, char *argv[])
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QCoreApplication::setOrganizationName("SoundBridge");
     QCoreApplication::setApplicationName("SoundBridge");
+    // 版本真源是根 VERSION，经 cmake/version.cmake 生成为 SB_VERSION（ADR 0023）。
+    QCoreApplication::setApplicationVersion(SB_VERSION);
 
     QApplication a(argc, argv);
     initSdkLogSystem();

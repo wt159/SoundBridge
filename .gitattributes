@@ -2,5 +2,9 @@
 *.a filter=lfs diff=lfs merge=lfs -text
 *.dll filter=lfs diff=lfs merge=lfs -text
 
+# 版本真源必须保持 LF：CI 用 `cat VERSION` 与 tag 逐字比较（G1），
+# core.autocrlf=true 下 CRLF 会让比较恒失败。
+VERSION text eol=lf
+
 doc/** linguist-documentation
 sdk/3rdparty/** linguist-vendored

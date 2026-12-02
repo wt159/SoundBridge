@@ -5,6 +5,10 @@ project(SoundBridge_PROJECT)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/utils.cmake)
 include(CTest)
 
+# 版本真源派生（doc/distribution-spec.md §2.2 / ADR 0023）：读根目录 VERSION，
+# 生成 <build>/generated/sb_version.h 与（Windows）version.rc。生成物不入库。
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/version.cmake)
+
 option(ENABLE_COVERAGE "Enable code coverage reporting (Linux only)" OFF)
 
 if(ENABLE_COVERAGE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -53,7 +57,7 @@ if(WIN32)
     )
 
     set(SOUNDBRIDGE_PACKAGE_DIR
-        "${CMAKE_CURRENT_LIST_DIR}/package/SoundBridge_portable_v3"
+        "${CMAKE_CURRENT_LIST_DIR}/package/SoundBridge_portable"
         CACHE PATH "Portable package output directory"
     )
     if(DEFINED QT_MINGW_PATH)
