@@ -47,13 +47,15 @@ $settingsKey = 'HKCU:\Software\SoundBridge\SoundBridge'
 $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\SoundBridge'
 
 function Get-RelativeSet([string]$root) {
+    # 不用「字符串前缀剥离」求相对路径：`$root` 里可能含 8.3 短名（GitHub runner 的
+    # `$env:TEMP` 就是 `C:\Users\RUNNER~1\AppData\Local\Temp`），而 `Get-ChildItem` 返回的
+    # `FullName` 是长名（`C:\Users\runneradmin\...`），前缀永远对不上 ⇒ 集合恒为空，
+    # A11 会把 36 个文件全判成「缺失」。`-Name` 由 PowerShell 自己算相对路径，短名/长名
+    # 混用也正确（2026-12-03 第三次发布干跑踩到）。
     $resolved = (Resolve-Path -LiteralPath $root).Path.TrimEnd('\')
-    $prefix = $resolved + '\'
     $set = @{}
-    foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File) {
-        if ($f.FullName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-            $set[$f.FullName.Substring($prefix.Length).Replace('\', '/')] = $true
-        }
+    foreach ($name in Get-ChildItem -LiteralPath $resolved -Recurse -File -Name) {
+        $set[$name.Replace('\', '/')] = $true
     }
     return $set
 }

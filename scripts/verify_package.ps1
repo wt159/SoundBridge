@@ -66,14 +66,14 @@ function Get-WhitelistEntries([string]$path, [string]$type) {
 }
 
 function Get-RelativePaths([string]$root) {
+    # 不用「字符串前缀剥离」求相对路径：`$root` 里可能含 8.3 短名（runner 的
+    # `$env:TEMP` 就是 `C:\Users\RUNNER~1\...`），而 `Get-ChildItem` 返回的 `FullName`
+    # 是长名，前缀永远对不上，集合会恒为空——`PKG-A11` 首次真跑就在这上面翻车。
+    # `-Name` 由 PowerShell 自己算相对路径，短名/长名混用也正确。
     $resolved = (Resolve-Path -LiteralPath $root).Path.TrimEnd('\')
-    $prefix = $resolved + '\'
     $rel = @{}
-    foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
-        $full = $file.FullName
-        if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-            $rel[$full.Substring($prefix.Length).Replace('\', '/')] = $file
-        }
+    foreach ($name in Get-ChildItem -LiteralPath $resolved -Recurse -File -Name) {
+        $rel[$name.Replace('\', '/')] = Get-Item -LiteralPath (Join-Path $resolved $name)
     }
     return $rel
 }
