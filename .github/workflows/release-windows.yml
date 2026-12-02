@@ -216,8 +216,10 @@ jobs:
           $ver = '${{ steps.ver.outputs.version }}'
           $stage = (Resolve-Path 'package\SoundBridge_portable').Path
           $out = (Join-Path (Resolve-Path 'package').Path "SoundBridge-$ver-win64-setup.exe")
-          & $env:MAKENSIS "/DAPP_VERSION=$ver" "/DSTAGE_DIR=$stage" "/DOUT_FILE=$out" `
-            'installer\windows\SoundBridge.nsi'
+          # /INPUTCHARSET UTF8 不可省：脚本是 UTF-8，未加时 makensis 按系统 ANSI
+          # 代码页读，en-US runner 上中文快捷方式名与界面文案会静默乱码（不报错）。
+          & $env:MAKENSIS /INPUTCHARSET UTF8 "/DAPP_VERSION=$ver" "/DSTAGE_DIR=$stage" `
+            "/DOUT_FILE=$out" 'installer\windows\SoundBridge.nsi'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path -LiteralPath $out)) { throw "installer not produced: $out" }
 

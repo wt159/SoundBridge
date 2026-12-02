@@ -240,6 +240,18 @@ start .\package\SoundBridge_portable\SoundBridge.exe
 不碰注册表；日志写到 `<exe>\log`。没有 marker 则按安装态处理（注册表落点）。见
 `doc/distribution-spec.md` §4。
 
+**注意：`package_portable` 产出的 stage 目录本身不带 marker**（同一个 stage 要用作
+安装器的输入，安装态必须无 marker）。所以上面这条 `start` 命令跑的是安装态，会写注册表。
+要试便携态，先放一个 marker：
+
+```bat
+echo portable > .\package\SoundBridge_portable\portable.marker
+start .\package\SoundBridge_portable\SoundBridge.exe
+```
+
+发布流程会自动做这件事：便携 zip 里带 marker，NSIS 安装器构建前把它删掉
+（`.github/workflows/release-windows.yml` 的 Build portable zip / Build NSIS installer）。
+
 ## Linux 打包（Portable）
 
 在完成编译后，可将可执行文件和依赖库打包到 `package` 目录。

@@ -98,7 +98,9 @@ function Get-FourPart([string]$value) {
 # A13：数据表交叉一致（-DataOnly，零依赖）
 # ---------------------------------------------------------------------------
 function Invoke-DataChecks {
-    $cmakeDir = Split-Path -Parent $Whitelist
+    # 必须先绝对化：CI 传的是相对路径 `cmake/package_whitelist.txt`，
+    # 对它再取一次 -Parent 会得到空串，后面的 Join-Path 直接抛参数校验错。
+    $cmakeDir = Split-Path -Parent (Resolve-Path -LiteralPath $Whitelist).Path
     $componentsPath = Join-Path $cmakeDir 'license_components.txt'
     $checksumsPath = Join-Path $cmakeDir 'license_checksums.txt'
 
@@ -115,6 +117,17 @@ function Invoke-DataChecks {
     $whiteEntries = Get-WhitelistEntries $Whitelist $BuildType
     $binaries = $whiteEntries | Where-Object { $_ -match '\.(exe|dll)$' }
 
+    # §2 的唯一真源是根 VERSION；但通知与许可清单**必须**写出本体版本（§6.2 要求
+    # 通知说明「哪个版本」），于是这两处天然存在第二份字面量。不禁止出现，改为逐处
+    # 核对等于 VERSION —— 否则升版本时它们会静默漂移，而 A10 只看 exe 资源看不见。
+    $versionPath = if ($VersionFile) { $VersionFile } else { Join-Path (Split-Path -Parent $cmakeDir) 'VERSION' }
+    $expectedVersion = $null
+    if (Test-Path -LiteralPath $versionPath) {
+        $expectedVersion = (Get-Content -LiteralPath $versionPath -Raw).Trim()
+    } else {
+        $problems += "VERSION missing: $versionPath"
+    }
+
     $covered = @()
     $licenseFiles = @()
     $problems = @()
@@ -128,11 +141,35 @@ function Invoke-DataChecks {
         }
         # 列序（1 基，见 license_components.txt 表头）：4 许可文件列表 / 5 包内文件模式
         # / 7 证据 / 8 通知必须出现的字符串。
+        if ($cols[0] -eq 'SoundBridge 本体' -and $null -ne $expectedVersion) {
+            if ($cols[1] -ne $expectedVersion) {
+                $problems += "license table pins the app version as '$($cols[1])' but VERSION is '$expectedVersion'"
+            }
+        }
         foreach ($pattern in $cols[4].Split(' ')) {
             if ($pattern -ne '') { $covered += $pattern.Replace('${SDL2_NAME}', $sdl2) }
         }
         foreach ($text in $cols[3].Split(' ')) {
             if ($text -ne '') { $licenseFiles += $text }
+        }
+    }
+
+    # 通知里的本体版本（两处：抬头「版本：X」与逐组件「版本 X，许可 MIT。」）。
+    if ($null -ne $expectedVersion) {
+        $noticesPath = Join-Path (Split-Path -Parent $cmakeDir) 'THIRD-PARTY-NOTICES.txt'
+        if (Test-Path -LiteralPath $noticesPath) {
+            $notices = Get-Content -LiteralPath $noticesPath -Raw -Encoding UTF8
+            $found = [regex]::Matches($notices, '版本[：\s]+([0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?)')
+            if ($found.Count -eq 0) {
+                $problems += "THIRD-PARTY-NOTICES.txt has no app version line (expected '版本：$expectedVersion')"
+            }
+            foreach ($hit in $found) {
+                if ($hit.Groups[1].Value -ne $expectedVersion) {
+                    $problems += "THIRD-PARTY-NOTICES.txt says version '$($hit.Groups[1].Value)' but VERSION is '$expectedVersion'"
+                }
+            }
+        } else {
+            $problems += "THIRD-PARTY-NOTICES.txt missing: $noticesPath"
         }
     }
 

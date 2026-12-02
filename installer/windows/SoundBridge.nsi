@@ -5,10 +5,15 @@
 ; 「默认应用」显式选择，安装器写入只会污染「打开方式」）。
 ;
 ; 构建（CI 与本地一致）：
-;   makensis /DAPP_VERSION=0.1.0 ^
+;   makensis /INPUTCHARSET UTF8 /DAPP_VERSION=0.1.0 ^
 ;            /DSTAGE_DIR=<repo>\package\SoundBridge_portable ^
 ;            /DOUT_FILE=<repo>\package\SoundBridge-0.1.0-win64-setup.exe ^
 ;            installer\windows\SoundBridge.nsi
+;
+; `/INPUTCHARSET UTF8` 不可省：本文件是 UTF-8（含中文快捷方式名与界面文案），而
+; makensis 默认按**系统 ANSI 代码页**读脚本；CI runner 是 en-US，去掉这个开关后
+; 所有中文字段静默乱码（不报错，装出来的快捷方式名是问号）。加 BOM 不是替代方案：
+; BOM 检测依赖 makensis 版本，显式开关才确定。
 ;
 ; 目录约定：cmake/ 只放模块、package/ 被 .gitignore 忽略，因此脚本源文件落在
 ; installer/windows/。

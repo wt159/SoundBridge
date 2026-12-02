@@ -66,6 +66,14 @@ if(WIN32)
         message(FATAL_ERROR "powershell not found; package_portable requires it for verification")
     endif()
 
+    # 打包要从 Qt 安装根取 DLL 与插件。QT_MINGW_PATH 由工具链按 QT_ROOT_PATH 拼出，
+    # 指错时不会在这里报错——会在拷贝阶段变成一堆「找不到 qwindows.dll」。
+    if(NOT IS_DIRECTORY "${QT_MINGW_PATH}/bin" OR NOT IS_DIRECTORY "${QT_MINGW_PATH}/plugins")
+        message(FATAL_ERROR
+            "package_portable 需要 Qt 的 bin 与 plugins 目录，当前 QT_MINGW_PATH='${QT_MINGW_PATH}'。"
+            "通常是把 QT_ROOT_PATH 指到了 Qt 根目录（应指到版本目录的上层，例如 D:/Qt）")
+    endif()
+
     # 打包与校验不可分离（§8.4）：verify_package.ps1 是最后一条 COMMAND，
     # 它失败则目标失败，因此任何人打出来的包都已被 A1–A10 检查过。
     add_custom_target(package_portable

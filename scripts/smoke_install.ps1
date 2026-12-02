@@ -159,8 +159,14 @@ if (-not (Test-Path -LiteralPath $uninstaller)) {
 }
 
 # ---- 清理 ----
-if (-not $hadSettingsKey -and (Test-Path $settingsKey)) {
-    Remove-Item -Path $settingsKey -Recurse -Force -ErrorAction SilentlyContinue
+# 只在**本次创建**了设置键时整删；键本来就在（开发者本机装过 SoundBridge）时
+# 只删探针值——否则要么删掉用户的真实设置，要么把 SmokeProbe 永久留在本机。
+if (Test-Path $settingsKey) {
+    if ($hadSettingsKey) {
+        Remove-ItemProperty -Path $settingsKey -Name 'SmokeProbe' -Force -ErrorAction SilentlyContinue
+    } else {
+        Remove-Item -Path $settingsKey -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 if (Test-Path -LiteralPath $WorkDir) {
     Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue

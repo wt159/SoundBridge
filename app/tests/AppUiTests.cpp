@@ -144,11 +144,10 @@ void seedIni(const QString &key, const QVariant &value)
     settings.sync();
 }
 
-/* 形态（§4.1）：marker 在 AppUiTests.exe 旁边，与 product 侧同一判定路径。 */
-QString portableMarkerPath()
-{
-    return QCoreApplication::applicationDirPath() + "/" + sb_app::kPortableMarkerName;
-}
+/* 形态（§4.1）：marker 在 AppUiTests.exe 旁边，与 product 侧同一判定路径。
+   路径直接取 sb_app::portableMarkerPath()，不在这里重写拼接——测试若自己拼一份，
+   产品侧改了文件名/位置（kPortableMarkerName）测试不会跟着红，等于没测。 */
+QString portableMarkerPath() { return sb_app::portableMarkerPath(); }
 
 bool seedPortableMarker()
 {
@@ -166,6 +165,27 @@ void removePortableMarker() { QFile::remove(portableMarkerPath()); }
 struct PortableMarkerGuard {
     PortableMarkerGuard() { seedPortableMarker(); }
     ~PortableMarkerGuard() { removePortableMarker(); }
+};
+
+/* 同理：本次创建的目录由析构删掉。用 RAII 而不是「用例末尾手动删」——断言失败会
+   提前 return，手动删除那行永远走不到，残留目录会污染后续用例。 */
+struct TempDirGuard {
+    explicit TempDirGuard(const QString &path)
+        : m_path(path)
+        , m_created(!QDir(path).exists())
+    {
+        if (m_created) {
+            QDir().mkpath(path);
+        }
+    }
+    ~TempDirGuard()
+    {
+        if (m_created) {
+            QDir(m_path).removeRecursively();
+        }
+    }
+    QString m_path;
+    bool m_created;
 };
 
 int topLevelCount() { return QApplication::topLevelWidgets().size(); }
@@ -2068,8 +2088,9 @@ void AppUiTests::lib10_root_resolution_three_levels()
     const QString injectedRoot = QDir::tempPath() + "/app_ui_tests_root_injected_" + pid;
     const QString keyRoot      = QDir::tempPath() + "/app_ui_tests_root_key_" + pid;
     const QString exeRoot      = QCoreApplication::applicationDirPath() + "/music";
-    QDir().mkpath(injectedRoot);
-    QDir().mkpath(keyRoot);
+    /* 两个临时根由 RAII 在函数退出（含断言提前 return）时删除。 */
+    TempDirGuard injectedGuard(injectedRoot);
+    TempDirGuard keyGuard(keyRoot);
 
     /* ① 注入优先：键同时存在时注入赢，且不改写键（closeEvent 兜底也不写）。 */
     {
@@ -2088,40 +2109,38 @@ void AppUiTests::lib10_root_resolution_three_levels()
     /* ② 键次之：无注入时用键，即便 <exe>/music 存在也不影响。 */
     {
         seedIni("library/music_root", keyRoot);
-        const bool hadExeMusic = QDir(exeRoot).exists();
-        QDir().mkpath(exeRoot);
+        TempDirGuard exeMusic(exeRoot);
+        QVERIFY(QDir(exeRoot).exists());
         FakeCommandPort fake;
         AppUiPorts ports;
         std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
         m_lastWindow = w.get();
         QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(keyRoot).absolutePath());
-        if (!hadExeMusic) {
-            QDir(exeRoot).removeRecursively();
-        }
     }
 
     /* ③ 默认探测：仅便携态。<exe>/music 存在则用它，且结果不落盘。 */
     {
         PortableMarkerGuard portable;
         removeIni("library/music_root");
-        const bool hadExeMusic = QDir(exeRoot).exists();
-        QDir().mkpath(exeRoot);
+        TempDirGuard exeMusic(exeRoot);
+        QVERIFY(QDir(exeRoot).exists());
         FakeCommandPort fake;
         AppUiPorts ports;
         std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
         m_lastWindow = w.get();
         QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(exeRoot).absolutePath());
         QVERIFY(!QSettings().contains("library/music_root"));
-        if (!hadExeMusic) {
-            QDir(exeRoot).removeRecursively();
-        }
     }
 
     /* ④ 兜底 <exe>/../../music：便携态下存在则扫它，不存在则零命令 + Warning 日志带该路径。 */
     {
         PortableMarkerGuard portable;
         removeIni("library/music_root");
-        QDir(exeRoot).removeRecursively();
+        /* 前提：<exe>/music 不存在。②③ 已在各自作用域析构时删掉；仍存在说明上一轮
+           异常退出留了残留，就地清掉后重建前置条件（该目录是构建产物目录，不是用户数据）。 */
+        if (QDir(exeRoot).exists()) {
+            QDir(exeRoot).removeRecursively();
+        }
         const QString fallbackRaw = QCoreApplication::applicationDirPath() + "/../../music";
         const bool fallbackExists = QDir(fallbackRaw).exists();
         FakeCommandPort fake;
@@ -2169,9 +2188,9 @@ void AppUiTests::shape1_install_state_skips_default_probe()
     removePortableMarker();
     removeIni("library/music_root");
 
-    const QString exeRoot   = QCoreApplication::applicationDirPath() + "/music";
-    const bool hadExeMusic  = QDir(exeRoot).exists();
-    QDir().mkpath(exeRoot);
+    const QString exeRoot = QCoreApplication::applicationDirPath() + "/music";
+    TempDirGuard exeMusic(exeRoot);   /* 只在本次创建时于析构删除，不碰用户已有目录 */
+    QVERIFY(QDir(exeRoot).exists());  /* 前提：目录确实存在，否则下方断言不成证据 */
 
     FakeCommandPort fake;
     AppUiPorts ports;   /* 不注入曲库根：走 键 > 默认探测 这条解析链 */
@@ -2186,10 +2205,6 @@ void AppUiTests::shape1_install_state_skips_default_probe()
     QVERIFY(rescan->isEnabled());   /* 保证下面这次点击不是空转 */
     rescan->click();
     QCOMPARE(fake.countOf("addMusicDirectory"), 0);
-
-    if (!hadExeMusic) {
-        QDir(exeRoot).removeRecursively();
-    }
 }
 
 int main(int argc, char *argv[])

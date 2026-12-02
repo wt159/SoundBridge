@@ -65,11 +65,13 @@ endif()
 
 add_executable(${PROJECT_NAME} WIN32 ${APP_SOURCES} ${SB_VERSION_RC})
 
-if(WIN32)
-    target_include_directories(${PROJECT_NAME} PRIVATE "${SB_GENERATED_DIR}")
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
-        SB_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
-endif()
+# include 目录与 SB_BUILD_TYPE 必须在 **WIN32 之外**：main.cpp 无条件使用
+# SB_VERSION（setApplicationVersion + 启动日志）与 SB_BUILD_TYPE（启动日志），
+# 而 Linux 侧也会编这个目标（sdk-coverage 工作流装 qtbase 后 add_subdirectory(app)）。
+# 放进 if(WIN32) 的后果是非 Windows 配置缺头文件、缺宏，编译期就断。
+target_include_directories(${PROJECT_NAME} PRIVATE "${SB_GENERATED_DIR}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    SB_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 
 target_link_libraries(${PROJECT_NAME} app_core)
 
