@@ -2,6 +2,8 @@
 *.jam
 .vscode
 build
+# 本地验证 Release 口径用的第二个构建目录（CI 只在干净克隆里建 build/）
+build-rel
 package
 sdk/3rdparty/build/**
 sdk/3rdparty/dist/**

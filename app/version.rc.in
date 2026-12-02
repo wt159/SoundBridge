@@ -1,0 +1,45 @@
+// 由 cmake/version.cmake 从根 VERSION 生成（落构建目录，不入库，勿手工编辑）。
+//
+// 中文值依赖 app/CMakeLists.txt 里的 CMAKE_RC_FLAGS=--codepage=65001：不加这个旗标
+// windres 会按 GBK 读这份 UTF-8 文件，FileDescription 静默变成乱码。
+//
+// FILEOS / FILETYPE / VS_FF_DEBUG 一律写数值：windres 的内置预处理器不定义
+// VOS_NT_WINDOWS32 之类的 winver.h 常量，写字面名字会直接语法错误。
+//   0x40004L = VOS_NT_WINDOWS32，0x1L = VFT_APP，0x1L = VS_FF_DEBUG
+#include "sb_version.h"
+
+// 资源名必须写数值 1（不是字面量 VS_VERSION_INFO）：windres 在没有 winver.h 宏时
+// 会把 VS_VERSION_INFO 当成**字符串资源名**，于是第二层资源目录是具名项，
+// Windows 的 VerQueryValue / GetFileVersionInfoSize 直接返回 0（exe 属性页空白）。
+// LANGUAGE 用数值 0x04,0x02（= 0x0804 简体中文），与下面 StringFileInfo 的
+// "080404B0" 语言码保持一致；不一致时部分工具查不到字符串块。
+LANGUAGE 0x04, 0x02
+
+1 VERSIONINFO
+ FILEVERSION SB_VER_MAJOR,SB_VER_MINOR,SB_VER_PATCH,SB_VER_TWEAK
+ PRODUCTVERSION SB_VER_MAJOR,SB_VER_MINOR,SB_VER_PATCH,SB_VER_TWEAK
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS @SB_VER_RC_FILEFLAGS@
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", ""
+            VALUE "FileDescription", "SoundBridge 音乐播放器"
+            VALUE "FileVersion", SB_VERSION
+            VALUE "InternalName", "SoundBridge"
+            VALUE "LegalCopyright", "Copyright (c) 2023 weitping"
+            VALUE "OriginalFilename", "SoundBridge.exe"
+            VALUE "ProductName", "SoundBridge"
+            VALUE "ProductVersion", SB_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

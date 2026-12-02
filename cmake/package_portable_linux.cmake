@@ -72,10 +72,12 @@ else()
     message(WARNING "Third-party lib dir not found: ${THIRD_PARTY_LIB_DIR}")
 endif()
 
-# 复制 music 目录
-if(DEFINED MUSIC_DIR AND EXISTS "${MUSIC_DIR}")
-    file(COPY "${MUSIC_DIR}" DESTINATION "${PACKAGE_DIR}")
-endif()
+# 曲库目录：只放占位文件，不拷仓库 music/ 的回归素材（74 MB / .nsp / .wsig / .mkv）。
+# 形态与 Windows 侧对齐（doc/distribution-spec.md §4.4）；Linux 分发形态本身不在该契约内。
+file(MAKE_DIRECTORY "${PACKAGE_DIR}/music")
+file(WRITE "${PACKAGE_DIR}/music/README.txt"
+"把音乐文件放进本目录，下次启动即会被扫描。\n\n"
+"仓库 music/ 下是 SDK 回归素材，体积 74 MB，因此不随包分发。\n")
 
 # 创建启动脚本
 file(WRITE "${PACKAGE_DIR}/run.sh"

@@ -177,6 +177,16 @@ Plugins=.
 
 release 侧分项数字目前是**预估**（release dist 尚不存在）；首次 Release 构建后回填，若某项显著超出，按上述顺序处理，**不回头改预算数字**。
 
+**回填（2026-12-03，首次 Release 配置构建，MinGW 7.3.0 / CMake 3.31.6 / `windows_x86_64_gcc_release`）**：
+
+| 口径 | 实测 | 预算 | 偏差 |
+| --- | --- | --- | --- |
+| stage 目录 | **76.32 MB**（36 个文件） | 70 MB | +6.32 MB（+9%） |
+| 便携 zip（deflate，level 9） | **38.26 MB** | 36 MB | +2.26 MB（+6%） |
+| 安装器 setup | 待首次 CI 构建（本机无 NSIS） | 28 MB | — |
+
+分项偏差的**唯一主因是 exe**：实测 22.40 MB，预估 14 MB（+8.4）。已按处置顺序走过前两步：第 1 步确认构建配置无误——`CMAKE_BUILD_TYPE=Release`、链接的是非 `-d` 的 Boost 静态库（`libboost_log-mgw7-mt-x64-1_81.a` 等 8 个）、`strip` 后只减 1.37 MB（6 个 debug 节），因此**不是 debug 残留也不是符号膨胀**，是静态链接 Boost.Log 与 Qt 头模板实例化后的真实代码量；第 2 步唯一可裁项 `libFLAC*` 按 §3.2 不裁。第 3 步（zip 换 LZMA）**判定不可用**：zip 里的 LZMA 条目 Windows 资源管理器不认，"解压即用"的便携包会变成必须先装 7-Zip，属于「用户会出事」的减法。故停在**第 4 步：超限并公开说明**——数字写进 Release 正文的「已知限制」，自动检查只在 2 倍预算处硬失败（防退回 256 MB）。
+
 ### 3.6 stage 结构
 
 ```
@@ -408,6 +418,8 @@ SHA256SUMS.txt
 
 - release 前缀 **`3rdparty-rel-win-`**，debug 保持 `3rdparty-win-`。**前缀必须在第一个连字符后即分叉**：写成 `3rdparty-win-release-` 会让 release 命中 `restore-keys: 3rdparty-win-`，把 debug dist 恢复到 release 路径——目录名对、内容错，包能构建、能启动，运行期随机崩。
 - 三层防护缺一不可：前缀分叉（配置）+ `build.sh` 的 `rm -rf "$prefix_dir"`（脚本）+ `PKG-A2` flavor 断言（产物）。
+
+**注记（2026-12-03，#403 执行期更正）**：上一行的 `rm -rf "$prefix_dir"` **不能照字面实现**。`$prefix_dir` 是 Boost / FLAC / SDL2 / Ogg / Vorbis 共用的安装前缀，而 `sdk/3rdparty/CMakeLists.txt` 里 ffmpeg 排在 Boost 之后——整删会把本轮刚装好的 Boost 一并抹掉，报错要到链接阶段才出现。实际实现（`sdk/3rdparty/ffmpeg-4.4.4/build.sh` 与 `build_linux_arm.sh`）改为**逐文件删 ffmpeg 自己的安装物**：`bin/` 下的 `av*`/`sw*`/`postproc` DLL 与 `.lib`、`lib/` 下的同名库与 `pkgconfig/*.pc`、`include/` 下的八个头目录。防的目标不变（`make install` 不删已从 configure 移除的库），防护层级仍是三层，`PKG-A2` 仍是最终仲裁。
 
 ### 7.8 耗时基线
 

@@ -9,6 +9,7 @@ Copyright (c) Deng Zhimao Co., Ltd. 1990-2021. All rights reserved.
 *******************************************************************/
 #include "mainwindow.h"
 #include "ExtractorFactory.h"
+#include "runtimeshape.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
@@ -921,6 +922,13 @@ void MainWindow::scanSongs()
 
 void MainWindow::scanLibraryRoot(const QString &root)
 {
+    /* 空根守卫（§4.4 硬要求）：安装态没有曲库根时，这里必须直接返回。
+       缺了它 QDir("").absolutePath() 会落到**进程工作目录**且 exists() 为真——
+       安装态首次启动就会去扫 cwd，判据是「安装态下 addMusicDirectory 零调用」。
+       静默返回也是语义的一部分：根为空是正常状态，不扫描、不告警、不弹窗。 */
+    if (root.isEmpty()) {
+        return;
+    }
     QDir dir(root);
     QDir dirbsolutePath(dir.absolutePath());
     if (dirbsolutePath.exists()) {
@@ -942,6 +950,13 @@ QString MainWindow::resolveMusicRoot(const QString &injected) const
     const QString stored = settings.value("library/music_root").toString();
     if (!stored.isEmpty()) {
         return stored;
+    }
+    /* 安装态不做默认探测（§4.4）：没有 `library/music_root` 就是空根，交给
+       `scanLibraryRoot()` 的空根守卫静默丢弃。探测 `<exe>/music` 与
+       `<exe>/../../music` 只对便携态有意义——便携包自带 `music/README.txt` 占位，
+       而安装目录里的 `music/` 属于用户数据，不该被当成默认曲库。 */
+    if (!sb_app::isPortableRuntime()) {
+        return QString();
     }
     const QString appDir    = QCoreApplication::applicationDirPath();
     const QString besideExe = appDir + "/music";

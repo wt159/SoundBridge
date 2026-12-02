@@ -1,0 +1,83 @@
+# Package content whitelist (doc/distribution-spec.md 3.1 / 3.6)
+#
+# 22 lines = 20 DLLs + exe + qt.conf, grouped in 10 classes. The packaging script
+# copies exactly these entries; verify_package.ps1 compares the set BOTH ways
+# (missing and unexpected are reported and failed separately).
+#
+# Discipline (spec 1.2):
+#   - Changing the dependency set edits THIS file only, never the scripts.
+#   - No wildcards (`Qt5*.dll` means "think again"): wildcards let a new module
+#     slip into the package silently.
+#   - Each entry carries its rationale in the `#` comment above it.
+#
+# THIS FILE MUST STAY ASCII-ONLY: CMake's file(STRINGS) mangles non-ASCII bytes in
+# this environment (measured: a Chinese comment became a list separator and split the
+# line into two entries). Rationale is therefore written in ASCII here; the long-form
+# Chinese reasoning lives in cmake/package_portable.cmake and the spec.
+#
+# Path resolution (fixed roots, first hit wins): sdk/3rdparty/dist/<flavor>/bin ->
+# Qt bin -> Qt plugins/ -> MinGW bin. Entries containing "/" are taken from Qt
+# plugins/ only, preserving the subdirectory.
+#
+# ${SDL2_NAME} is filled from CMAKE_BUILD_TYPE: Debug -> SDL2d.dll, Release -> SDL2.dll.
+# Under Release, "a -d- dependency or SDL2d.dll inside the package" is a HARD FAILURE
+# (spec 3.4), not a filter item.
+
+# ---- 1. main executable ----
+# Copied from APP_EXE ($<TARGET_FILE:SoundBridge>), not resolved through the roots.
+SoundBridge.exe
+
+# ---- 2. configuration ----
+# Plugin root = exe directory (spec 3.3). Plain text, diffable; no windeployqt
+# binary patching of Qt5Core.dll.
+qt.conf
+
+# ---- 3. Qt runtime ----
+# The three DLLs the exe imports directly; 25.57 MB, the largest fixed cost.
+Qt5Core.dll
+Qt5Gui.dll
+Qt5Widgets.dll
+
+# ---- 4. platform plugin ----
+# Without it the process never starts: "could not find or load the Qt platform
+# plugin windows".
+platforms/qwindows.dll
+
+# ---- 5. style plugin ----
+# Without it Qt falls back to Fusion SILENTLY - a visual contract change, not a
+# crash, which is exactly why it must be shipped explicitly.
+styles/qwindowsvistastyle.dll
+
+# ---- 6. image format plugins ----
+# Album art is the only path that lets an external file into the process (spec 10
+# is out of scope but will land eventually); dropping these plants a silent failure.
+imageformats/qjpeg.dll
+imageformats/qico.dll
+
+# ---- 7. MinGW runtime ----
+# Imported directly by the exe (GCC 7.3.0 SEH); missing any one means 0xc0000135.
+libgcc_s_seh-1.dll
+libstdc++-6.dll
+libwinpthread-1.dll
+
+# ---- 8. decoding ----
+# Imported directly by the exe. avfilter / avdevice / swscale were removed from the
+# build configuration (#400) and are intentionally absent here.
+avcodec-58.dll
+avformat-58.dll
+avutil-56.dll
+swresample-3.dll
+
+# ---- 9. codecs ----
+# Functionally redundant with avcodec's built-in decoders, but kept: libFLAC++ and
+# libvorbisfile are DIRECT imports (SDK has separate FLAC / Vorbis extractor paths).
+# Removing them means touching the SDK decode path - registered as SDK debt.
+libFLAC.dll
+libFLAC++.dll
+libvorbis.dll
+libvorbisfile.dll
+libogg.dll
+
+# ---- 10. audio output ----
+# Imported directly by the exe; flavor follows the build configuration (see header).
+${SDL2_NAME}

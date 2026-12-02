@@ -2,5 +2,15 @@
 *.a filter=lfs diff=lfs merge=lfs -text
 *.dll filter=lfs diff=lfs merge=lfs -text
 
+# 版本真源必须保持 LF：CI 用 `cat VERSION` 与 tag 逐字比较（G1），
+# core.autocrlf=true 下 CRLF 会让比较恒失败。
+VERSION text eol=lf
+
+# 许可全文与通知必须**逐字**入库：A7 的判据是「逐文件 SHA256 == license_checksums.txt」，
+# 换行归一化会改变字节从而让哈希失配；-text 同时禁止检出时转换。
+licenses/** -text
+LICENSE -text
+THIRD-PARTY-NOTICES.txt -text
+
 doc/** linguist-documentation
 sdk/3rdparty/** linguist-vendored
