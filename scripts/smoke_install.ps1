@@ -22,7 +22,10 @@ param(
     [Parameter(Mandatory = $true)][string]$Setup,
     [Parameter(Mandatory = $true)][string]$Stage,
     [string]$WorkDir = "",
-    [int]$UninstallTimeoutSeconds = 120
+    [int]$UninstallTimeoutSeconds = 120,
+    # 安装器进程退出后，等目标目录出现文件的宽限期。不改变判据（仍然是集合相等），
+    # 只是不再假设「进程退出 ⇒ 文件已在目标目录可见」。
+    [int]$InstallSettleSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,13 +99,40 @@ if ($proc.ExitCode -ne 0) {
 if (-not (Test-Path -LiteralPath $WorkDir)) {
     Add-Fail "install dir missing after install: $WorkDir"
 } else {
+    # Start-Process -Wait 只保证**安装器进程**退出，不保证 76 MB 的 `File /r` 已经在目标
+    # 目录里可见（首次发布干跑实测：进程以 0 退出后立刻枚举，36 个文件一个都看不到，
+    # 而几秒后 uninstall.exe 就在了）。判据仍是「集合相等」，这里只给文件系统一点时间，
+    # 并在超时后把两个集合的元素数一起打出来，免得下次还要靠猜。
+    $deadline = (Get-Date).AddSeconds($InstallSettleSeconds)
+    $actual = @{}
+    do {
+        $actual = Get-RelativeSet $WorkDir
+        if ($actual.Count -gt 0) { break }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+
+    # 先判 A11 的前提：`/D=` 真的被采纳了。这条不成立时后面的集合比较毫无意义
+    # （装到默认落点去了，临时目录当然是空的）。
+    $installLocation = (Get-ItemProperty -Path $uninstallKey -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
+    if ($installLocation) {
+        $normalized = $installLocation.TrimEnd('\')
+        if ($normalized -ieq $WorkDir.TrimEnd('\')) {
+            Add-Pass 'installer honored /D= (InstallLocation == target dir)'
+        } else {
+            Add-Fail "installer ignored /D=: InstallLocation is '$normalized', expected '$WorkDir'"
+        }
+    } else {
+        Add-Fail "uninstall key has no InstallLocation (cannot verify /D=)"
+    }
+
     # ---- 2. 文件集合 == stage + uninstall.exe ----
     $expected = Get-RelativeSet $Stage
     $expected['uninstall.exe'] = $true
-    $actual = Get-RelativeSet $WorkDir
     $missing = @($expected.Keys | Where-Object { -not $actual.ContainsKey($_) })
     $extra = @($actual.Keys | Where-Object { -not $expected.ContainsKey($_) })
-    if ($missing.Count -gt 0) { Add-Fail ("installed set missing: " + (($missing | Sort-Object) -join ', ')) }
+    if ($missing.Count -gt 0) {
+        Add-Fail ("installed set missing $($missing.Count)/$($expected.Count) entries: " + (($missing | Sort-Object) -join ', '))
+    }
     if ($extra.Count -gt 0) { Add-Fail ("installed set has unexpected entries: " + (($extra | Sort-Object) -join ', ')) }
     if ($missing.Count -eq 0 -and $extra.Count -eq 0) {
         Add-Pass "file set equals stage + uninstall.exe ($($actual.Count) entries)"
