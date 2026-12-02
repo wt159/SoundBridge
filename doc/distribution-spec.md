@@ -177,15 +177,15 @@ Plugins=.
 
 release 侧分项数字目前是**预估**（release dist 尚不存在）；首次 Release 构建后回填，若某项显著超出，按上述顺序处理，**不回头改预算数字**。
 
-**回填（2026-12-03，首次 Release 配置构建，MinGW 7.3.0 / CMake 3.31.6 / `windows_x86_64_gcc_release`）**：
+**回填（2026-12-03，首次发布干跑 `46943426319`，Release dist + NSIS 3.10 + 7-Zip）**：
 
 | 口径 | 实测 | 预算 | 偏差 |
 | --- | --- | --- | --- |
 | stage 目录 | **76.32 MB**（36 个文件） | 70 MB | +6.32 MB（+9%） |
-| 便携 zip（deflate，level 9） | **38.26 MB** | 36 MB | +2.26 MB（+6%） |
-| 安装器 setup | 待首次 CI 构建（本机无 NSIS） | 28 MB | — |
+| 便携 zip（`7z -tzip -mm=Deflate -mx=9`） | **36.78 MB** | 36 MB | +0.78 MB（+2%） |
+| 安装器 setup（LZMA solid） | **27.31 MB** | 28 MB | −0.69 MB |
 
-分项偏差的**唯一主因是 exe**：实测 22.40 MB，预估 14 MB（+8.4）。已按处置顺序走过前两步：第 1 步确认构建配置无误——`CMAKE_BUILD_TYPE=Release`、链接的是非 `-d` 的 Boost 静态库（`libboost_log-mgw7-mt-x64-1_81.a` 等 8 个）、`strip` 后只减 1.37 MB（6 个 debug 节），因此**不是 debug 残留也不是符号膨胀**，是静态链接 Boost.Log 与 Qt 头模板实例化后的真实代码量；第 2 步唯一可裁项 `libFLAC*` 按 §3.2 不裁。第 3 步（zip 换 LZMA）**判定不可用**：zip 里的 LZMA 条目 Windows 资源管理器不认，"解压即用"的便携包会变成必须先装 7-Zip，属于「用户会出事」的减法。故停在**第 4 步：超限并公开说明**——数字写进 Release 正文的「已知限制」，自动检查只在 2 倍预算处硬失败（防退回 256 MB）。
+分项偏差的**唯一主因是 exe**：实测 22.40 MB，预估 14 MB（+8.4）。已按处置顺序走过前两步：第 1 步确认构建配置无误——`CMAKE_BUILD_TYPE=Release`、链接的是非 `-d` 的 Boost 静态库（`libboost_log-mgw7-mt-x64-1_81.a` 等 8 个）、`strip` 后只减 1.37 MB（6 个 debug 节），因此**不是 debug 残留也不是符号膨胀**，是静态链接 Boost.Log 与 Qt 头模板实例化后的真实代码量；第 2 步唯一可裁项 `libFLAC*` 按 §3.2 不裁。第 3 步（zip 换 LZMA）**判定不可用**：zip 里的 LZMA 条目 Windows 资源管理器不认，"解压即用"的便携包会变成必须先装 7-Zip，属于「用户会出事」的减法。故停在**第 4 步：超限并公开说明**——数字写进 Release 正文的「已知限制」，自动检查只在 2 倍预算处硬失败（防退回 256 MB）。判据落点：stage 在 `scripts/verify_package.ps1` 的 `PKG-BUDGET`，zip 与 setup 在发布流水线的 `Size budget report` 步骤。
 
 ### 3.6 stage 结构
 
