@@ -1,0 +1,358 @@
+name: release-windows
+
+# Windows 发布流水线（doc/distribution-spec.md §7，裁决 #398）
+#
+# 为什么新开一个文件、不复用 sdk-windows.yml：
+#   1) 权限。sdk-windows 由 pull_request 触发，给它 contents: write 等于让任意 PR
+#      拿到写仓库的令牌。这里把写权限收紧到只在 publish job 上。
+#   2) 缓存路径（release vs debug）、并发策略（发布不可被后续 push 取消）、超时值
+#      三者都不同。
+#
+# 三道门禁在 preflight（只读、~30 s）里跑完，构建与发布互不越权：
+#   G1 tag == VERSION            （tag 是镜像，不是真源）
+#   G2 tag 的 commit 在 master 上  （挡「从功能分支直接打 tag」）
+#   G3 该 SHA 上 sdk-windows + sdk-coverage 均 success（master 无分支保护，这是唯一兑现处）
+#   G4 在 build 里：Release 配置上 ctest 15/15 + PKG-A1–A11
+#
+# 只创建**草稿** Release：G1–G4 都能机器判，唯一机器判不了的是 #401 的法务闸门，
+# 因此转公开必须由人点（PKG-M8）。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '干跑到上传 artifact 为止（永不创建 Release）'
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  # 必须显式列出 actions: read：一旦写了 permissions 块，未列出的作用域全部变成
+  # none，而 G3 的 `gh run list` 走 GET /actions/runs，缺 actions: read 会 403。
+  contents: read
+  actions: read
+
+jobs:
+  preflight:
+    # workflow_dispatch 没有 tag，三道门禁无从判起：只输出当前 ref 的信息给 build。
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.gates.outputs.version }}
+      sha: ${{ steps.gates.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Gates G1 / G2 / G3
+        id: gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          tag="${GITHUB_REF_NAME}"
+          sha="$(git rev-parse HEAD)"
+
+          # ---- G1：tag 名 == 'v' + VERSION 全文 ----
+          if [ "v${version}" != "${tag}" ]; then
+            echo "G1 FAIL: tag '${tag}' != 'v${version}' (VERSION is the source of truth)"
+            exit 1
+          fi
+          echo "G1 ok: ${tag}"
+
+          # ---- G2：tag 的 commit 在 master 上 ----
+          # compare/master...<tag> 的 status：identical / behind 都表示 tag 是 master 的
+          # 祖先或同点；ahead / diverged 表示 tag 带 master 之外的提交。
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/master...${tag}" --jq .status)"
+          case "${status}" in
+            identical|behind) echo "G2 ok: compare/master...${tag} = ${status}" ;;
+            *) echo "G2 FAIL: tag commit is not on master (status=${status})"; exit 1 ;;
+          esac
+
+          # ---- G3：该 SHA 上双平台工作流均 success ----
+          for wf in sdk-windows sdk-coverage; do
+            conclusion="$(gh run list --workflow "${wf}.yml" --commit "${sha}" --limit 20 \
+              --json conclusion,status \
+              --jq '[.[] | select(.status=="completed")] | .[0].conclusion // "none"')"
+            if [ "${conclusion}" != "success" ]; then
+              echo "G3 FAIL: ${wf} on ${sha} is '${conclusion}' (need a completed success run)"
+              exit 1
+            fi
+            echo "G3 ok: ${wf} success on ${sha:0:7}"
+          done
+
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: preflight
+    # preflight 被 skip（workflow_dispatch）时也要跑，因此用 always()
+    if: always() && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped')
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      SDL_AUDIODRIVER: dummy
+      QT_ROOT: C:\Qt
+      TOOLS_ROOT: C:\tools
+      CMAKE_BIN: C:\tools\cmake-3.31.6-windows-x86_64\bin
+      # 7-Zip 与 NSIS 都是 windows-2022 镜像预装；本机没有 NSIS，所以这一层只能在 CI 验。
+      SEVEN_ZIP: C:\Program Files\7-Zip\7z.exe
+      MAKENSIS: C:\Program Files (x86)\NSIS\makensis.exe
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read VERSION
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          if (-not ($v -match '^\d+\.\d+\.\d+(-rc\.\d+)?$')) { throw "VERSION malformed: '$v'" }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $sha = (& git rev-parse HEAD).Trim()
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # ---- Release 3rdparty 缓存 ----
+      # 前缀必须在**第一个连字符之后**就分叉：`3rdparty-rel-win-` 与 debug 的
+      # `3rdparty-win-` 不共享 restore-keys，否则 release 会恢复 debug dist
+      # （目录名对、内容错，比缺库更隐蔽）。
+      - name: Restore release 3rdparty dist cache
+        id: dist
+        uses: actions/cache/restore@v4
+        with:
+          path: sdk/3rdparty/dist/windows_x86_64_gcc_release
+          key: 3rdparty-rel-win-${{ hashFiles('sdk/3rdparty/CMakeLists.txt', 'sdk/3rdparty/build_option.cmake', 'cmake/toolchain/toolchain.windows_x86_64_mingw.cmake', 'sdk/3rdparty/ffmpeg-4.4.4/build.sh', 'sdk/3rdparty/boost_1_81_0/windows_build.bat', 'sdk/3rdparty/boost_1_81_0/bootstrap.bat', 'scripts/setup_windows_env.ps1') }}
+          restore-keys: |
+            3rdparty-rel-win-
+
+      - name: Setup toolchain and release 3rdparty
+        id: setup
+        shell: pwsh
+        run: |
+          $params = @{
+            QtRoot    = $env:QT_ROOT
+            ToolsRoot = $env:TOOLS_ROOT
+            Jobs      = 4
+            QtMirror  = 'https://download.qt.io'
+            PyPIIndex = 'https://pypi.org/simple'
+            BuildType = 'Release'
+          }
+          if ("${{ steps.dist.outputs.cache-hit }}" -eq "true") {
+            Write-Host "release 3rdparty cache hit: skip building dependencies"
+            $params.SkipThirdParty = $true
+          }
+          ./scripts/setup_windows_env.ps1 @params
+
+      - name: Export PATH for later steps
+        shell: pwsh
+        run: |
+          @(
+            "$env:QT_ROOT\Tools\mingw730_64\bin",
+            "$env:QT_ROOT\5.14.2\mingw73_64\bin",
+            "$env:TOOLS_ROOT\cmake-3.31.6-windows-x86_64\bin"
+          ) | ForEach-Object { $_ | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          "QT_ROOT_PATH=$env:QT_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Drop 3rdparty build tree
+        if: steps.dist.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: Remove-Item -LiteralPath sdk/3rdparty/build -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Build (Release)
+        shell: pwsh
+        run: |
+          & "$env:CMAKE_BIN\cmake.exe" --build build --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # G4 前半：Release 配置的 15 个目标。Debug 全绿不构成证据（assert 被去掉、
+      # -O2 打开、整批 3rdparty DLL 都换了）。
+      - name: Run SDK tests (Release, 15 targets)
+        shell: pwsh
+        run: |
+          & "$env:CMAKE_BIN\ctest.exe" --test-dir build -R sdk_ -j4 --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save release 3rdparty dist cache
+        if: (!cancelled()) && steps.setup.outcome == 'success' && steps.dist.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: sdk/3rdparty/dist/windows_x86_64_gcc_release
+          key: 3rdparty-rel-win-${{ hashFiles('sdk/3rdparty/CMakeLists.txt', 'sdk/3rdparty/build_option.cmake', 'cmake/toolchain/toolchain.windows_x86_64_mingw.cmake', 'sdk/3rdparty/ffmpeg-4.4.4/build.sh', 'sdk/3rdparty/boost_1_81_0/windows_build.bat', 'sdk/3rdparty/boost_1_81_0/bootstrap.bat', 'scripts/setup_windows_env.ps1') }}
+
+      # G4 后半 + PKG-A1–A10：打包目标自带校验（校验是目标的最后一条 COMMAND），
+      # Release flavor 由 -DCMAKE_BUILD_TYPE=Release 决定（A2 断言无 -d- / SDL2d.dll）。
+      - name: Package (whitelist) and verify PKG-A1..A10
+        shell: pwsh
+        run: |
+          & "$env:CMAKE_BIN\cmake.exe" --build build --target package_portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # ---- 便携 zip：marker 与 exe 同级，zip 内不套同名目录 ----
+      # Explorer「全部解压缩」会自动建同名文件夹，再套一层就双重嵌套。
+      - name: Build portable zip
+        shell: pwsh
+        run: |
+          $stage = 'package\SoundBridge_portable'
+          $ver = '${{ steps.ver.outputs.version }}'
+          $zip = "package\SoundBridge-$ver-win64-portable.zip"
+          # 便携态标记只在 zip 里出现；安装器构建前会删掉（安装态不带 marker）。
+          Set-Content -LiteralPath (Join-Path $stage 'portable.marker') -Value "portable" -NoNewline
+          if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+          & $env:SEVEN_ZIP a -tzip -mm=Deflate -mx=9 $zip "$stage\*"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -LiteralPath (Join-Path $stage 'portable.marker') -Force
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.ver.outputs.version }}'
+          $stage = (Resolve-Path 'package\SoundBridge_portable').Path
+          $out = (Join-Path (Resolve-Path 'package').Path "SoundBridge-$ver-win64-setup.exe")
+          & $env:MAKENSIS "/DAPP_VERSION=$ver" "/DSTAGE_DIR=$stage" "/DOUT_FILE=$out" `
+            'installer\windows\SoundBridge.nsi'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath $out)) { throw "installer not produced: $out" }
+
+      - name: PKG-A11 install / uninstall smoke
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.ver.outputs.version }}'
+          ./scripts/smoke_install.ps1 `
+            -Setup "package\SoundBridge-$ver-win64-setup.exe" `
+            -Stage "package\SoundBridge_portable"
+
+      - name: SHA256SUMS
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.ver.outputs.version }}'
+          $lines = @()
+          foreach ($f in @("SoundBridge-$ver-win64-portable.zip", "SoundBridge-$ver-win64-setup.exe")) {
+            $h = (Get-FileHash -LiteralPath (Join-Path 'package' $f) -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$h  $f"
+          }
+          Set-Content -LiteralPath 'package\SHA256SUMS.txt' -Value $lines -Encoding ascii
+
+      # ---- Release 正文（在可读仓库的 job 里生成；publish 只负责上传）----
+      - name: Render release body
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = '${{ steps.ver.outputs.version }}'
+          $tag = "v$ver"
+          # 基线用 ls-remote 取，避免为 85k 文件付 fetch-depth: 0 的全量克隆。
+          $tags = @(& git ls-remote --tags --refs origin 'v*' | ForEach-Object { ($_ -split "`t")[1] -replace '^refs/tags/', '' })
+          # 不能按字符串降序：那样 v0.9.0 会排在 v0.10.0 之前。按解析出的版本号排，
+          # 且只接受能被 [version] 解析的 tag（src-deps-v1 之类的辅助 tag 会被过滤掉）。
+          $base = @($tags | Where-Object { $_ -ne $tag -and ($_ -replace '^v', '') -as [version] } |
+            Sort-Object { [version]($_ -replace '^v', '') } -Descending)[0]
+          if (-not $base) {
+            $changelog = '首个公开版本。'
+          } else {
+            $json = & gh api "repos/${{ github.repository }}/compare/${base}...${tag}"
+            $commits = ($json | ConvertFrom-Json).commits
+            $filtered = @()
+            foreach ($c in $commits) {
+              $msg = $c.commit.message.Split("`n")[0].Trim()
+              if ($msg -match '^Merge ') { continue }
+              if ($msg -match '^(ci|docs|chore|test)(\(|:|!)') { continue }
+              $filtered += "- $msg ($($c.sha.Substring(0,7)))"
+            }
+            if ($filtered.Count -eq 0) { $changelog = "基线 ${base} 以来没有面向用户的变更。" }
+            else { $changelog = "基线 `${base}` 以来的变更：`n`n" + ($filtered -join "`n") }
+          }
+          $template = Get-Content -LiteralPath 'installer/windows/RELEASE_TEMPLATE.md' -Raw
+          $body = $template.Replace('{{VERSION}}', $ver).Replace('{{CHANGELOG}}', $changelog).Replace('{{TAG}}', $tag)
+          Set-Content -LiteralPath 'package\RELEASE_BODY.md' -Value $body -Encoding utf8
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts
+          path: |
+            package/SoundBridge-*-win64-portable.zip
+            package/SoundBridge-*-win64-setup.exe
+            package/SHA256SUMS.txt
+            package/RELEASE_BODY.md
+          if-no-files-found: error
+
+  publish:
+    needs: [preflight, build]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 写权限只在这一 job 上，且本 job 不 checkout、不跑仓库脚本：
+    # 即使构建被投毒也拿不到写令牌（§7.3）。
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: release-artifacts
+          path: dist
+
+      # PKG-A12：分发件结构（zip 无同名顶层目录、marker 与 exe 同级、
+      # SHA256SUMS 覆盖 zip 与 setup 且校验通过）。
+      - name: PKG-A12 distribution structure
+        run: |
+          set -euo pipefail
+          cd dist
+          zip_file="$(ls SoundBridge-*-win64-portable.zip)"
+          setup_file="$(ls SoundBridge-*-win64-setup.exe)"
+
+          # 不得套同名顶层目录：出现 `x/SoundBridge.exe` 即说明多包了一层。
+          if unzip -Z1 "${zip_file}" | grep -Eq '^[^/]+/SoundBridge\.exe$'; then
+            echo "A12 FAIL: zip nests the package inside a directory"
+            unzip -Z1 "${zip_file}" | head -5
+            exit 1
+          fi
+          if ! unzip -Z1 "${zip_file}" | grep -qx 'portable.marker'; then
+            echo "A12 FAIL: portable.marker missing at zip root"
+            exit 1
+          fi
+          if ! unzip -Z1 "${zip_file}" | grep -qx 'SoundBridge.exe'; then
+            echo "A12 FAIL: SoundBridge.exe missing at zip root"
+            exit 1
+          fi
+          for f in "${zip_file}" "${setup_file}"; do
+            if ! grep -q " ${f}$" SHA256SUMS.txt; then
+              echo "A12 FAIL: SHA256SUMS.txt does not cover ${f}"
+              exit 1
+            fi
+          done
+          sha256sum -c SHA256SUMS.txt
+          echo "A12 ok"
+
+      - name: Create draft release
+        if: github.event_name == 'push' && github.event.inputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          title="SoundBridge ${tag}"
+          # 只创建草稿：转公开前必须过 PKG-M1–M8（含 #401 法务闸门）。
+          gh release create "${tag}" \
+            --draft \
+            --title "${title}" \
+            --notes-file dist/RELEASE_BODY.md \
+            --repo "${GITHUB_REPOSITORY}" \
+            dist/SoundBridge-*-win64-portable.zip \
+            dist/SoundBridge-*-win64-setup.exe \
+            dist/SHA256SUMS.txt
+          echo "draft release created for ${tag}; publish it only after PKG-M1..M8 (incl. #401)"
+
+      - name: Dry run notice
+        if: github.event_name != 'push' || github.event.inputs.dry_run == 'true'
+        run: |
+          echo "dry run: artifacts uploaded, no release created"
