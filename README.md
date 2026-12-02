@@ -269,6 +269,24 @@ cmake --build . --target package_portable
 LD_LIBRARY_PATH=./package/SoundBridge_portable/lib ./package/SoundBridge_portable/SoundBridge
 ```
 
+## 许可与源码
+
+- 本项目自身代码以 **MIT** 分发，全文见仓库根 `LICENSE`（随包逐字复制一份）。
+- 发布产物内含第三方组件，逐组件清单与"进不进二进制"的证据见
+  `cmake/license_components.txt`；人类可读的许可是 `THIRD-PARTY-NOTICES.txt`；
+  逐字全文在 `licenses/`（10 份，含 LGPL-3.0 / GPL-3.0 / GCC 运行时例外）。
+- **LGPL 显著通知**：程序动态链接 Qt 5.14.2 与 FFmpeg 4.4.4（均为
+  LGPL-3.0-or-later）。你可以用同接口的修改版 DLL 覆盖安装目录内的同名文件，
+  程序下次启动即使用新库——程序不校验签名或哈希，也不阻止替换。
+- **对应源码**：`https://github.com/wt159/SoundBridge/releases/tag/src-deps-v1`
+  （`qtbase-everywhere-src-5.14.2.tar.xz`、`ffmpeg-4.4.4.tar.xz`、`SHA256SUMS`、
+  `BUILDING.txt`），该标签按依赖版本世代递增、**永不删除**。
+- FFmpeg 以自定 configure 行构建（`--enable-version3`，无 `--enable-gpl`、
+  无 `--enable-nonfree`），因此必须提供与二进制精确对应的源码；不得重新引入
+  `--enable-gpl`（唯一合法路径是把 `app/` + `sdk/` 整体转 GPLv3）。
+- 校验：`PKG-A6`–`A8` 由 `scripts/verify_package.ps1` 在打包时执行，逐文件比对
+  哈希与通知覆盖；改任何一份许可文本都必须同步 `cmake/license_checksums.txt`。
+
 ## SDK 测试（Windows）
 
 测试依赖样本文件和 DLL，建议先使用一键脚本准备运行目录，再执行 CTest。

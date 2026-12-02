@@ -1,0 +1,164 @@
+SoundBridge 第三方组件与许可通知
+================================================================
+
+本文件是纯文本，请勿以 Markdown 渲染器阅读：它是随安装目录分发的通知，
+用记事本或任意纯文本编辑器打开即可。
+
+版本：0.1.0
+生成依据：doc/distribution-spec.md §6；组件清单见仓库 cmake/license_components.txt。
+
+一、先说三件用户可能关心的事
+
+1. SoundBridge 自身以 MIT 许可分发，全文见安装目录下的 LICENSE。
+2. 本程序动态链接了 GNU LGPL v3 许可的库（Qt、FFmpeg）。你有权把这些库替换成
+   你自己编译的、接口相同的修改版：用修改版 DLL 覆盖安装目录中的同名文件，
+   程序下次启动即使用新库。程序不校验 DLL 的签名或哈希，也不阻止这种替换。
+3. 这些库的完整对应源码可以在这里免注册下载（长期有效，标签永不删除）：
+   https://github.com/wt159/SoundBridge/releases/tag/src-deps-v1
+   该标签内附 SHA256SUMS 与 BUILDING.txt（含 FFmpeg 的确切 configure 行，
+   并声明未修改上游源码）。
+
+二、GNU GPL v3 全文为何随包
+
+本包内含 GNU GPL v3 全文（licenses/GPL-3.0.txt），原因是 GNU LGPL v3 第 4(b) 条
+要求随附该文本；本项目自身代码仍以 MIT 许可分发，不因该文件而适用 GPL。
+
+
+三、逐组件通知
+
+
+【SoundBridge 本体】
+版本 0.1.0，许可 MIT。
+Copyright (c) 2023 weitping
+全文见安装目录下的 LICENSE。
+
+
+【Qt 5.14.2】
+许可 GNU Lesser General Public License v3（LGPL-3.0-or-later）。
+Copyright (C) 2020 The Qt Company Ltd.
+Copyright (C) 2015 Intel Corporation.
+本项目以动态链接方式使用 Qt 的 Core / Gui / Widgets 模块，以及 platforms、
+styles、imageformats 三个插件目录下的四个插件（qwindows、qwindowsvistastyle、
+qjpeg、qico）。
+全文：licenses/LGPL-3.0.txt 与 licenses/GPL-3.0.txt。
+
+
+【FFmpeg 4.4.4】
+许可 GNU Lesser General Public License v3（LGPL-3.0-or-later）。
+Copyright (c) 2000-2022 the FFmpeg developers.
+本项目以动态链接方式使用 avcodec / avformat / avutil / swresample 四个库，
+构建时未启用 GPL 组件、也未启用 nonfree 组件，产物自报
+「LGPL version 3 or later」。
+全文：licenses/LGPL-3.0.txt 与 licenses/GPL-3.0.txt。
+对应源码：见第一节第 3 条的 src-deps-v1（ffmpeg-4.4.4.tar.xz），
+构建参数见同处的 BUILDING.txt。
+
+
+【独立 JPEG 小组（IJG）】
+FFmpeg 内包含三份来自 Independent JPEG Group 的源码文件
+（libavcodec/jfdctfst.c、jfdctint.c、jidctint.c，编译进 avcodec-58.dll）。
+其条款如下（原文）：
+
+  The authors make NO WARRANTY or representation, either express or implied,
+  with respect to this software, its quality, accuracy, merchantability, or
+  fitness for a particular purpose.  This software is provided "AS IS", and
+  you, its user, assume the entire risk as to its quality and accuracy.
+
+  This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+  All Rights Reserved except as specified below.
+
+  Permission is hereby granted to use, copy, modify, and distribute this
+  software (or portions thereof) for any purpose, without fee, subject to
+  these conditions:
+  (1) If any part of the source code for this software is distributed, then
+      this README file must be included, with this copyright and no-warranty
+      notice unaltered; and any additions, deletions, or changes to the
+      original files must be clearly indicated in accompanying documentation.
+  (2) If only executable code is distributed, then the accompanying
+      documentation must state that "this software is based in part on the
+      work of the Independent JPEG Group".
+  (3) Permission for use of this software is granted only if the user accepts
+      full responsibility for any undesirable consequences; the authors accept
+      NO LIABILITY for damages of any kind.
+
+  These conditions apply to any software derived from or based on the IJG code,
+  not just to the unmodified library.  If you use our work, you ought to
+  acknowledge us.
+
+  Permission is NOT granted for the use of any IJG author's name or company
+  name in advertising or publicity relating to this software or products
+  derived from it.  This software may be referred to only as "the Independent
+  JPEG Group's software".
+
+  We specifically permit and encourage the use of this software as the basis
+  of commercial products, provided that all warranty or liability claims are
+  assumed by the product vendor.
+
+
+【Boost 1.81.0】
+许可 Boost Software License 1.0（BSL-1.0），以静态库形式链接进 SoundBridge.exe。
+Copyright Beman Dawes, David Abrahams, 1998-2005.
+Copyright Rene Rivera 2004-2007.
+全文：licenses/BSL-1.0.txt。
+
+
+【zlib 1.2.11】
+许可 zlib License，静态编入 avcodec-58.dll。
+Copyright (C) 1995-2017 Jean-loup Gailly and Mark Adler
+全文：licenses/Zlib.txt。
+
+
+【FLAC 1.4.3】
+许可 BSD 3-Clause（Xiph.Org 版），以 libFLAC / libFLAC++ 动态链接。
+Copyright (C) 2000-2009  Josh Coalson
+Copyright (C) 2011-2023  Xiph.Org Foundation
+全文：licenses/BSD-3-Clause-FLAC.txt。
+
+
+【libogg 1.3.5】
+许可 BSD 3-Clause（Xiph.Org 版）。
+Copyright (C) 2002-2020  Xiph.Org Foundation
+全文：licenses/BSD-3-Clause-libogg.txt。
+
+
+【libvorbis 1.3.7】
+许可 BSD 3-Clause（Xiph.Org 版），以 libvorbis / libvorbisfile 动态链接。
+Copyright (C) 2002-2020  Xiph.Org Foundation
+全文：licenses/BSD-3-Clause-libvorbis.txt。
+
+
+【SDL2 2.28.1】
+许可 zlib License（SDL 自带版权行），以 SDL2.dll（Debug 为 SDL2d.dll）动态链接。
+Copyright (C) 1997-2023 Sam Lantinga <slouken@libsdl.org>
+全文：licenses/Zlib-SDL2.txt。
+
+
+【GCC 运行时】
+libgcc_s_seh-1.dll 与 libstdc++-6.dll 来自 GCC 7.3.0，许可
+GPL-3.0-or-later WITH GCC-exception-3.1（运行时库例外）。
+Copyright (C) 2017 Free Software Foundation, Inc.
+全文：licenses/GPL-3.0.txt 与 licenses/GCC-Runtime-Exception-3.1.txt。
+说明：两份 GCC 运行时库的完整源码属 GCC 发行版，随工具链上游发布；
+本项目按 LGPL/GPL 惯例仅提供文本与本指针，未在 src-deps-v1 内另附。
+
+
+【mingw-w64 winpthreads】
+libwinpthread-1.dll 来自 mingw-w64 项目，许可 MIT。
+Copyright (c) 2011 mingw-w64 project
+全文：licenses/MIT-winpthread.txt。
+
+
+四、明确不随包的组件（避免误读）
+
+- g3log / g3sinks：仓库内存在源码，但 SoundBridge.exe 内零命中（日志后端是
+  Boost.Log），因此不随包、也无披露义务。
+- doctest：仅用于测试目标，不进入发布产物。
+- Boost / zlib 的动态 DLL 不走包：二者以静态库形式链入，包内不出现
+  libboost_*.dll、zlib1.dll。
+
+五、本文件的边界
+
+- 本文件只覆盖随 Windows 便携包与安装包分发的组件。仓库内 sdk/3rdparty/ 下的
+  其他源码（含构建工具）不随产物分发。
+- 许可文本按原文入库，未做换行归一；校验哈希见 cmake/license_checksums.txt。
+- 本文件为纯文本，请勿以 Markdown 渲染器阅读。

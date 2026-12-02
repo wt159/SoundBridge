@@ -78,6 +78,7 @@ if(WIN32)
             "-DQT_PLUGIN_DIR=${QT_MINGW_PATH}/plugins"
             "-DMINGW_BIN_DIR=${QT_TOOLS_BIN_PATH}"
             "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            "-DROOT_DIR=${CMAKE_CURRENT_LIST_DIR}"
             -P "${CMAKE_CURRENT_LIST_DIR}/cmake/package_portable.cmake"
         COMMAND "${SOUNDBRIDGE_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_LIST_DIR}/scripts/verify_package.ps1"

@@ -13,7 +13,7 @@ if(NOT WIN32)
 endif()
 
 foreach(_var APP_EXE PACKAGE_DIR WHITELIST_FILE THIRD_PARTY_DLL_DIR
-             QT_BIN_DIR QT_PLUGIN_DIR MINGW_BIN_DIR CMAKE_BUILD_TYPE)
+             QT_BIN_DIR QT_PLUGIN_DIR MINGW_BIN_DIR CMAKE_BUILD_TYPE ROOT_DIR)
     if(NOT DEFINED ${_var})
         message(FATAL_ERROR "${_var} not set")
     endif()
@@ -96,5 +96,19 @@ file(WRITE "${PACKAGE_DIR}/music/README.txt"
 "把音乐文件放进本目录，下次启动即会被扫描。\n\n"
 "本目录不是示例曲目：仓库 music/ 下是 SDK 回归素材（.nsp / .wsig / .mkv），\n"
 "体积 74 MB，因此不随包分发。\n")
+
+# ---- 许可随包（§6.2）----
+# 三处布局，逐字复制：LICENSE（MIT 正文）、THIRD-PARTY-NOTICES.txt（唯一人类可读入口）、
+# licenses/ 10 份全文。不合并单文件：分文件才能做「逐文件存在 + 逐文件哈希」校验。
+foreach(_file IN ITEMS "LICENSE" "THIRD-PARTY-NOTICES.txt")
+    if(NOT EXISTS "${ROOT_DIR}/${_file}")
+        message(FATAL_ERROR "license artifact missing: ${ROOT_DIR}/${_file}")
+    endif()
+    file(COPY "${ROOT_DIR}/${_file}" DESTINATION "${PACKAGE_DIR}")
+endforeach()
+if(NOT IS_DIRECTORY "${ROOT_DIR}/licenses")
+    message(FATAL_ERROR "license texts directory missing: ${ROOT_DIR}/licenses")
+endif()
+file(COPY "${ROOT_DIR}/licenses" DESTINATION "${PACKAGE_DIR}")
 
 message(STATUS "package_portable done: ${PACKAGE_DIR}")

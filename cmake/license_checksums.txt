@@ -1,0 +1,14 @@
+# 许可全文的 SHA256（doc/distribution-spec.md §6.2 / 判据 PKG-A7）
+# 两列：<sha256>  <仓库相对路径>，路径与 license_components.txt 的「许可文件列表」列一致。
+# 改动任何一份文本都必须同步本表——A7 的判据是逐文件哈希相等。
+# 根 LICENSE（MIT）不在此表：它逐字复制自仓库根，由 A6 的集合比较覆盖。
+0e672f47386fe1552ae164d518c780c01cab191dbf3e842b8d1d074f08cb7087   licenses/BSD-3-Clause-FLAC.txt
+29460b3b44148114c28cc2480737368428747e68374d16cb8d910949ded03d19   licenses/BSD-3-Clause-libogg.txt
+1300208dc709bce1f7b1bf5295acb4df8eca42a67a301ce4317c9b901560092a   licenses/BSD-3-Clause-libvorbis.txt
+beb8e42e9d6b4284e03304d05a81a0755200a965fc8d0a5e0aea1e84cf805d6e   licenses/BSL-1.0.txt
+9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74   licenses/GCC-Runtime-Exception-3.1.txt
+0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b   licenses/GPL-3.0.txt
+ea7d049c7705dc13afc202dd18e1827f3484f8212fd3fa7b82fc4a0c363432c9   licenses/LGPL-3.0.txt
+63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177   licenses/MIT-winpthread.txt
+ac13fc3d54b43674cd810ec85cf2d9e08501135634b2694ba80b1574c3baf7cd   licenses/Zlib-SDL2.txt
+18dbd37f0ab175c37877e9053ff870a7de2809a3e9b9673b2696aa5009264638   licenses/Zlib.txt

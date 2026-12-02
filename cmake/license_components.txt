@@ -1,0 +1,32 @@
+# 第三方组件许可清单（doc/distribution-spec.md §6.1 / 判据 PKG-A6 A13）
+#
+# 12 行 × 8 列，字段以 `|` 分隔，两侧空白会被裁掉。列序固定：
+#   1 组件            2 版本                  3 SPDX 标识
+#   4 许可文件列表     5 包内文件模式           6 链接方式
+#   7 进入二进制的证据  8 通知中必须出现的字符串
+#
+# 三条纪律：
+#   - 第 4 列的并集 == 包内 {LICENSE} ∪ licenses/*（A6 双向比较）。
+#   - 第 5 列的并集必须覆盖白名单里每个 .exe/.dll，且不得引用白名单外的文件（A13）。
+#     空列是合法的：Boost / zlib 只以静态库形式存在，IJG 只编进 avcodec。
+#   - 第 8 列是 THIRD-PARTY-NOTICES.txt 里对应小节标题的逐字片段（A8）。
+#
+# 为什么必须有一份独立清单、不能从包内文件反推（§6.1）：
+#   Boost 只以 8 个 .a 静态链入、zlib 1.2.11 静态编进 avcodec-58.dll、本体是 exe 本身
+#   —— 这三类在「包内文件」这一层根本看不见。
+#
+# 反例（防止审计时被误加，也防止将来悄悄复活）：g3log / g3::LogMessage 在 exe 内零命中
+#   （日志后端是 sdk/log/boost_log/）；doctest 只进测试目标。二者不随包，也在通知里显式排除。
+
+SoundBridge 本体 | 0.1.0 | MIT | LICENSE | SoundBridge.exe | 本体 | LICENSE:3（Copyright (c) 2023 weitping） | SoundBridge 本体
+Qt（Core / Gui / Widgets + 4 插件） | 5.14.2 | LGPL-3.0-or-later | licenses/LGPL-3.0.txt licenses/GPL-3.0.txt | Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll platforms/qwindows.dll styles/qwindowsvistastyle.dll imageformats/qjpeg.dll imageformats/qico.dll | 动态链接 | exe 导入表前三项 + 插件随包 | Qt 5.14.2
+FFmpeg（avcodec / avformat / avutil / swresample） | 4.4.4 | LGPL-3.0-or-later | licenses/LGPL-3.0.txt licenses/GPL-3.0.txt | avcodec-58.dll avformat-58.dll avutil-56.dll swresample-3.dll | 动态链接 | exe 直接导入 4 个库 | FFmpeg 4.4.4
+FFmpeg 内 IJG 三文件（jfdctfst / jfdctint / jidctint） | 随 4.4.4 | libjpeg | | | 编入 avcodec | configure 输出 CONFIG_FDCTDSP=1 / CONFIG_IDCTDSP=1；条款正文在本文件内联 | 独立 JPEG 小组（IJG）
+Boost | 1.81.0 | BSL-1.0 | licenses/BSL-1.0.txt | | 静态链接 | linkLibs.rsp 内 8 个 .a；exe 内 boost::log 命中 438 次 | Boost 1.81.0
+zlib | 1.2.11 | Zlib | licenses/Zlib.txt | | 静态编入 avcodec | 全包无 zlib1.dll 导入；avcodec-58.dll 内含 inflate 1.2.11 | zlib 1.2.11
+FLAC / FLAC++ | 1.4.3 | BSD-3-Clause | licenses/BSD-3-Clause-FLAC.txt | libFLAC.dll libFLAC++.dll | 动态链接 | exe 直接导入（SDK 有独立 FLAC 提取器路径） | FLAC 1.4.3
+libogg | 1.3.5 | BSD-3-Clause | licenses/BSD-3-Clause-libogg.txt | libogg.dll | 动态链接 | libvorbisfile 的传递依赖，且直接随包 | libogg 1.3.5
+libvorbis | 1.3.7 | BSD-3-Clause | licenses/BSD-3-Clause-libvorbis.txt | libvorbis.dll libvorbisfile.dll | 动态链接 | exe 直接导入 libvorbisfile | libvorbis 1.3.7
+SDL2 | 2.28.1 | Zlib | licenses/Zlib-SDL2.txt | ${SDL2_NAME} | 动态链接 | exe 直接导入（Debug 为 SDL2d.dll，Release 为 SDL2.dll） | SDL2 2.28.1
+GCC 运行时（libgcc_s_seh-1 / libstdc++-6） | 7.3.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | licenses/GPL-3.0.txt licenses/GCC-Runtime-Exception-3.1.txt | libgcc_s_seh-1.dll libstdc++-6.dll | 动态链接 | exe 直接导入 | GCC 运行时
+mingw-w64 winpthreads | mingw-w64（随 GCC 7.3.0 分发） | MIT | licenses/MIT-winpthread.txt | libwinpthread-1.dll | 动态链接 | exe 与 avutil-56.dll 均导入 | winpthreads

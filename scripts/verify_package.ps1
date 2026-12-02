@@ -112,8 +112,8 @@ function Invoke-DataChecks {
     }
 
     $sdl2 = Get-Sdl2Name $BuildType
-    $whitelist = Get-WhitelistEntries $Whitelist $BuildType
-    $binaries = $whitelist | Where-Object { $_ -match '\.(exe|dll)$' }
+    $whiteEntries = Get-WhitelistEntries $Whitelist $BuildType
+    $binaries = $whiteEntries | Where-Object { $_ -match '\.(exe|dll)$' }
 
     $covered = @()
     $licenseFiles = @()
@@ -126,10 +126,12 @@ function Invoke-DataChecks {
             $problems += "row has $($cols.Count) columns (expected 8): $row"
             continue
         }
-        foreach ($pattern in $cols[5].Split(' ')) {
+        # 列序（1 基，见 license_components.txt 表头）：4 许可文件列表 / 5 包内文件模式
+        # / 7 证据 / 8 通知必须出现的字符串。
+        foreach ($pattern in $cols[4].Split(' ')) {
             if ($pattern -ne '') { $covered += $pattern.Replace('${SDL2_NAME}', $sdl2) }
         }
-        foreach ($text in $cols[4].Split(' ')) {
+        foreach ($text in $cols[3].Split(' ')) {
             if ($text -ne '') { $licenseFiles += $text }
         }
     }
@@ -140,7 +142,7 @@ function Invoke-DataChecks {
         }
     }
     foreach ($bin in $covered) {
-        if ($bin -ne '' -and $bin -ne 'qt.conf' -and ($whitelist -notcontains $bin)) {
+        if ($bin -ne '' -and $bin -ne 'qt.conf' -and ($whiteEntries -notcontains $bin)) {
             $problems += "license table references a file not in whitelist: $bin"
         }
     }
@@ -156,9 +158,11 @@ function Invoke-DataChecks {
         }
         $hashes[$m.Groups[2].Value.Trim()] = $m.Groups[1].Value.ToLowerInvariant()
     }
+    $licenseFiles = @($licenseFiles | Sort-Object -Unique)
     foreach ($text in $licenseFiles) {
-        # LICENSE 是根文件、逐字复制、不参与 licenses/ 的哈希表（§6.2）。
-        if ($text -eq 'LICENSE') { continue }
+        # 只有 licenses/ 下的全文进哈希表；LICENSE 与 THIRD-PARTY-NOTICES.txt 是根文件，
+        # 由 A6 的集合比较覆盖（§6.2：LICENSE 逐字复制，不参与 licenses/ 哈希）。
+        if (-not $text.StartsWith('licenses/')) { continue }
         if (-not $hashes.ContainsKey($text)) {
             $problems += "license text has no checksum: $text"
         }
@@ -179,18 +183,18 @@ function Invoke-StageChecks {
         throw "stage not found: $Stage"
     }
 
-    $whitelist = Get-WhitelistEntries $Whitelist $BuildType
+    $whiteEntries = Get-WhitelistEntries $Whitelist $BuildType
     $files = Get-RelativePaths $Stage
     $all = @($files.Keys | Sort-Object)
 
     # ---- A1 白名单双向集合 ----
     $shipped = @($all | Where-Object { $_ -match '\.(exe|dll)$' -or $_ -eq 'qt.conf' })
-    $missing = @($whitelist | Where-Object { $shipped -notcontains $_ })
-    $extra = @($shipped | Where-Object { $whitelist -notcontains $_ })
+    $missing = @($whiteEntries | Where-Object { $shipped -notcontains $_ })
+    $extra = @($shipped | Where-Object { $whiteEntries -notcontains $_ })
     if ($missing.Count -gt 0 -or $extra.Count -gt 0) {
         Add-Fail 'A1' ("whitelist mismatch; missing: " + (Format-Set $missing) + "; unexpected: " + (Format-Set $extra))
     } else {
-        Add-Pass 'A1' ("$($whitelist.Count) entries, exact match")
+        Add-Pass 'A1' ("$($whiteEntries.Count) entries, exact match")
     }
 
     # ---- A2 flavor ----
@@ -278,9 +282,109 @@ function Invoke-StageChecks {
         Add-Pass 'A5' 'no audio assets, music/ holds only README.txt'
     }
 
+    # ---- A6 许可文件集合（双向）----
+    # 期望集来自 license_components.txt 第 4 列的并集；实际集是包内 LICENSE +
+    # THIRD-PARTY-NOTICES.txt + licenses/*。
+    $componentsPath = Join-Path (Split-Path -Parent $Whitelist) 'license_components.txt'
+    # THIRD-PARTY-NOTICES.txt 是「唯一人类可读入口」，它是派生文档而不是某个组件的
+    # 许可全文，因此不出现在任何一行的「许可文件列表」里；集合比较时显式补上。
+    $expectedLicenses = @('THIRD-PARTY-NOTICES.txt')
+    $noticeStrings = @()
+    $dataRows = @()
+    if (Test-Path -LiteralPath $componentsPath) {
+        $dataRows = @(Get-Content -LiteralPath $componentsPath -Encoding UTF8 |
+            Where-Object { $_.Trim() -ne '' -and -not $_.Trim().StartsWith('#') })
+        foreach ($row in $dataRows) {
+            $cols = $row.Split('|') | ForEach-Object { $_.Trim() }
+            if ($cols.Count -lt 8) { continue }
+            foreach ($text in $cols[3].Split(' ')) {
+                if ($text -ne '') { $expectedLicenses += $text }
+            }
+            if ($cols[7] -ne '') { $noticeStrings += $cols[7] }
+        }
+    }
+
+    # 同一个文本可能被多个组件引用（LGPL 被 Qt 与 FFmpeg 共用），集合比较前先去重，
+    # 否则「15 个许可文件」这类计数会把引用次数当成文件数。
+    $expectedLicenses = @($expectedLicenses | Sort-Object -Unique)
+    $actualLicenses = @($all | Where-Object { $_ -eq 'LICENSE' -or $_ -eq 'THIRD-PARTY-NOTICES.txt' -or $_.StartsWith('licenses/') })
+    if ($dataRows.Count -eq 0) {
+        Add-Fail 'A6' "license_components.txt missing or empty: $componentsPath"
+    } else {
+        $missingLicense = @($expectedLicenses | Where-Object { $actualLicenses -notcontains $_ } | Sort-Object -Unique)
+        $extraLicense = @($actualLicenses | Where-Object { $expectedLicenses -notcontains $_ })
+        if ($missingLicense.Count -gt 0 -or $extraLicense.Count -gt 0) {
+            Add-Fail 'A6' ("license set mismatch; missing: " + (Format-Set $missingLicense) + "; unexpected: " + (Format-Set $extraLicense))
+        } else {
+            Add-Pass 'A6' ("$($expectedLicenses.Count) license files, exact match with license_components.txt")
+        }
+    }
+
+    # ---- A7 licenses/* 逐文件哈希 ----
+    $checksumsPath = Join-Path (Split-Path -Parent $Whitelist) 'license_checksums.txt'
+    if (-not (Test-Path -LiteralPath $checksumsPath)) {
+        Add-Fail 'A7' "license_checksums.txt missing: $checksumsPath"
+    } else {
+        $expectedHashes = @{}
+        foreach ($line in Get-Content -LiteralPath $checksumsPath -Encoding UTF8) {
+            $t = $line.Trim()
+            if ($t -eq '' -or $t.StartsWith('#')) { continue }
+            $m = [regex]::Match($t, '^([0-9a-fA-F]{64})\s+\*?(.+)$')
+            if ($m.Success) { $expectedHashes[$m.Groups[2].Value.Trim()] = $m.Groups[1].Value.ToLowerInvariant() }
+        }
+        $hashProblems = @()
+        foreach ($key in @($actualLicenses | Where-Object { $_.StartsWith('licenses/') })) {
+            if (-not $expectedHashes.ContainsKey($key)) {
+                $hashProblems += "no checksum recorded: $key"
+                continue
+            }
+            $actualHash = (Get-FileHash -LiteralPath $files[$key].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHashes[$key]) {
+                $hashProblems += "$key sha256 mismatch (packaged $actualHash, recorded $($expectedHashes[$key]))"
+            }
+        }
+        foreach ($key in $expectedHashes.Keys) {
+            if ($actualLicenses -notcontains $key) { $hashProblems += "checksum recorded for a file not in the package: $key" }
+        }
+        if ($hashProblems.Count -gt 0) {
+            Add-Fail 'A7' ($hashProblems -join '; ')
+        } else {
+            Add-Pass 'A7' ("$($expectedHashes.Count) license texts, all hashes match")
+        }
+    }
+
+    # ---- A8 通知覆盖 12 主体且是可信纯文本 ----
+    $noticePath = Join-Path $Stage 'THIRD-PARTY-NOTICES.txt'
+    if (-not (Test-Path -LiteralPath $noticePath)) {
+        Add-Fail 'A8' 'THIRD-PARTY-NOTICES.txt missing'
+    } else {
+        $noticeBytes = [System.IO.File]::ReadAllBytes($noticePath)
+        $hasBom = ($noticeBytes.Length -ge 3 -and $noticeBytes[0] -eq 0xEF -and $noticeBytes[1] -eq 0xBB -and $noticeBytes[2] -eq 0xBF)
+        $notice = [System.Text.Encoding]::UTF8.GetString($noticeBytes)
+        $noticeProblems = @()
+        if ($hasBom) { $noticeProblems += 'file has a UTF-8 BOM (must be BOM-less)' }
+        foreach ($needle in $noticeStrings) {
+            if (-not $notice.Contains($needle)) { $noticeProblems += "subject not covered: $needle" }
+        }
+        foreach ($marker in @('TODO', 'TBD', 'XXX')) {
+            if ($notice.Contains($marker)) { $noticeProblems += "placeholder marker present: $marker" }
+        }
+        # Markdown 表格：分隔行（---|---）与以 | 开头的表格行都不允许（安装器用 ShellExec
+        # 打开本文件，渲染器不存在，表格语法只会变成噪声）。
+        $lines = $notice -split "`r?`n"
+        $markdownTable = @($lines | Where-Object { $_ -match '^\s*\|' -or $_ -match '^\s*[-:]{3,}\s*\|' })
+        if ($markdownTable.Count -gt 0) { $noticeProblems += "markdown table syntax on $($markdownTable.Count) line(s)" }
+        if ($noticeStrings.Count -ne 12) { $noticeProblems += "license_components.txt declares $($noticeStrings.Count) subjects, expected 12" }
+        if ($noticeProblems.Count -gt 0) {
+            Add-Fail 'A8' ($noticeProblems -join '; ')
+        } else {
+            Add-Pass 'A8' "$($noticeStrings.Count) subjects covered, no placeholders, plain text"
+        }
+    }
+
     # ---- A9 无未认领文件 ----
     $allowed = New-Object System.Collections.Generic.List[string]
-    foreach ($entry in $whitelist) { $allowed.Add($entry) }
+    foreach ($entry in $whiteEntries) { $allowed.Add($entry) }
     $allowed.Add('music/README.txt')
     if ($files.ContainsKey('LICENSE')) { $allowed.Add('LICENSE') }
     if ($files.ContainsKey('THIRD-PARTY-NOTICES.txt')) { $allowed.Add('THIRD-PARTY-NOTICES.txt') }
