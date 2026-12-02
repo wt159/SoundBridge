@@ -14,6 +14,7 @@
 
 #include "FakeCommandPort.hpp"
 #include "mainwindow.h"
+#include "runtimeshape.h"
 #include "TestProcess.hpp"
 
 #include "soundbridge/logging.h"
@@ -142,6 +143,30 @@ void seedIni(const QString &key, const QVariant &value)
     settings.setValue(key, value);
     settings.sync();
 }
+
+/* 形态（§4.1）：marker 在 AppUiTests.exe 旁边，与 product 侧同一判定路径。 */
+QString portableMarkerPath()
+{
+    return QCoreApplication::applicationDirPath() + "/" + sb_app::kPortableMarkerName;
+}
+
+bool seedPortableMarker()
+{
+    QFile file(portableMarkerPath());
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    file.write("portable\n");
+    return true;
+}
+
+void removePortableMarker() { QFile::remove(portableMarkerPath()); }
+
+/* 用例中途 QVERIFY 失败会提前返回，靠析构清 marker，避免污染后续用例。 */
+struct PortableMarkerGuard {
+    PortableMarkerGuard() { seedPortableMarker(); }
+    ~PortableMarkerGuard() { removePortableMarker(); }
+};
 
 int topLevelCount() { return QApplication::topLevelWidgets().size(); }
 
@@ -281,6 +306,10 @@ private slots:
     void lib9_drop_all_ignored_zero_commands();
     void lib10_root_resolution_three_levels();
     void lib11_explicit_failure_subtitle_has_no_suffix();
+
+    /* 形态区：运行期形态（便携 / 安装）的 app 侧前提（地图 #390 / 执行票 #406）。
+       不是新的 UI 判据，落的是 `PKG-M7` 的自动化半边：安装态不扫进程工作目录。 */
+    void shape1_install_state_skips_default_probe();
 
     // ---- 生命周期 ----
     void initTestCase();
@@ -2071,8 +2100,9 @@ void AppUiTests::lib10_root_resolution_three_levels()
         }
     }
 
-    /* ③ 默认探测：<exe>/music 存在则用它，且结果不落盘。 */
+    /* ③ 默认探测：仅便携态。<exe>/music 存在则用它，且结果不落盘。 */
     {
+        PortableMarkerGuard portable;
         removeIni("library/music_root");
         const bool hadExeMusic = QDir(exeRoot).exists();
         QDir().mkpath(exeRoot);
@@ -2087,8 +2117,9 @@ void AppUiTests::lib10_root_resolution_three_levels()
         }
     }
 
-    /* ④ 兜底 <exe>/../../music：存在则扫它，不存在则零命令 + Warning 日志带该路径。 */
+    /* ④ 兜底 <exe>/../../music：便携态下存在则扫它，不存在则零命令 + Warning 日志带该路径。 */
     {
+        PortableMarkerGuard portable;
         removeIni("library/music_root");
         QDir(exeRoot).removeRecursively();
         const QString fallbackRaw = QCoreApplication::applicationDirPath() + "/../../music";
@@ -2125,6 +2156,40 @@ void AppUiTests::lib11_explicit_failure_subtitle_has_no_suffix()
         soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1,
         "3 files cannot be played", QString());
     QCOMPARE(batch, QString("3 FILES CANNOT BE PLAYED"));
+}
+
+void AppUiTests::shape1_install_state_skips_default_probe()
+{
+    /* 安装态（无 marker）不做曲库默认探测（§4.4）。判据两条：
+       ① 启动期 `addMusicDirectory` 零调用；
+       ② 空根下重复触发重扫也不调用 —— 这条锁的是 `scanLibraryRoot()` 的空根守卫：
+          缺守卫时 `QDir("").absolutePath()` 会落到进程工作目录且 `exists()` 为真，
+          安装态首次启动就会去扫 cwd（PKG-M7）。
+       即便 `<exe>/music` 存在也不得被当成默认曲库：安装目录里的 music/ 是用户数据。 */
+    removePortableMarker();
+    removeIni("library/music_root");
+
+    const QString exeRoot   = QCoreApplication::applicationDirPath() + "/music";
+    const bool hadExeMusic  = QDir(exeRoot).exists();
+    QDir().mkpath(exeRoot);
+
+    FakeCommandPort fake;
+    AppUiPorts ports;   /* 不注入曲库根：走 键 > 默认探测 这条解析链 */
+    std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
+    m_lastWindow = w.get();
+
+    QCOMPARE(fake.countOf("addMusicDirectory"), 0);
+    QVERIFY(!QSettings().contains("library/music_root"));
+
+    QPushButton *rescan = btnOf(w.get(), "btn_rescan");
+    QVERIFY(rescan != nullptr);
+    QVERIFY(rescan->isEnabled());   /* 保证下面这次点击不是空转 */
+    rescan->click();
+    QCOMPARE(fake.countOf("addMusicDirectory"), 0);
+
+    if (!hadExeMusic) {
+        QDir(exeRoot).removeRecursively();
+    }
 }
 
 int main(int argc, char *argv[])

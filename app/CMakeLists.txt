@@ -23,6 +23,10 @@ set(APP_CORE_SOURCES
     popuppanel.cpp
     popuppanel.h
     res.qrc
+    # 运行期形态（便携 / 安装）判定：main.cpp 与 MainWindow 共用同一份判定，
+    # UI 测试宿主也链这份实现（doc/distribution-spec.md §4.1）。
+    runtimeshape.cpp
+    runtimeshape.h
 )
 
 set(APP_SOURCES
