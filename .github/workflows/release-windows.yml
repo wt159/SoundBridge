@@ -321,8 +321,8 @@ jobs:
               if ($msg -match '^(ci|docs|chore|test)(\(|:|!)') { continue }
               $filtered += "- $msg ($($c.sha.Substring(0,7)))"
             }
-            if ($filtered.Count -eq 0) { $changelog = "基线 ${base} 以来没有面向用户的变更。" }
-            else { $changelog = "基线 `${base}` 以来的变更：`n`n" + ($filtered -join "`n") }
+            if ($filtered.Count -eq 0) { $changelog = "基线 ``$base`` 以来没有面向用户的变更。" }
+            else { $changelog = "基线 ``$base`` 以来的变更：`n`n" + ($filtered -join "`n") }
           }
           $template = Get-Content -LiteralPath 'installer/windows/RELEASE_TEMPLATE.md' -Raw
           # 体积占位符的取值来自 Size budget 步骤写进 GITHUB_ENV 的 SIZE_*；
@@ -333,8 +333,14 @@ jobs:
             if ([string]::IsNullOrWhiteSpace($value)) { $value = 'n/a' }
             $body = $body.Replace($pair[0], $value)
           }
-          if ($body -match '\{\{[A-Z_]+\}\}') {
-            throw "unreplaced placeholder in release body: $($Matches[0])"
+          # 占位符守卫要两种形态都拦：模板用 {{X}}，而 PowerShell 字符串里写错的
+          # `${x}`（反引号转义掉 `$`）会原样进正文——2026-12-03 的 v0.1.1 草稿
+          # 就是这样漏出了「基线 ${base}」，只查 {{}} 抓不到。
+          $leftover = @()
+          if ($body -match '\{\{[A-Z_]+\}\}') { $leftover += $Matches[0] }
+          if ($body -match '\$\{[A-Za-z_]+\}') { $leftover += $Matches[0] }
+          if ($leftover.Count -gt 0) {
+            throw "unreplaced placeholder in release body: $($leftover -join ', ')"
           }
           Set-Content -LiteralPath 'package\RELEASE_BODY.md' -Value $body -Encoding utf8
 
