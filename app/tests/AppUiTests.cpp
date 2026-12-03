@@ -651,7 +651,7 @@ void AppUiTests::l3_click_current_row_issues_select_track()
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
-    QVERIFY(QMetaObject::invokeMethod(w.get(), "listWidgetCliked",
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "listItemClicked",
                                       Q_ARG(QListWidgetItem *, list->item(0))));
     QCOMPARE(fake.countOf("selectTrack"), 1);
     QCOMPARE(fake.lastArgOf("selectTrack"), QString("0"));
@@ -669,7 +669,7 @@ void AppUiTests::l4_list_click_forwards_index_without_side_effects()
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
     const int baselineTopLevel = topLevelCount();
 
-    QVERIFY(QMetaObject::invokeMethod(w.get(), "listWidgetCliked",
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "listItemClicked",
                                       Q_ARG(QListWidgetItem *, list->item(1))));
     QCOMPARE(fake.countOf("selectTrack"), 1);
     QCOMPARE(fake.lastArgOf("selectTrack"), QString("1"));

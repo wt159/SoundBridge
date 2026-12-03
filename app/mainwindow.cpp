@@ -1,13 +1,4 @@
-﻿/******************************************************************
-Copyright (c) Deng Zhimao Co., Ltd. 1990-2021. All rights reserved.
-* @projectName   14_musicplayer
-* @brief         mainwindow.cpp
-* @author        Deng Zhimao
-* @email         1252699831@qq.com
-* @net           www.openedv.com
-* @date          2021-04-20
-*******************************************************************/
-#include "mainwindow.h"
+﻿#include "mainwindow.h"
 #include "ExtractorFactory.h"
 #include "runtimeshape.h"
 #include <QApplication>
@@ -30,6 +21,14 @@ Copyright (c) Deng Zhimao Co., Ltd. 1990-2021. All rights reserved.
 namespace {
 constexpr const char *kTag = "MainWindow";
 constexpr int kRolePlaying = Qt::UserRole + 1;
+
+/* musicLayout 里有十七处间隔器，参数只有「宽 / 高 / 水平策略 / 垂直策略」四元组之差。
+   收成一个工厂函数后，调用点只剩数字与策略，排布意图比一串裸构造调用好读。 */
+QSpacerItem *layoutSpacer(int width, int height, QSizePolicy::Policy horizontal,
+                          QSizePolicy::Policy vertical)
+{
+    return new QSpacerItem(width, height, horizontal, vertical);
+}
 
 PlaybackMode sanitizePlaybackMode(int rawMode)
 {
@@ -241,7 +240,7 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
 
     /* List signals */
     connect(mListWidget, SIGNAL(itemClicked(QListWidgetItem *)), this,
-            SLOT(listWidgetCliked(QListWidgetItem *)));
+            SLOT(listItemClicked(QListWidgetItem *)));
 
     /* Slider signals */
     connect(mDurationSlider, SIGNAL(sliderReleased()), this, SLOT(durationSliderReleased()));
@@ -263,7 +262,7 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
 
 void MainWindow::musicLayout()
 {
-    QPalette pal;
+    QPalette textPalette;
 
     /* Buttons */
     for (int i = 0; i < 8; i++)
@@ -370,11 +369,11 @@ void MainWindow::musicLayout()
     mVWidget[0]->setMinimumWidth(310);
     mVWidget[0]->setMaximumWidth(310);
     mVWidget[1]->setMinimumWidth(320);
-    QSpacerItem *hSpacer0 = new QSpacerItem(70, 480, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer0 = layoutSpacer(70, 480, QSizePolicy::Minimum, QSizePolicy::Maximum);
 
-    QSpacerItem *hSpacer1 = new QSpacerItem(65, 480, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer1 = layoutSpacer(65, 480, QSizePolicy::Minimum, QSizePolicy::Maximum);
 
-    QSpacerItem *hSpacer2 = new QSpacerItem(60, 480, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer2 = layoutSpacer(60, 480, QSizePolicy::Minimum, QSizePolicy::Maximum);
 
     mHBoxLayout[0]->addSpacerItem(hSpacer0);
     mHBoxLayout[0]->addWidget(mVWidget[0]);
@@ -400,8 +399,8 @@ void MainWindow::musicLayout()
     mNowPlayingSubtitle->setMinimumSize(310, 18);
     mNowPlayingTitle->setMaximumHeight(28);
     mNowPlayingSubtitle->setMaximumHeight(18);
-    QSpacerItem *vSpacer0 = new QSpacerItem(310, 10, QSizePolicy::Minimum, QSizePolicy::Maximum);
-    QSpacerItem *vSpacer1 = new QSpacerItem(310, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *vSpacer0 = layoutSpacer(310, 10, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *vSpacer1 = layoutSpacer(310, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
     mVBoxLayout[0]->addWidget(mLabel[0]);
     mVBoxLayout[0]->addWidget(mNowPlayingSubtitle);
     mVBoxLayout[0]->addWidget(mNowPlayingTitle);
@@ -418,8 +417,8 @@ void MainWindow::musicLayout()
     for (int i = 0; i < 3; i++) {
         mPushButton[i]->setMinimumSize(80, 80);
     }
-    QSpacerItem *hSpacer3 = new QSpacerItem(40, 80, QSizePolicy::Expanding, QSizePolicy::Expanding);
-    QSpacerItem *hSpacer4 = new QSpacerItem(40, 80, QSizePolicy::Expanding, QSizePolicy::Expanding);
+    QSpacerItem *hSpacer3 = layoutSpacer(40, 80, QSizePolicy::Expanding, QSizePolicy::Expanding);
+    QSpacerItem *hSpacer4 = layoutSpacer(40, 80, QSizePolicy::Expanding, QSizePolicy::Expanding);
     mHBoxLayout[1]->addWidget(mPushButton[0]);
     mHBoxLayout[1]->addSpacerItem(hSpacer3);
     mHBoxLayout[1]->addWidget(mPushButton[1]);
@@ -430,18 +429,15 @@ void MainWindow::musicLayout()
     mHWidget[1]->setLayout(mHBoxLayout[1]);
 
     /* V1 layout */
-    QSpacerItem *vSpacer2 = new QSpacerItem(320, 40, QSizePolicy::Minimum, QSizePolicy::Maximum);
-    QSpacerItem *vSpacer3 = new QSpacerItem(320, 20, QSizePolicy::Minimum, QSizePolicy::Maximum);
-    QSpacerItem *vSpacer4 = new QSpacerItem(320, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *vSpacer2 = layoutSpacer(320, 40, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *vSpacer3 = layoutSpacer(320, 20, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *vSpacer4 = layoutSpacer(320, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
     mLabel[1]->setMinimumSize(320, 320);
-    QImage Image;
-    Image.load(":/images/cd.png");
-    QPixmap pixmap = QPixmap::fromImage(Image);
-    int with       = 320;
-    int height     = 320;
-    QPixmap fitpixmap
-        = pixmap.scaled(with, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    mLabel[1]->setPixmap(fitpixmap);
+    /* 封面按 320×320 方框拉伸：专辑图长宽比各异，统一缩放比留白边更稳。 */
+    const int coverSide = 320;
+    mLabel[1]->setPixmap(QPixmap(":/images/cd.png")
+                             .scaled(coverSide, coverSide, Qt::IgnoreAspectRatio,
+                                     Qt::SmoothTransformation));
     mLabel[1]->setAlignment(Qt::AlignCenter);
     /* 传输行容器内部为 H2(20) + 间隔 10 + H3(60) = 90；此前的 min/max 80 与内容自相
        矛盾，高度不足时先压掉 H2 的时长标签。改为 90，并让 V2 间距归零（间隔由 spacer 提供）。 */
@@ -458,7 +454,7 @@ void MainWindow::musicLayout()
     mVWidget[1]->setLayout(mVBoxLayout[1]);
 
     /* V2 layout */
-    QSpacerItem *vSpacer5 = new QSpacerItem(300, 10, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *vSpacer5 = layoutSpacer(300, 10, QSizePolicy::Minimum, QSizePolicy::Maximum);
     mHWidget[2]->setMinimumSize(320, 20);
     mHWidget[3]->setMinimumSize(320, 60);
     mVBoxLayout[2]->addWidget(mHWidget[2]);
@@ -470,9 +466,8 @@ void MainWindow::musicLayout()
     mVWidget[2]->setLayout(mVBoxLayout[2]);
 
     /* H2 layout */
-    QFont font;
-
-    font.setPixelSize(10);
+    QFont timeFont;
+    timeFont.setPixelSize(10);
 
     /* Set label text */
     mLabel[0]->setText("SoundBridge");
@@ -484,15 +479,15 @@ void MainWindow::musicLayout()
     mLabel[3]->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     mLabel[3]->setAlignment(Qt::AlignRight);
     mLabel[2]->setAlignment(Qt::AlignLeft);
-    mLabel[2]->setFont(font);
-    mLabel[3]->setFont(font);
+    mLabel[2]->setFont(timeFont);
+    mLabel[3]->setFont(timeFont);
 
-    pal.setColor(QPalette::WindowText, Qt::white);
-    mLabel[0]->setPalette(pal);
-    mLabel[2]->setPalette(pal);
-    mLabel[3]->setPalette(pal);
-    mNowPlayingTitle->setPalette(pal);
-    QPalette subPal = pal;
+    textPalette.setColor(QPalette::WindowText, Qt::white);
+    mLabel[0]->setPalette(textPalette);
+    mLabel[2]->setPalette(textPalette);
+    mLabel[3]->setPalette(textPalette);
+    mNowPlayingTitle->setPalette(textPalette);
+    QPalette subPal = textPalette;
     subPal.setColor(QPalette::WindowText, QColor(255, 255, 255, 160));
     mNowPlayingSubtitle->setPalette(subPal);
 
@@ -531,12 +526,12 @@ void MainWindow::musicLayout()
     mHWidget[2]->setLayout(mHBoxLayout[2]);
 
     /* H3 layout */
-    QSpacerItem *hSpacer5 = new QSpacerItem(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer6 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer7 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer8 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer10 = new QSpacerItem(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer9 = new QSpacerItem(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer5 = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer6 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer7 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer8 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer9 = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer10 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
 
     for (int i = 3; i < 7; i++) {
         mPushButton[i]->setMinimumSize(25, 25);
@@ -886,17 +881,17 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
     QMainWindow::keyPressEvent(event);
 }
 
-void MainWindow::listWidgetCliked(QListWidgetItem *item)
+void MainWindow::listItemClicked(QListWidgetItem *item)
 {
     const int clickedIndex = mListWidget->row(item);
     int selectedCount      = 0;
     if (mListWidget && mListWidget->selectionModel()) {
         selectedCount = mListWidget->selectionModel()->selectedIndexes().size();
     }
-    LogPrintf(LogLevel::Debug, kTag, "thread listWidgetCliked cur=%p ui=%p",
+    LogPrintf(LogLevel::Debug, kTag, "thread listItemClicked cur=%p ui=%p",
               QThread::currentThread(), qApp ? qApp->thread() : nullptr);
     LogPrintf(LogLevel::Debug, kTag,
-              "listWidgetCliked idx=%d playing=%d selectedCount=%d itemSelected=%d itemPlaying=%d",
+              "listItemClicked idx=%d playing=%d selectedCount=%d itemSelected=%d itemPlaying=%d",
               clickedIndex, m_commands->currentTrackIndex(), selectedCount,
               item ? item->isSelected() : -1, item ? item->data(kRolePlaying).toBool() : -1);
     m_commands->selectTrack(clickedIndex);
@@ -930,9 +925,9 @@ void MainWindow::scanLibraryRoot(const QString &root)
         return;
     }
     QDir dir(root);
-    QDir dirbsolutePath(dir.absolutePath());
-    if (dirbsolutePath.exists()) {
-        m_commands->addMusicDirectory(dirbsolutePath.absolutePath().toUtf8().constData());
+    QDir libraryDir(dir.absolutePath());
+    if (libraryDir.exists()) {
+        m_commands->addMusicDirectory(libraryDir.absolutePath().toUtf8().constData());
     } else {
         LogMessage(LogLevel::Warning, kTag, "dir not exist");
         LogPrintf(LogLevel::Warning, kTag, "dir is %s", root.toUtf8().constData());

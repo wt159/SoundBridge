@@ -1,14 +1,4 @@
-﻿/******************************************************************
-Copyright (c) Deng Zhimao Co., Ltd. 1990-2021. All rights reserved.
-* @projectName   14_musicplayer
-* @brief         mainwindow.h
-* @author        Deng Zhimao
-* @email         1252699831@qq.com
-* @net           www.openedv.com
-* @date          2021-04-20
-*******************************************************************/
-#ifndef MAINWINDOW_H
-#define MAINWINDOW_H
+﻿#pragma once
 #include "playercontroller.h"
 #include "popuppanel.h"
 #include "soundbridge/sdk.h"
@@ -212,7 +202,7 @@ private slots:
     void requestRescanLibrary();
 
     /* List item clicked. */
-    void listWidgetCliked(QListWidgetItem *);
+    void listItemClicked(QListWidgetItem *);
 
     /* Duration slider released. */
     void durationSliderReleased();
@@ -245,4 +235,3 @@ private slots:
     /* SDK 换曲结果到达（TC 反映，PlayerController 转发的 Qt 信号半边）：撤回。 */
     void playerTrackSwitchSettled();
 };
-#endif // MAINWINDOW_H
