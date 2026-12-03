@@ -24,6 +24,9 @@ on:
       - 'scripts/**'
       - 'sdk/**'
       - '.github/workflows/sdk-windows.yml'
+      # 改发布流水线自身也算「可能影响发布的改动」：G3 要求 tag 所在 SHA 上有本工作流的
+      # success，这类提交若不触发，紧随其后的 tag 会因「找不到运行」直接失败。
+      - '.github/workflows/release-windows.yml'
       # VERSION 直接进 exe 资源（SB_VERSION / version.rc），许可数据表进 A6/A7/A13，
       # 因此这两类改动必须触发本工作流：发布门禁 G3 判的是「tag 所在 SHA 上双平台
       # success」，而升版本的提交往往**只**动这几个文件——不在这里列出来，release
