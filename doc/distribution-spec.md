@@ -342,6 +342,21 @@ licenses/                   ← 10 份逐字全文
 - **为什么 Qt 也给**：Qt 官方口径是「即使完全未修改也必须交付完整对应源码」；动态链接只免除「应用代码开源」，不自动免除源码交付。
 - **版本漂移规则**：任一依赖升版 ⇒ 新建 `src-deps-v2` 并在 notices 改 URL；**旧 tag 永不删除**（删除即断链，等于撤销源码提供）。
 
+> **注记（2026-12-03，归档前实测）**｜第一条里的「空的 `changes.diff`」与事实不符，**以上原文不改，以本注记为准**。
+> 把 `ffmpeg-4.4.4.tar.xz` 与构建所用源码树（`sdk/3rdparty/ffmpeg-4.4.4/`）逐文件比对，7,455 个共有文件中
+> **唯一实质差异是 `ffbuild/library.mak`**（其余 7,427 个仅行尾不同，27 个逐字节相同；仓库多出的 3,792 个
+> 全是 `configure` 生成物与两个构建脚本）。差异内容：上游该文件的共享库规则走 MSVC 风格的
+> `$(SLIB_CREATE_DEF_CMD)`，本项目自 `4535043ca`（2023-04-16，「添加 ffmpeg 在 Windows 上用
+> bash.exe + mingw32 编译」）起在 `Windows_NT` 分支改用 `compat/windows/makedef` 生成 `.def`，
+> 并把 `$(SHLIBOBJS)`/`$(STLIBOBJS)` 收入静态归档——2 处 hunk、+25/−2 行、**不含 `libav*` 代码改动**。
+> 因此 `changes.diff` 非空且属**必须项**：漏掉它，「源码与所分发二进制精确对应」即为不成立。
+> 已按此归档：`src-deps-v1` 附 5 件（两份 tarball、`changes.diff`、`BUILDING.txt`、`SHA256SUMS`），
+> 补丁已在纯净解压包上验证 `patch -p1` 可干净应用并逐字节复现构建所用文件。Qt 侧无补丁，
+> 归档 tarball 的 SHA256 与 Qt 官方 `.sha256` 一致（`48b9e792…b28a`）。
+> **复核入口**：`python scripts/audit_src_deps.py --tarball <tarball> --tree <构建树> --diff-out <diff>`，
+> 它做「tarball + diff == 构建树」的闭环证明；差异分类与本次人工核查一致（27 逐字节同 / 7,427 仅行尾 /
+> 1 实质差异），产出的 diff 与本归档的 `changes.diff` 逐字节相同。依赖升版时先跑它，再建 `src-deps-v2`。
+
 ### 6.4 LGPLv3 五条落位
 
 | 条款 | 落点 |
@@ -395,6 +410,8 @@ licenses/                   ← 10 份逐字全文
 
 - **master 无分支保护**（2026-12-02 实测 `gh api .../branches/master/protection` → 404）⇒ 「双平台绿」不能靠保护隐含保证，G3 是唯一兑现处。
 - **G4 必须在 Release 配置上跑**：`assert` 被去掉、`-O2` 打开、整批 3rdparty DLL 都换了，Debug 全绿对 Release 不构成证据。已知风险：Release 配置的 15/15 **从未跑过**，首次大概率暴露真实缺陷；失败不得靠跳过用例规避。
+
+> **注记（2026-12-03）｜源码归档的公开顺序**：`G0`–`G4` 都**不检查** `src-deps-v1` 是否已公开，但包内 `THIRD-PARTY-NOTICES.txt` 把它写成固定 URL——**公开的二进制若指向一个未公开的源码标签，源码提供义务即为未履行**，且这不会被任何自动判据发现。因此发布顺序固定为：先公开 `src-deps-v1`，再公开应用版本（或同时公开）。执行现状：`src-deps-v1` 已建为**草稿**并附 5 件，`v0.1.0` 亦为草稿，两者需在同一轮人工动作里先后转公开。
 
 ### 7.5 产物命名与结构
 
