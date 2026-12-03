@@ -24,6 +24,10 @@ on:
       - 'VERSION'
       - 'THIRD-PARTY-NOTICES.txt'
       - 'licenses/**'
+      # 安装器脚本不影响 SDK 回归，但 G3 判的是「tag 所在 SHA 上双平台 success」：
+      # 只改 installer/ 的提交若一条运行都不产生，紧随其后的 tag 会因「找不到运行」
+      # 直接失败（与 VERSION 同一类陷阱，2026-12-03 修 #412 时踩到）。
+      - 'installer/**'
   pull_request:
     paths:
       - 'CMakeLists.txt'
@@ -39,6 +43,10 @@ on:
       - 'VERSION'
       - 'THIRD-PARTY-NOTICES.txt'
       - 'licenses/**'
+      # 安装器脚本不影响 SDK 回归，但 G3 判的是「tag 所在 SHA 上双平台 success」：
+      # 只改 installer/ 的提交若一条运行都不产生，紧随其后的 tag 会因「找不到运行」
+      # 直接失败（与 VERSION 同一类陷阱，2026-12-03 修 #412 时踩到）。
+      - 'installer/**'
   workflow_dispatch:
 
 concurrency:
