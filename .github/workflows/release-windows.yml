@@ -14,8 +14,9 @@ name: release-windows
 #   G3 该 SHA 上 sdk-windows + sdk-coverage 均 success（master 无分支保护，这是唯一兑现处）
 #   G4 在 build 里：Release 配置上 ctest 15/15 + PKG-A1–A11
 #
-# 只创建**草稿** Release：G1–G4 都能机器判，唯一机器判不了的是 #401 的法务闸门，
-# 因此转公开必须由人点（PKG-M8）。
+# 只创建**草稿** Release：G1–G4 都能机器判，唯一机器判不了的是「公开发布」这个决定本身，
+# 因此转公开必须由人点（PKG-M8）。其中 #401 的法务闸门已于 2026-12-03 裁定关闭，
+# 此后 PKG-M8 只剩人工确认动作。
 
 on:
   push:
@@ -417,7 +418,8 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           title="SoundBridge ${tag}"
-          # 只创建草稿：转公开前必须过 PKG-M1–M8（含 #401 法务闸门）。
+          # 只创建草稿：转公开前必须过 PKG-M1–M8。#401 法务闸门已于 2026-12-03 裁定关闭，
+          # 但「是否公开」本身仍是人工决定，脚本不代劳。
           gh release create "${tag}" \
             --draft \
             --title "${title}" \
@@ -426,7 +428,7 @@ jobs:
             dist/SoundBridge-*-win64-portable.zip \
             dist/SoundBridge-*-win64-setup.exe \
             dist/SHA256SUMS.txt
-          echo "draft release created for ${tag}; publish it only after PKG-M1..M8 (incl. #401)"
+          echo "draft release created for ${tag}; publish it only after PKG-M1..M8 (human sign-off)"
 
       - name: Dry run notice
         if: github.event_name != 'push' || github.event.inputs.dry_run == 'true'
