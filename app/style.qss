@@ -10,7 +10,6 @@ border:none;
 
 QListWidget#mListWidget::item {
 background: transparent;
-height:60;
 }
 
 QListWidget#mListWidget::item:selected {
