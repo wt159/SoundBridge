@@ -530,6 +530,32 @@ M 类逐条勾在 Release 草稿说明里，**全部勾完且 M8 通过才允许
 > 只有 `ShellExecuteEx`（即 shell 执行链）会被拦——因此判这条必须走 shell 路径，否则会得出「没有任何提示」的错误结论。
 > 至于拦截落在 AFS 还是 SmartScreen，取决于「检查应用和文件」的设置与信誉服务可达性；本机表现为 AFS，未进一步区分。
 
+> **注记（2026-12-05）｜Win11 一轮已补做，`M1`–`M7` 全过，附三项环境偏离**：环境为 **Windows 11 专业版 26H2（build 26300）**，
+> Hyper-V Gen2 虚拟机（4 vCPU / 启动内存 4 GB / 64 GB 动态 VHDX / vTPM），干净基线逐项核实：无 `C:\Qt`、`C:\Program Files\Qt`、
+> `C:\MinGW`、`msys64` 与 VS 安装目录；已安装程序中 Qt / MinGW / VC++ 可再发行包零匹配；`System32` 只有 .NET CLR 内置的
+> `vcruntime140_clr0400.dll` / `msvcp140_clr0400.dll`，`vcruntime140.dll` / `msvcp140.dll` 不存在。
+> 验收对象为 **`v0.1.1` 的发布字节**（`sha256sum -c SHA256SUMS.txt` 两件均 OK），会话是非提权过滤令牌
+> （Medium 完整性、`IsAdminRole=False`，UAC 全默认：`EnableLUA=1` / `ConsentPromptBehaviorAdmin=5`）。
+> 结果：`M1`/`M3`/`M4`/`M5`/`M6`/`M7` 通过，`M2` 按「如实记录」观察，`M8` 不重做。关键量：便携版日志首行
+> `SoundBridge 0.1.1 starting (Qt 5.14.2 runtime, Release build)`；`M3` 全程 `consent.exe` 未出现、落点
+> `%LOCALAPPDATA%\Programs\SoundBridge`、开始菜单 3 项、桌面不建、HKLM 零写入；`M4` 双向隔离（便携版前后 `HKCU` 快照
+> sha256 一致；植入冲突 ini 后安装版仍用注册表值，ini 的 mtime 与 sha256 一字未改）；`M5` 升级后设置快照 sha256
+> `860A0EFA…4A795C` 前后完全一致，运行中跑安装器弹出两段提示（「请先退出程序再继续安装（安装器不会替你结束进程…）」
+> 与「仍在运行，安装已取消」）、退出码 `2`、进程存活；`M6` 39 文件 / 72.85 MB 与 `licenses/` 全清、卸载键与开始菜单消失、
+> 设置键逐字节保留；`M7` 首启日志 scan 关键词命中 `0`、空曲库无告警。
+> **`M2` 在本机表现为「完全没有提示」**，与上一段注记的 AFS 形态不同：MotW 注入已复核（131 B、`ZoneId=3`），
+> 经 `Start-Process`（`ShellExecuteEx`）启动后 6 秒内直接进入安装向导；已采集 `EnableWebContentEvaluation=1`、Defender 全开、
+> `SmartScreenEnabled` 为空、Zone 3 的 `1806` 为空、`smartscreen.microsoft.com` 探测返回 `502`（代理网关）作为归因材料，
+> **只登记不定因**。
+> 三项环境偏离：① **26H2 的 ISO 存在介质缺陷**——El Torito UEFI 映像 `efisys.bin`（FAT12 / 1440 KB）内含 1,037,120 字节的
+> 链式 stub（与 `cdboot.efi` 同大小），它要加载的 `\efi\microsoft\boot\bootmgfw.efi` 在该 ISO 上不存在（3015 KB 的
+> `bootmgfw.efi` 被放在根目录，旁证为根目录的 `__chunk_data`），该盘在任何 UEFI 机器上都无法引导；关闭 Secure Boot 后
+> 同样失败，可排除验签；② 因此 **Secure Boot 被关闭并在验收期间保持关闭**，且 vTPM 只有宿主机侧 `Enable-VMTPM` 成功记录，
+> guest 内 `Get-Tpm` / `Win32_Tpm` 在非提权会话均「拒绝访问」，**不当作已验证**；③ **系统改用 `install.wim` + `bcdboot`
+> 部署并注入 `unattend.xml`**（跳过 OOBE、建本地管理员、开自动登录与 PSRemoting），「干净机器」由上述基线核查保证，
+> 而非由安装方式保证。三项都不改变判据对象（判的是 SoundBridge 安装包行为）与结论。明细与留证见
+> [#414](https://github.com/wt159/SoundBridge/issues/414)。
+
 ### 8.4 接入方式
 
 **不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md) 的 15 个不动）。
