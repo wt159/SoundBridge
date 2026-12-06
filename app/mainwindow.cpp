@@ -54,22 +54,25 @@ public:
         QStyleOptionViewItem opt(option);
         initStyleOption(&opt, index);
 
-        const bool isSelected = (opt.state & QStyle::State_Selected);
-        const bool isPlaying  = index.data(kRolePlaying).toBool();
+        const MainWindow::ListRowStyle row = MainWindow::listRowStyle(
+            (opt.state & QStyle::State_MouseOver) != 0, (opt.state & QStyle::State_Selected) != 0,
+            index.data(kRolePlaying).toBool());
 
         painter->save();
 
-        if (isSelected || isPlaying) {
-            if (isPlaying) {
-                const QColor bg = isSelected ? MainWindow::kPlayBgSelected : MainWindow::kPlayBg;
-                QRect bar(opt.rect.left(), opt.rect.top(), 3, opt.rect.height());
-                painter->fillRect(bar, MainWindow::kPlayBar);
-                painter->fillRect(opt.rect, bg);
-            } else {
-                painter->fillRect(opt.rect, MainWindow::kSelectBg);
-            }
+        if (row.paintBackground) {
+            painter->fillRect(opt.rect, row.background);
+        }
+        if (row.paintBar) {
+            QRect bar(opt.rect.left(), opt.rect.top(), 3, opt.rect.height());
+            painter->fillRect(bar, MainWindow::kRowPlayingBar);
+        }
+        if (row.boldText) {
+            opt.font.setBold(true);
         }
 
+        /* 文本色不承载行状态（规格 §3.2 注记）：清掉 Selected 后，qss 的
+           ::item:selected 不再参与取色——它此前从未生效，现在连语义一起去掉。 */
         opt.state           &= ~QStyle::State_Selected;
         opt.backgroundBrush  = Qt::NoBrush;
 
@@ -190,10 +193,21 @@ void MainWindow::updatePlaybackModeButton(PlaybackMode mode)
     }
 }
 
-const QColor MainWindow::kSelectBg(94, 220, 243, 48);
-const QColor MainWindow::kPlayBg(94, 220, 243, 70);
-const QColor MainWindow::kPlayBgSelected(94, 220, 243, 90);
-const QColor MainWindow::kPlayBar(94, 220, 243, 200);
+/* 两档背景 + 一条竖条（规格 §3.2 注记 / 裁决 #431）。选中与播放中共用强调档：
+   播放语义由竖条与字重承担，背景不再靠 alpha 微差区分三态。 */
+const QColor MainWindow::kRowHoverBg(255, 255, 255, 10);
+const QColor MainWindow::kRowSelectedBg(94, 220, 243, 56);
+const QColor MainWindow::kRowPlayingBar(94, 220, 243, 200);
+
+MainWindow::ListRowStyle MainWindow::listRowStyle(bool hovered, bool selected, bool playing)
+{
+    ListRowStyle row;
+    row.paintBar        = playing;
+    row.boldText        = playing;
+    row.paintBackground = playing || selected || hovered;
+    row.background      = (playing || selected) ? kRowSelectedBg : kRowHoverBg;
+    return row;
+}
 
 MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     : QMainWindow(parent)
@@ -349,16 +363,8 @@ void MainWindow::musicLayout()
         mListWidget->setTextElideMode(Qt::ElideRight);
         const int rowHeight = QFontMetrics(listFont).height() + 10;
         mListWidget->setGridSize(QSize(0, rowHeight));
-        mListWidget->setStyleSheet(
-            "QListWidget{background:transparent;border:1px solid rgba(255,255,255,32);}"
-            "QListWidget::item{border-right:none;}"
-            "QListWidget::item{padding:4px 8px;border-bottom:1px solid rgba(255,255,255,16);}"
-            "QListWidget::item:hover{background:rgba(255,255,255,8);}"
-            "QScrollBar:vertical{background:transparent;width:6px;margin:2px 2px 2px 0;}"
-            "QScrollBar::handle:vertical{background:rgba(255,255,255,60);border-radius:3px;min-"
-            "height:24px;}"
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;}"
-            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}");
+        /* 列表外观全部归 style.qss（规格 §7 更正五第 3 条）：运行期 setStyleSheet
+           一律违规，唯一的装载点是 main.cpp 的 qApp->setStyleSheet。 */
     }
 
     /* Set object names */
@@ -544,7 +550,6 @@ void MainWindow::musicLayout()
     autoSkipFont.setPixelSize(10);
     mAutoSkipCheck->setFont(autoSkipFont);
     mAutoSkipCheck->setChecked(true);
-    mAutoSkipCheck->setStyleSheet("QCheckBox{color:rgba(255,255,255,180);}");
     updatePlaybackModeButton(PlaybackMode::Sequential);
 
     mHBoxLayout[2]->addWidget(mLabel[2]);
@@ -1283,7 +1288,10 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         mListWidget->clear();
         for (int i = 0; i < viewState.playlist.size(); ++i) {
             const QString &name = viewState.playlist.at(i);
-            mListWidget->addItem(name);
+            QListWidgetItem *playlistItem = new QListWidgetItem(name, mListWidget);
+            /* 长名出口（规格 §3.1 注记）：310 px 下 ElideRight 会截断，提示文本取
+               同一条目文本原文——不改写、不带路径，不引入第二个数据来源。 */
+            playlistItem->setToolTip(name);
             LogPrintf(LogLevel::Debug, kTag, "onPlaylist: %d %s", i, name.toUtf8().constData());
         }
         mRenderedPlaylist = viewState.playlist;

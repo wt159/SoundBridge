@@ -38,10 +38,19 @@ public:
     MainWindow(const AppUiPorts &ports = AppUiPorts(), QWidget *parent = nullptr);
     ~MainWindow();
 
-    static const QColor kSelectBg;
-    static const QColor kPlayBg;
-    static const QColor kPlayBgSelected;
-    static const QColor kPlayBar;
+    /* 行状态的三元组（规格 §3.2 注记 / 裁决 #431）：hover / 选中 / 播放中各占一个通道，
+       叠加时各通道不变。委托只消费本结构，判定式集中在 listRowStyle()，供 UI-V4 直接断言。 */
+    struct ListRowStyle {
+        bool paintBackground;
+        QColor background;
+        bool paintBar;
+        bool boldText;
+    };
+    static ListRowStyle listRowStyle(bool hovered, bool selected, bool playing);
+
+    static const QColor kRowHoverBg;
+    static const QColor kRowSelectedBg;
+    static const QColor kRowPlayingBar;
 
 public slots:
     /* 渲染入口（ADR 0016 双缝之二）：由 private slots 提升为 public slots，

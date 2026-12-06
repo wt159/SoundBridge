@@ -2,25 +2,53 @@ QWidget {
 background: "#25242a"
 }
 
+/* 曲目列表三态（规格 §3.2 注记 / 裁决 #431）：背景、左侧竖条与播放行的字重由
+   MusicItemDelegate 自绘，qss 只负责文字、内边距、分隔线与滚动条。
+   此处禁止声明 color：文本色不承载任何行状态；::item:selected 的 color 在委托
+   清除 State_Selected 后从未生效，属死规则，已随之删除。
+   ::item:hover 保留空规则——它同时让 viewport 具备 hover 追踪，委托靠
+   State_MouseOver 取 hover，删掉这条规则 hover 背景会整个消失。 */
 QListWidget#mListWidget {
-color:white;
+color: white;
 font-size: 15px;
-border:none;
+border: 1px solid rgba(255,255,255,32);
+background: transparent;
 }
 
 QListWidget#mListWidget::item {
 background: transparent;
-}
-
-QListWidget#mListWidget::item:selected {
-color:#5edcf3;
-background: transparent;
+padding: 4px 8px;
+border-bottom: 1px solid rgba(255,255,255,16);
 }
 
 QListWidget#mListWidget::item:hover {
 background: transparent;
-color:#5edcf3;
-border:none;
+}
+
+QListWidget#mListWidget QScrollBar:vertical {
+background: rgba(255,255,255,14);
+width: 8px;
+margin: 2px 2px 2px 0;
+}
+
+QListWidget#mListWidget QScrollBar::handle:vertical {
+background: rgba(255,255,255,96);
+border-radius: 4px;
+min-height: 24px;
+}
+
+QListWidget#mListWidget QScrollBar::add-line:vertical,
+QListWidget#mListWidget QScrollBar::sub-line:vertical {
+height: 0px;
+}
+
+QListWidget#mListWidget QScrollBar::add-page:vertical,
+QListWidget#mListWidget QScrollBar::sub-page:vertical {
+background: transparent;
+}
+
+QCheckBox#mAutoSkipCheck {
+color: rgba(255,255,255,180);
 }
 
 QPushButton#btn_play {

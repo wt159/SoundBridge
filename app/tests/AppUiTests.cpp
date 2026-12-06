@@ -25,12 +25,14 @@
 #include <QCheckBox>
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QDirIterator>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QPainter>
 #include <QUrl>
 #include <QLabel>
 #include <QLineEdit>
@@ -228,6 +230,22 @@ QString qssText()
     return QString();
 }
 
+/* 本套件默认不装载 style.qss（生产环境由 main.cpp 装载），因此任何「样式是否生效」
+   的断言都得先自己装一次。作用域结束即复位，其它用例的基线不受影响。 */
+class StyleSheetScope {
+public:
+    explicit StyleSheetScope(const QString &qss)
+        : m_previous(qApp->styleSheet())
+    {
+        qApp->setStyleSheet(qss);
+        QTest::qWait(30);
+    }
+    ~StyleSheetScope() { qApp->setStyleSheet(m_previous); }
+
+private:
+    QString m_previous;
+};
+
 } // namespace
 
 class AppUiTests : public QObject {
@@ -283,7 +301,7 @@ private slots:
     // ---- V 区（视觉，9 条；UI-V3 永久人工，UI-V4 半自动）----
     void v1_two_columns_ordered_and_visible();
     void v2_minimum_size_scrollbar_and_bounds();
-    void v4_state_colors_pairwise_distinct();
+    void v4_state_channels_pairwise_distinct();
     void v5_every_transport_button_has_qss_icon();
     void v6_qss_selectors_stay_within_anchors();
     void v7_qrc_files_exist_on_disk();
@@ -1156,17 +1174,126 @@ void AppUiTests::v2_minimum_size_scrollbar_and_bounds()
 
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
     QVERIFY(list->verticalScrollBar()->isVisible());
+    /* 滚动条可读性（§7 更正五第 2 条）：8 px 只有在 qss 真的匹配上时才成立——
+       选择器落空会退回 Qt 默认宽度，肉眼在深色底上仍看不出「还剩多少」。 */
+    {
+        StyleSheetScope styled(qssText());
+        QCOMPARE(list->verticalScrollBar()->width(), 8);
+    }
     const QRect frame = w->rect();
     const QRect listRect(list->mapTo(w.get(), QPoint(0, 0)), list->size());
     QVERIFY(frame.contains(listRect)); /* 列表完整落在最小窗口内 */
 }
 
-void AppUiTests::v4_state_colors_pairwise_distinct()
+void AppUiTests::v4_state_channels_pairwise_distinct()
 {
-    /* 半自动口径（§9.7.2）：三种状态色两两可区分，不判「好看」。 */
-    QVERIFY(MainWindow::kSelectBg != MainWindow::kPlayBg);
-    QVERIFY(MainWindow::kPlayBg != MainWindow::kPlayBgSelected);
-    QVERIFY(MainWindow::kSelectBg != MainWindow::kPlayBgSelected);
+    /* 半自动口径（§9.7.2 注记 / §7 更正五）：判通道三元组 (背景, 竖条, 字重)，
+       不判「三种状态色两两不同」——选中与播放中共用背景是设计，不是回归。 */
+    const MainWindow::ListRowStyle none = MainWindow::listRowStyle(false, false, false);
+    const MainWindow::ListRowStyle hover = MainWindow::listRowStyle(true, false, false);
+    const MainWindow::ListRowStyle select = MainWindow::listRowStyle(false, true, false);
+    const MainWindow::ListRowStyle playing = MainWindow::listRowStyle(false, false, true);
+    const MainWindow::ListRowStyle selectPlaying = MainWindow::listRowStyle(false, true, true);
+
+    /* ① 无状态不画任何东西；hover 只动背景（不改字重、不出竖条）。 */
+    QVERIFY(!none.paintBackground);
+    QVERIFY(hover.paintBackground && !hover.paintBar && !hover.boldText);
+
+    /* ② 选中与 hover 的背景必须不同——这是两个状态唯一的分野。 */
+    QVERIFY(hover.background != select.background);
+
+    /* ③ 播放中的两项原文证据（背景变化 + 竖条）都在，字重是第三项。 */
+    QVERIFY(playing.paintBackground && playing.paintBar && playing.boldText);
+    QVERIFY(!select.paintBar && !select.boldText);
+
+    /* ④ 选中与播放中叠加：播放通道不因叠加而消失（§3.2 同处一行两种标记都要可见）。 */
+    QVERIFY(selectPlaying.paintBar && selectPlaying.boldText);
+    QVERIFY(selectPlaying.background == playing.background);
+
+    /* ⑤ 三态两两可区分：按三元组判等，任两者不得三通道全同。 */
+    auto sameTriple = [](const MainWindow::ListRowStyle &a, const MainWindow::ListRowStyle &b) {
+        return a.background == b.background && a.paintBackground == b.paintBackground
+            && a.paintBar == b.paintBar && a.boldText == b.boldText;
+    };
+    QVERIFY(!sameTriple(hover, select));
+    QVERIFY(!sameTriple(hover, playing));
+    QVERIFY(!sameTriple(select, playing));
+
+    /* ⑥ hover 与任一状态的叠加都不得退化成该状态本身之外的样子：hover+选中 = 选中，
+       hover+播放中 = 播放中（hover 只在「什么都没有」时提供反馈）。 */
+    QVERIFY(sameTriple(MainWindow::listRowStyle(true, true, false), select));
+    QVERIFY(sameTriple(MainWindow::listRowStyle(true, false, true), playing));
+
+    /* ---- 渲染实证：直接调委托绘制同一行，三态在像素上两两不同 ----
+       不走真实光标：本环境（锁屏会话）无法注入鼠标，`QTest::mouseMove` 也不产生
+       `State_MouseOver`（2026-12-06 归因实验：连 `::item:hover` 背景都不上色）。
+       因此把状态注入 `QStyleOptionViewItem` 后调 `itemDelegate()->paint()`——
+       委托的判定式与生产完全同一条路径，只是状态来源不同。 */
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    fake.state.playlist.clear();
+    fake.state.playlist << "Track" << "Track" << "Track"; /* 同文本，排除字串差异干扰取色 */
+    fake.state.currentTrackIndex = 0;                     /* 第 0 行 = 播放中 */
+    inject(w.get(), &fake);
+    w->resize(1200, 720);
+    w->show();
+    QTest::qWait(80);
+
+    StyleSheetScope styled(qssText());
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(list != nullptr);
+
+    QFont rowFont = list->font();
+    rowFont.setPixelSize(16);
+    rowFont.setWeight(QFont::Medium);
+
+    auto paintRow = [&](int rowIndex, QStyle::State extra) {
+        QPixmap canvas(list->viewport()->size());
+        canvas.fill(QColor(37, 36, 42)); /* qss 的 QWidget 底色，委托直接叠在其上 */
+        QPainter painter(&canvas);
+        QStyleOptionViewItem opt;
+        opt.initFrom(list);
+        opt.rect  = list->visualItemRect(list->item(rowIndex));
+        opt.font  = rowFont;
+        opt.state = QStyle::State_Enabled | extra;
+        list->itemDelegate()->paint(&painter, opt, list->model()->index(rowIndex, 0));
+        painter.end();
+        return canvas.toImage();
+    };
+
+    auto bgPoint = [&](int rowIndex) {
+        const QRect r = list->visualItemRect(list->item(rowIndex));
+        return QPoint(r.right() - 8, r.center().y()); /* 行右侧空白，避开文字 */
+    };
+    auto bgOf = [](const QImage &img, const QPoint &pt) { return img.pixelColor(pt); };
+
+    const QImage plainImg   = paintRow(1, QStyle::State_None);
+    const QImage hoverImg   = paintRow(1, QStyle::State_MouseOver);
+    const QImage selectImg  = paintRow(1, QStyle::State_Selected);
+    const QImage playingImg = paintRow(0, QStyle::State_None);
+
+    const QColor plainPixel   = bgOf(plainImg, bgPoint(1));
+    const QColor hoverPixel   = bgOf(hoverImg, bgPoint(1));
+    const QColor selectPixel  = bgOf(selectImg, bgPoint(1));
+    QVERIFY2(hoverPixel != plainPixel, "hover 未改变背景");
+    QVERIFY2(selectPixel != plainPixel, "选中未改变背景");
+    QVERIFY2(selectPixel != hoverPixel, "选中与 hover 背景相同");
+
+    /* 灰度化后仍需可辨（§3.2 注记：不靠「色相差异」单独成立）。 */
+    QVERIFY2(hoverPixel.lightness() != plainPixel.lightness(), "hover 与常态明度相同");
+    QVERIFY2(selectPixel.lightness() != hoverPixel.lightness(), "选中与 hover 明度相同");
+
+    /* 播放行：强调背景 + 左侧竖条。竖条与**同一行**的背景比，才判得出它在不在。 */
+    const QRect playRect = list->visualItemRect(list->item(0));
+    const QPoint barPoint(playRect.left() + 1, playRect.center().y());
+    /* 竖条要跟**同一行**的背景比：跟常态行比会被「播放行背景已变」这条通过，判不出竖条在不在。 */
+    QVERIFY2(playingImg.pixelColor(barPoint) != bgOf(playingImg, bgPoint(0)), "播放行竖条未出现");
+    QVERIFY2(bgOf(playingImg, bgPoint(0)) != plainPixel, "播放行背景未变化");
+
+    /* 字重是播放中的第三项证据，但不在此判：离屏平台（CI 与 ctest 都用
+       QT_QPA_PLATFORM=offscreen）的字体引擎不合成粗体，着墨像素数与常规字重相同——
+       2026-12-06 实测该判据会假红。字重由 ① 的 boldText 断言覆盖，渲染效果归目视。 */
 }
 
 void AppUiTests::v5_every_transport_button_has_qss_icon()
@@ -1214,6 +1341,23 @@ void AppUiTests::v6_qss_selectors_stay_within_anchors()
     for (const QString &anchor : kAnchors) {
         QVERIFY2(w->findChild<QObject *>(anchor.toUtf8().constData()) != nullptr,
                  qPrintable(QString("anchor missing in window: %1").arg(anchor)));
+    }
+
+    /* ⑥ 样式来源唯一（§7 更正五第 3 条）：除 main.cpp 的装载点外，app 层不得出现
+       运行期 setStyleSheet——它绕过 qss，选择器约束与锚点扫描都管不到。 */
+    QDirIterator sources(QString(SB_APP_SOURCE_DIR), {"*.cpp", "*.h"}, QDir::Files);
+    while (sources.hasNext()) {
+        const QString path = sources.next();
+        if (path.endsWith("/main.cpp")) {
+            continue; /* 唯一合法装载点：qApp->setStyleSheet(styleSheet)。 */
+        }
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString text = QString::fromUtf8(file.readAll());
+        /* 判「调用」而不是「出现该词」：注释里提到 setStyleSheet 不违规（规格 §7
+           更正五写的就是 `setStyleSheet(` 这个调用形态）。 */
+        QVERIFY2(!text.contains("setStyleSheet("),
+                 qPrintable(QString("runtime setStyleSheet in %1").arg(path)));
     }
 }
 
