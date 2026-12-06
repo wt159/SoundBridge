@@ -1,6 +1,6 @@
 // AppUiTests —— app 层 UI 判据自动化（地图 #248 / 执行票 #257）。
 //
-// 判据真源：doc/app-ui-spec.md §9.7.2（在册 91 条：自动 80 / 半自动 8 / 人工 3）。
+// 判据真源：doc/app-ui-spec.md §9.7.2（在册 92 条：自动 81 / 半自动 8 / 人工 3）。
 // 本文件按判据编号命名用例；`UI-VOL1` / `UI-VOL2` 由既有 MusicPlayerVolume +
 // PcmGain 单测承担，本目标不重复（§9.7.2）；永久人工三条（UI-E2 呈现半边 /
 // UI-V3 / UI-P4）不写用例（§9.7.5）。
@@ -283,6 +283,7 @@ private slots:
     void s8_empty_list_defaults();
     void s9_switching_subtitle_hysteresis_and_settle();
     void s10_switching_subtitle_cleared_by_empty_and_error();
+    void s11_position_frames_only_advance_position();
 
     // ---- L 区（列表，7 条，含半自动 UI-L6）----
     void l1_list_rows_match_injected_playlist();
@@ -664,6 +665,72 @@ void AppUiTests::s10_switching_subtitle_cleared_by_empty_and_error()
     fake.emitError(static_cast<int>(soundbridge::ErrorCode::FileOpenFailed), "open failed", 0,
                    "a.wav", "trace-x", true);
     QCOMPARE(subtitle->text(), QString("FILE CANNOT BE OPENED - SKIPPED"));
+}
+
+// UI-S11（#439）：位置帧只推行位置。裁决#439 裁定「保持单帧」依赖的不变量是
+// 「位置帧不重建列表、不改身份」——单帧发布之所以不必拆窄信号，正因为每帧成本
+// 与列表规模无关（§2.4 注记的实测表）。这里用 1000 曲把「规模」这一维拉满，
+// 连续位置帧之后列表实例、行标记、选中、标题与 subtitle 必须原样。
+void AppUiTests::s11_position_frames_only_advance_position()
+{
+    FakeCommandPort fake;
+    for (int i = 0; i < 1000; ++i) {
+        fake.state.playlist << QString("Track %1").arg(i);
+        fake.state.trackIds << QString("id-%1").arg(i);
+    }
+    fake.state.currentTrackIndex = 0;
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
+    fake.state.durationMs        = 300000;
+    fake.state.formattedDuration = "05:00";
+    fake.state.positionMs        = 0;
+    fake.state.formattedPosition = "00:00";
+    fake.state.subtitle          = "NOW PLAYING";
+
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    inject(w.get(), &fake); // 首帧：列表在这一帧建成
+
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->count(), 1000);
+
+    QListWidgetItem *firstItem = list->item(0);
+    QVERIFY(firstItem != nullptr);
+    /* 「未重建」的观测面：重建会丢掉测试写入的自定义角色标记。实例地址可能被
+       分配器复用，故指针只作辅证，标记才是主证。 */
+    const int kProbeRole = Qt::UserRole + 600;
+    firstItem->setData(kProbeRole, QStringLiteral("probe"));
+
+    QLabel *titleLabel    = w->findChild<QLabel *>("mNowPlayingTitle");
+    QLabel *subtitleLabel = w->findChild<QLabel *>("mNowPlayingSubtitle");
+    QLabel *positionLabel = w->findChild<QLabel *>("mPositionLabel");
+    QSlider *slider       = w->findChild<QSlider *>("mDurationSlider");
+    QVERIFY(titleLabel != nullptr && subtitleLabel != nullptr);
+    QVERIFY(positionLabel != nullptr && slider != nullptr);
+    const QString titleBefore    = titleLabel->text();
+    const QString subtitleBefore = subtitleLabel->text();
+    QCOMPARE(list->currentRow(), 0);
+    QCOMPARE(list->item(0)->data(kPlayingRole).toBool(), true);
+
+    /* 身份不变、只推进位置的连续帧。 */
+    for (int second = 1; second <= 50; ++second) {
+        fake.state.positionMs        = qulonglong(second) * 1000;
+        fake.state.formattedPosition = QString("00:%1").arg(second, 2, 10, QChar('0'));
+        inject(w.get(), &fake);
+    }
+
+    /* 位置半边：跟随。 */
+    QCOMPARE(positionLabel->text(), QString("00:50"));
+    QCOMPARE(slider->value(), 50);
+
+    /* 身份与列表半边：原样。 */
+    QCOMPARE(titleLabel->text(), titleBefore);
+    QCOMPARE(subtitleLabel->text(), subtitleBefore);
+    QCOMPARE(list->count(), 1000);
+    QCOMPARE(list->item(0)->data(kProbeRole).toString(), QStringLiteral("probe"));
+    QCOMPARE(list->item(0), firstItem);
+    QCOMPARE(list->currentRow(), 0);
+    QCOMPARE(list->item(0)->data(kPlayingRole).toBool(), true);
 }
 
 // ============ L 区 ============
