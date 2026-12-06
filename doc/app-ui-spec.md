@@ -69,6 +69,11 @@
 | `btn_addFiles` | `QPushButton` | 新增 | 菜单项「打开文件」（§8.10） |
 | `btn_addDir` | `QPushButton` | 新增 | 菜单项「设为曲库文件夹」（§8.10） |
 | `btn_rescan` | `QPushButton` | 新增 | 菜单项「重扫曲库」（§8.10） |
+| `btn_addUrl` | `QPushButton` | 新增 | 菜单项「打开 URL」（§8.11） |
+| `mUrlPopup` | `QWidget`（`Qt::Popup`） | 新增 | URL 输入浮层容器（§8.11） |
+| `mUrlEdit` | `QLineEdit` | 新增 | URL 文本输入框（§8.11） |
+| `btn_urlConfirm` | `QPushButton` | 新增 | URL 浮层的确认按钮（§8.11） |
+| `btn_urlCancel` | `QPushButton` | 新增 | URL 浮层的取消按钮（§8.11） |
 
 **注（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`btn_favorite` / `btn_menu` / `btn_volume` 三行的「角色」列保留时点原文（占位），现行角色以 §8.4–§8.6 为准；`mListMask` 行随死代码删除作废，见 §7 更正四。
 
@@ -82,6 +87,7 @@
 - **解锁控件文案（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`Volume: <n>%`（`<n>` 为 0–100 的十进制、无前导零）、`Volume: muted`、`MUTE`（`btn_mute` 文本）、`Favorite` / `Favorited`（`btn_favorite` 提示）、`Playlist`（`btn_menu` 提示）。`Not implemented` 不再是任何控件的提示文案。
 - **列表编辑文案（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：`CLEAR`（`btn_clear` 文本）、`CANCEL`（`btn_cancelClear` 文本）、`Clear all <n> tracks?`（`mPanelConfirm` 的提示，`<n>` 为剩余条数的十进制、无前导零，与 `Volume: <n>%` 同一格式约定）、`CLEAR`（`btn_confirmClear` 文本，与触发按钮同名，不引入第二套词汇）。`Delete` 键不设控件文案——键盘手势没有控件，且不为列表行增加装饰（§8.6「不显示序号、时长、收藏标记、失败标记」同精神）。
 - **曲库入口文案（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`Add music`（`btn_add` 文本与提示）、`Open files`（`btn_addFiles` 文本）、`Set library folder`（`btn_addDir` 文本）、`Rescan library`（`btn_rescan` 文本）。四条均为按钮/菜单项文本，无前缀、无标点。剔除汇总文案 `N FILES IGNORED - UNSUPPORTED FORMAT` 属 subtitle 档，逐字定义见 §5.2 注记（`N` 为十进制、无前导零）。
+- **网络音频源入口文案（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：`Open URL`（`btn_addUrl` 文本，与 `Open files` 同一句式）、`OPEN`（`btn_urlConfirm` 文本）、`CANCEL`（`btn_urlCancel` 文本）。后两条取**已在大写动作词表内**的 `OPEN` / `CANCEL`（`CANCEL` 与 `btn_cancelClear` 同词同写法），不引入第二套大小写词汇。`mUrlEdit` 的占位提示不属锁定文案。
 
 ### 1.5 新增控件流程
 
@@ -303,6 +309,17 @@
 
 1. **规则 3 的判别键 = `path`**：原句「`trackIndex < 0` 且 `detail` 非空」只对应**批量扫描汇总**（`path` 为空）。显式命令失败（如 `addTrack` 单文件加入失败）是 `trackIndex < 0` 且 **`path` 非空**，其 `detail` 是内部英文术语，**不得外显**：按上表六条之一显示基础文案，**不拼** ` - SKIPPED` / ` - STOPPED`（未发生播放跳过/停止），**不拼** ` AT mm:ss`（`PositionMs` 属当前播放曲目，与本次失败无关）。`path` 为空时规则 3 逐字不变。
 2. **剔除汇总档（新增）**：拖放单文件预过滤剔除时显示 `N FILES IGNORED - UNSUPPORTED FORMAT`（`N` 为被剔除文件数的十进制、无前导零）。该档只在**有剔除**时出现；全部剔除时同样显示且**零命令下发**（§8.10）。与错误码基础文案互斥，不与 ` - SKIPPED` / ` AT mm:ss` 组合。
+
+**注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：新增两条 **UI 侧拒绝档**（不是错误码档，也不来自 SDK 回调），只在 `btn_addUrl` 提交预检拒绝时使用（§8.11）：
+
+| 触发 | 文案（逐字） |
+|---|---|
+| 输入不以 `http://` 开头（含 `https://`、裸域名、`file://`） | `ONLY HTTP:// URLS ARE SUPPORTED` |
+| 路径剥 `?#` 后以 `.mpd` 结尾（大小写不敏感） | `DASH IS NOT SUPPORTED` |
+
+1. 两条与上表六条基础文案、剔除汇总档**互斥**；不与 ` - SKIPPED` / ` AT mm:ss` 组合。
+2. 显示机制与剔除档相同：写 `mNowPlayingSubtitle`，保留到下一次显式用户命令或新错误（与上一段注记第 2 点的剔除档同款生命周期）。
+3. 两条只在**预检**出现；下发后的网络失败仍走上表 `FileOpenFailed` 基础文案（`path` 非空 ⇒ 无后缀），不复用这两条。
 
 ### 5.3 保留
 
@@ -534,6 +551,8 @@
 
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：本节原「两个浮层」现为**三个**——新增 `mAddPopup`（添加音乐菜单，§8.10），与另两个共用同一底座与同一套关闭/定位规则，不构成第二套浮层机制。菜单浮层的尺寸按内容自适应（`sizeHint()` + 内边距），本文不锁定具体像素。
 
+**注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：浮层再增一个——`mUrlPopup`（URL 输入，§8.11），现为**四个**。底座、定位、关闭与焦点规则全部沿用；尺寸按内容自适应（`QLineEdit` + 两个按钮），不锁定具体像素。**ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) 不修订、不新豁免**：文本输入没有「系统能力不可自绘」这个豁免理由。
+
 ### 8.8 判据
 
 | 编号 | 输入/前置 | 期望 | 类 |
@@ -655,6 +674,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 文件 + 目录混合 | **先文件后目录**：先逐个 `addTrack`，再逐个 `addMusicDirectory` |
 | 非 `file://` URL、其它 MIME | 拒绝（`dragEnterEvent` 即 `ignore()`） |
 
+**注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：上表「非 `file://` URL、其它 MIME」一行的口径被本注记覆盖——`http://`（路径剥 `?#` 后不以 `.mpd` 结尾，大小写不敏感，与 `UrlSource::isMpdExtensionUrl` 同源）自本日起放行，按「瞬态加入」逐个下发 `addTrack`，**顺序追加在全部文件与全部目录之后**；`https://`、`.mpd` 与其它 scheme 仍**整批拒绝**（`dragEnterEvent` 即 `ignore()`，同批本地文件也一并不下发）。判定只认 `mimeData->hasUrls()`，不解析 `text/plain` 里的裸 URL。原行保留作时点记录，冲突以本注记为准。判据 `UI-LIB16` / `UI-LIB17`（§9.7.2）。
+
 - **分派依据 = UI 线程单层 `QFileInfo` 判断**（`isFile` / `isDir`）。UI 线程**只做单层 stat**，不递归遍历、不读文件内容——ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md) 的「UI 线程零文件系统访问」指扫描遍历，单次 stat 不违背。
 - **预过滤只作用于拖放的单个文件**：大小写不敏感匹配注册扩展名；不匹配者剔除并计数，subtitle 显示 `N FILES IGNORED - UNSUPPORTED FORMAT`（§5.2）。**全部剔除 ⇒ 零命令** + 同档文案；部分剔除 ⇒ 正常下发其余 + 同档文案。目录内容**不预筛**（不遍历即无从预筛），由 SDK 扫描白名单负责。
 - **接受态反馈 = 系统光标**（`acceptProposedAction()`），不做自绘高亮/边框；拒绝态 `ignore()`，系统显示禁止光标；无进行中指示（扫描结果增量入列即唯一可见性）。
@@ -676,6 +697,51 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **判据**：`UI-LIB1`–`UI-LIB11`，分级与判别式见 §9.7.2；A 类静态核对见 `UI-A14`–`UI-A18`。
 
 **注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：本节「曲库根」一层的**默认探测只属便携态**——安装态无默认探测（空根 ⇒ 不扫描、不告警）。形态判定与落点定义唯一在 [`distribution-spec.md`](distribution-spec.md) §4。本节其余承诺（两层模型、入口三项、打开文件的瞬态语义、换根/重扫的链式执行、拖放、测试接缝、五条已知代价）在两种形态下完全相同，不因形态分支。
+
+### 8.11 打开 URL（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）
+
+网络音频源的 app 侧入口。**SDK 侧能力早已存在**（`HttpSource` / `UrlSource` / `HlsExtractor`，分派见 `sdk/MusicPlayList.cpp`），本节只定义入口、校验与呈现；`https://` / TLS 与 DASH 不在本节范围内。
+
+#### 入口
+
+`mAddPopup` 增**第四项** `btn_addUrl`（文本 `Open URL`，恒 `enabled`）→ 打开 `mUrlPopup`（`PopupPanel` 底座，锚 `btn_add`），内含 `mUrlEdit`（`QLineEdit`）+ `btn_urlConfirm`（`OPEN`）+ `btn_urlCancel`（`CANCEL`）。
+
+- §8.10 的三项语义一字不动；三项 + 一项共四条，菜单尺寸随内容自适应。
+- **不新增注入缝**：`AppUiPorts` 保持四字段。`mUrlEdit` 是非模态控件，判据可 `findChild` + `setText` + 点按钮直接驱动；选择器缝的存在理由是 native `QFileDialog` 在 offscreen 下不可驱动，URL 输入无此问题。
+- 每次打开浮层**清空输入**并让 `mUrlEdit` 持焦点。
+
+#### 提交与校验
+
+提交入口 = 点 `OPEN` 或 `mUrlEdit` 回车（`returnPressed`）。提交时先**剥首尾空白**，再按下表判定：
+
+| 输入 | 处置 | subtitle 文案（§5.2 增补的两条 UI 侧拒绝档） |
+|---|---|---|
+| 空 / 全空白 | 零命令，等同 `CANCEL` | 无 |
+| 不以 `http://` 开头（含 `https://`、裸域名、`file://`） | 零命令 | `ONLY HTTP:// URLS ARE SUPPORTED` |
+| 路径剥 `?#` 后以 `.mpd` 结尾（大小写不敏感） | 零命令 | `DASH IS NOT SUPPORTED` |
+| 其它 `http://` | `addTrack(url)` **恰一次** | 无 |
+
+- **三种终态都关闭浮层**：成功、预检拒绝、取消（`CANCEL` / Esc）。浮层是一次性命令面，不是表单；subtitle 在锚点上方，浮层开着时文案可能被遮挡。
+- Esc 在 `mUrlEdit` 持焦点时同样关闭并丢弃输入（实现可用事件过滤器，不得换底座）。
+- 成功路径**不自动播放**、不改根、不持久化、不去重（沿用 §8.10「打开文件」一节的瞬态语义与「重复路径不去重」口径）。
+- 下发后的失败走 SDK `onError` → §5.2 基础文案（`path` 非空 ⇒ 无后缀），**不**复用上面两条预检文案。
+
+#### 能力边界与呈现
+
+- 只接受 `http://`：`https://` 在本构建**不可用**（`CONFIG_OPENSSL 0` + `CONFIG_GNUTLS 0`），UI 只提示不降级；`.mpd` 属 P4（`CONFIG_DASH_DEMUXER 0`）。
+- 下发后的网络失败（`404` / DNS / 服务端忽略 `Range`）在 UI 侧**不可分**：`HttpSource` 只有 `OK` / `NO_INIT` 两个状态，统一落 `FILE CANNOT BE OPENED`。
+- 列表与正在播放区标题 = URL **尾段文件名**（`parseFileName` 剥 `?#` 后取最后一段），不显示 host 或完整 URL；`artist` / `album` 恒空（全局现状，非 URL 特有）。
+- LIVE（`durationMs == 0`）沿用既有呈现：滑杆 `maximum == 0` 不可拖、时长 `00:00`、状态 `NOW PLAYING`。**不新增徽标、走马灯或 `LIVE` 文案**。
+
+#### 已知代价（明确接受）
+
+1. 预检拒绝后输入不保留（换取「一次提交一个终态」）。
+2. `http://` 之后的失败只能显示 `FILE CANNOT BE OPENED`（失败面不可分）。
+3. 不做扩展名白名单：`http://x/a.txt` 会下发后由 SDK 拒绝（`FORMAT NOT SUPPORTED`）。
+4. 同一 URL 可入列多次（与 §8.10「重复路径不去重」同口径）。
+5. 拖放侧无「部分接受」：混入一个 `https://` 会让同批本地文件一起被拒（§8.10 拖放表下的 2026-12-06 注记）。
+
+**判据**：`UI-LIB12`–`UI-LIB15`（§9.7.2）；拖放两条 `UI-LIB16` / `UI-LIB17` 挂 §8.10 注记；人工冒烟步骤 26–27（§9.3）。
 
 ## 9. 判据与验收
 
@@ -751,6 +817,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 23 | 点 `Add music` → `Set library folder` 选另一目录 | 播放停止；列表经空帧后出现该目录内容；重启后自动扫该目录 | `UI-LIB5`、`UI-LIB10` |
 | 24 | 在曲库目录外新增一个音频文件，再点 `Rescan library` | 列表清空后重新出现该目录内容，新文件在列 | `UI-LIB5` |
 | 25 | 从资源管理器拖入 1 个文件 + 1 个目录；再拖入一个 `.txt` | 文件与目录内容先后出现（**先文件后目录**）；`.txt` 被剔除并显示 `1 FILES IGNORED - UNSUPPORTED FORMAT` | `UI-LIB7`、`UI-LIB8`、`UI-LIB9` |
+| 26 | 点 `Add music` → `Open URL`，粘贴 `https://example.com/a.mp3` 后 `OPEN` | 浮层关闭；subtitle 为 `ONLY HTTP:// URLS ARE SUPPORTED`；列表不变 | `UI-LIB14` |
+| 27 | 粘贴一个可播的 `http://` 直链后 `OPEN` | 列表 +1（行文本为 URL 尾段名）；可播放；LIVE 源时进度条不可拖、时长为 `00:00` | `UI-LIB13`（自动半边）+ 人工 |
 
 **注（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285)）**：步骤 21 为本图新增，是「切换中」呈现的人工观察项（自动判据已覆盖迟滞与撤回逻辑，本步骤只观察常态路径不闪烁）。慢盘路径（`SWITCHING` 实际出现）不在本机可验，属「待验证」，验证环境 = 真机网盘 / 机械盘（见 #290 的判据落点）。
 
@@ -761,6 +829,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注记（2026-11-21，[#228](https://github.com/wt159/SoundBridge/issues/228) 落地）**：步骤 11 的期望「`960×540` 记录裁切现状（已知缺口 #228，不计入通过）」在缺口关闭后改为「`960×540` 与 `1200×720` 两档均无裁切」。行内文字保留时点原样，实际执行按本注记。
 
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：步骤 22–25 为本图新增。步骤 23 的「重启后自动扫该目录」是人工半边，自动半边（根解析三级）由 `UI-LIB10` 承担。
+
+**注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：步骤 26–27 为本图新增。步骤 27 的「可播放 / LIVE 呈现」是人工半边（真实公网，**不进 CI 门禁**），自动半边（URL 原样下发、恰一次命令）由 `UI-LIB13` 承担。
 
 ### 9.4 取证
 
@@ -835,6 +905,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 > **注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`AppUiPorts` 再增一个**选择器注入**字段（文件/目录选择结果的提供者；为空 ⇒ 生产路径弹 `QFileDialog`），实为**四字段**。注入形状与既有两缝同构，不新增构造参数；`soundbridge::Player` 公开面与 `SOUNDBRIDGE_ABI_VERSION` 仍不动。
 
+> **注记（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：URL 输入（§8.11）**不新增注入缝**——`AppUiPorts` 保持**四字段**、注入缝保持**三条**。理由：`mUrlEdit` 是非模态控件，判据可 `findChild` + `setText` + 点按钮直接驱动；选择器缝的存在理由是 native `QFileDialog` 在 offscreen 下不可驱动，URL 输入没有这个问题。ADR [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 不追加注记。
+
 ### 9.7.2 判据分级（在册 57 条）
 
 分级三档：**自动**（进程内机器判定）、**半自动**（需 dummy 音频、真实临时文件或日志捕获，但判定值仍是机器可读）、**人工**（人眼 / 人耳，或平台限制）。
@@ -862,6 +934,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | M | `UI-M1`–`UI-M5` | 自动 | `btn_menu->isEnabled()` 两态、面板条目数与加粗字重、点第 3 行 → `selectTrack(2)` + 面板关闭 + 主列表同步、`next` 后高亮行在视口内 |
 | D | `UI-D1`–`UI-D8` | 自动 | `keyClick(Key_Delete)` → `removeTrack(row)` 一次 / 零次；面板内删后 `isVisible()` 仍为真；`CLEAR` → 确认条可见且零命令；`CANCEL` → 复位且零命令；确认 → `clearPlaylist()` 一次且面板关闭；空列表 ⇒ `btn_menu` 禁用且面板不可停留；删后 `currentRow == min(p, n-1)` |
 | LIB | `UI-LIB1`–`UI-LIB11` | 自动 10 / 半自动 1 | `btn_add` 恒可用、三项菜单可见；选择器注入 → `FakeCommandPort` 记录 `addTrack` 顺序与次数；取消/空返回零命令；空列表首条 → `currentRow == 0` 且选中；选目录 → `clearPlaylist` 先于 `addMusicDirectory`（空帧后）且写键；列表空时选目录 → 无 `clearPlaylist`；合成 `QDropEvent` → 先 `addTrack` 后 `addMusicDirectory`；剔除档文案 `N FILES IGNORED - UNSUPPORTED FORMAT`；全剔除 → 零命令；启动根解析三级（真实临时目录两态 + 预置 ini + 日志）；显式失败 → 基础文案无后缀 |
+| LIB | `UI-LIB12`–`UI-LIB17` | 自动 6 | 菜单四项可见、点 `Open URL` → `mUrlPopup` 可见且 `mUrlEdit` 空并持焦点；`setText` + `OPEN` → `addTrack` 恰一次且参数逐字（含 query）、浮层关闭；预检表驱动（`https://` / `.MPD` / 空白）→ 零命令 + 对应文案或零变化；`CANCEL` / Esc（含 `mUrlEdit` 持焦点）→ 零命令；合成 `QDropEvent` 混合批 → 文件 → 目录 → URL；混入 `https://` 或 `.mpd` → `dragEnter` 拒且零命令 |
 
 合计：自动 50 条、半自动 4 条、人工 3 条（`UI-E2` 计入「自动（文案）+ 人工（呈现）」，只在其人工半边计数）。
 
@@ -872,6 +945,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注记（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285) / 执行票 [#289](https://github.com/wt159/SoundBridge/issues/289)）**：上表新增 `S` 区 `UI-S9`–`UI-S10` 两行，全部为自动分级。在册总数 **65 → 67**，自动 **58 → 60**，半自动 4、人工 3 不变（合计行与标题计数保留时点原文）。判据落在既有 `sdk_app_ui_tests`，不新增 ctest 目标；不新增锚点（复用 `mNowPlayingSubtitle`）。
 
 **注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：上表新增 `LIB` 区 11 条，在册总数 **67 → 78**，自动 **60 → 70**，半自动 **4 → 5**，人工 3 不变（合计行与标题计数保留时点原文）。`UI-LIB10`（启动根解析三级）为半自动：需真实临时目录两态 + 预置 ini + 日志捕获。全部落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md) 的一次性例外已用掉）；新增锚点 5 个（§1.3）。
+
+**注记（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：上表新增 `LIB` 区 6 条（`UI-LIB12`–`UI-LIB17`），在册总数 **78 → 84**，自动 **70 → 76**，半自动 5、人工 3 不变（合计行与标题计数保留时点原文）。6 条全为自动分级，落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**、不改 `TIMEOUT`；新增锚点 5 个（§1.3），`AppUiTests.cpp` 的 `kAnchors` 常量必须同步追加（实现期项）。
 
 ### 9.7.3 环境与隔离
 
@@ -971,6 +1046,13 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 4. **另有一道图外闸门**：[#401](https://github.com/wt159/SoundBridge/issues/401)（`app/mainwindow.{h,cpp}` 的第三方 `All rights reserved` 头）关闭前禁止创建任何公开 Release。它不属于本规格的条款，但它是发布的前置。
 5. 其余条目（SDK 公开契约、视觉重设计、快捷键与 Tab 顺序、列表搜索/排序/重排、元数据编辑、封面、多语言、空状态引导、关于对话框）一律不动。
 
+**注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：本图对上列条目的解除是**定向**的，其余一字不动——
+
+1. **「网络音频源（URL）的 app 侧入口」已转正**，范围见 §8.11 与 §8.10 拖放注记。依据是 [`network-audio-source-spec.md`](network-audio-source-spec.md) §1 界外中的「app UI 实现」一条——该图（[#118](https://github.com/wt159/SoundBridge/issues/118)）只做到 SDK 数据源层，app 侧入口由本图承接。
+2. **仍在界外**：`https://` / TLS（构建无 OpenSSL/GnuTLS）、DASH（P4）、直播视觉指示（徽标 / 动画）、ABR 多码率、流内元数据（`StreamTitle`）、URL 的收藏与持久化、公网 URL 进 CI 门禁或产品默认列表。
+3. **「SDK 公开契约」本图零改动**：`SOUNDBRIDGE_ABI_VERSION` 保持 2，`PlayerCommandPort` 保持 20 个方法（URL 与本地文件共用 `addTrack`），`AppUiPorts` 保持四字段。
+4. 其余条目（视觉重设计、快捷键、搜索/排序/重排、元数据编辑、封面、多语言、空状态引导）一律不动。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。
@@ -990,3 +1072,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 - 2026-11-30（地图 [#374](https://github.com/wt159/SoundBridge/issues/374) 收口）：曲库入口与文件接入。§1.3 增 5 个锚点（`btn_add` / `mAddPopup` / `btn_addFiles` / `btn_addDir` / `btn_rescan`）；§1.4 增四条入口文案；§3.5 增两层来源注记；§5.2 增「显式失败 vs 批量汇总」判别键与剔除汇总档；§6.1 增 `library/music_root` 行与写入档位注记；§6.3 启动顺序第 4 步注记；§8.7 浮层数注记；新增 §8.10（两层模型 / 入口 / 打开文件 / 换根与重扫 / 拖放 / 测试接缝 / 已知代价）；§9.1 增 `LIB` 区，§9.2 增 `UI-A14`–`UI-A18` 与 `UI-A13` 收窄注记，§9.3 增步骤 22–25，§9.7.1 端口 19 → 20 与 `AppUiPorts` 四字段注记，§9.7.2 增 `LIB` 行与计数注记（67 → 78，自动 60 → 70），§9.7.5 增对话框呈现人工项，§10 增定向解除注记。ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) / [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 各追加注记。本图零代码。
 - 2026-12-02（地图 [#390](https://github.com/wt159/SoundBridge/issues/390) 收口）：Windows 分发契约另立 [`distribution-spec.md`](distribution-spec.md)。本文文首加一行增补，§6.1 / §6.3 / §8.10 / §9.2 各追加指针注记（便携态 ini、安装态不探测、日志兜底、`UI-A14` 收窄），§10 追加定向解除注记。**既有行一字未改，在册判据总数不变，零代码**。ADR [0023](../docs/adr/0023-version-source-and-tag-mirror.md) / [0024](../docs/adr/0024-distribution-shape-and-runtime-state.md) 同批落地。
+- 2026-12-06（地图 [#417](https://github.com/wt159/SoundBridge/issues/417) 收口）：app 侧网络音频源入口。§1.3 增 5 个锚点（`btn_addUrl` / `mUrlPopup` / `mUrlEdit` / `btn_urlConfirm` / `btn_urlCancel`）；§1.4 增网络音频源入口文案（`Open URL` / `OPEN` / `CANCEL`）；§5.2 增两条 UI 侧拒绝档；§8.7 浮层数注记（三 → 四）；§8.10 拖放表下增时点注记（`http://` 放行，`https://` / `.mpd` 仍整批拒绝）；新增 §8.11（入口 / 提交与校验 / 能力边界与呈现 / 已知代价 / 判据）；§9.3 增步骤 26–27；§9.7.1 增「不新增注入缝」注记；§9.7.2 增 `LIB` 行与计数注记（78 → 84，自动 70 → 76）；§10 增定向解除注记。ADR 无新增、无修订（ADR 0015 不豁免、ADR 0016 不改）。**既有行一字未改，零代码**，执行走图外票。
