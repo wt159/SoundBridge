@@ -132,15 +132,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_player.ps1
 本机安全策略禁止 `Add-Type`，PowerShell 侧的 UIAutomation 不可用，这个脚本是替代品：
 
 ```bash
-python scripts/ui.py shot  --window SoundBridge --out shot.png   # 截图，被遮挡也能截
-python scripts/ui.py map   --window SoundBridge --step 10        # 亮度字符图，用来量控件坐标
+python scripts/ui.py shot  --window SoundBridge --out shot.png   # 截图（已裁到客户区），被遮挡也能截
+python scripts/ui.py map   --window SoundBridge --step 10        # 亮度字符图，刻度即 --client 坐标
 python scripts/ui.py where --window SoundBridge                  # 窗口矩形 / 客户区原点
+python scripts/ui.py where --pid 1234                            # 同上，并列出同进程的其它顶层窗口
 python scripts/ui.py click --window SoundBridge --client 220,649 --dry-run
+python scripts/ui.py click --hwnd 0x130C4C --client 100,110       # 操作浮层：只能用句柄定位
 ```
 
 `--client X,Y` 是**客户区坐标**（不含标题栏与边框），与 Qt 控件 `geometry()` 同一套；
 工具自己加客户区原点做换算，窗口被拖动也不受影响。`--dry-run` 只打印命中窗口，不动作。
 不知坐标时先跑 `map`，按字符图读像素位置 —— 注意别拿缩放的预览图量，会偏。
+
+`shot` / `map` 默认裁到客户区，图上的数字可以直接填进 `--client`；要连标题栏一起看加
+`--full-window`（此时会打印客户区在图内的偏移）。浮层（`Qt::Popup`：添加菜单、音量/播放
+列表浮层、URL 输入框）与主窗口同进程同名，`--window` / `--pid` 只会选到主窗口，操作浮层
+必须用 `--hwnd`，句柄从 `where --pid` 的「同级窗口」列表里取。按 `--client` 点击时，
+工具会先用 `WindowFromPoint` 比对落点，被别的窗口盖住就打印警告。
 
 ### Portable 运行（推荐）
 
