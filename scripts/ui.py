@@ -20,9 +20,9 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
   --hwnd 0x1A2B3C4         直接指定窗口句柄（十进制也接受）；优先级最高
 
   浮层（`Qt::Popup`：添加菜单、音量/播放列表浮层、URL 输入框）与主窗口**同进程、
-  同标题**（实测 title 都是 `SoundBridge`），而 `--window` / `--pid` 会按面积取最大，
-  因此永远解析到主窗口；真正无标题的阴影层连候选都进不去。要操作浮层必须用
-  `--hwnd`，句柄从 `where --pid <pid>` 的「同级窗口」列表里取。
+  同标题**（实测 title 都是 `SoundBridge`）。`--pid` 取面积最大者、`--window` 在标题
+  评分相同时再比面积，两者因此都落到主窗口；真正无标题的阴影层连候选都进不去。
+  要操作浮层必须用 `--hwnd`，句柄从 `where --pid <pid>` 的「同级窗口」列表里取。
 
 典型用法
 --------
@@ -56,8 +56,8 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
   点击「没反应」时按顺序排除，不要跳步：
     1. 坐标是否真的落在控件上。`map` 的字符图是逐像素量的，可信；`shot` 出的 PNG
        也是原始尺寸，但若被看图工具缩放显示，目视读数会偏几十到上百像素。
-    2. 该点最上层窗口是不是目标 —— `where X Y` 直接回答；真点击前工具也会自动比对，
-       被遮挡时打印警告。
+    2. 该点最上层窗口是不是目标 —— `where X Y` 直接回答；按 `--client` 点击时工具也会
+       自动比对，被遮挡就打印警告（绝对坐标的目标本就取自该点，无需比对）。
     3. 前两步都对仍无效，再考虑换投递通道。
   `--post` 把鼠标消息直接投给窗口，坐标取自消息 `lParam`，**与真实光标位置无关**
   （2026-12-06 实测：光标钉在窗口外，投递到按钮仍能弹出菜单）。因此它解决的是
@@ -65,7 +65,8 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
 
 退出码
 ------
-  0 成功 / 2 参数错误 / 3 找不到窗口 / 4 截图失败 / 5 坐标落在客户区之外
+  0 成功 / 2 参数错误 / 3 找不到窗口或句柄无效 / 4 截图或窗口几何查询失败 /
+  5 坐标落在客户区之外
 """
 
 import argparse
@@ -274,6 +275,11 @@ def parse_hwnd(text):
         raise argparse.ArgumentTypeError("hwnd 需要 0x1A2B3C4 或十进制整数：%r" % text)
 
 
+def has_target(args):
+    """是否给了任一寻址参数。新增寻址方式只需改这里，避免四处判定各漏一处。"""
+    return args.hwnd is not None or args.pid is not None or bool(args.window)
+
+
 def resolve_target(args):
     """按 --hwnd / --pid / --window 定位窗口，--hwnd 优先。
 
@@ -407,8 +413,6 @@ def crop_to_client(hwnd, width, height, rgb):
     """把整窗截图裁到客户区，让图内坐标与 `--client` 用同一套坐标系。"""
     dx, dy = client_offset(hwnd)
     _, _, cw, ch = client_rect(hwnd)
-    if dx == 0 and dy == 0 and cw == width and ch == height:
-        return width, height, rgb
     if dx < 0 or dy < 0:
         raise UiError("客户区原点落在窗口外：offset=(%d,%d)" % (dx, dy), 4)
     cw = min(cw, width - dx)
@@ -457,7 +461,7 @@ def write_png(path, width, height, rgb):
 
 def cmd_shot(args):
     if args.all:
-        if args.hwnd is not None or args.window or args.pid is not None:
+        if has_target(args):
             raise UiError("--all 截整个主屏，不能与 --hwnd / --window / --pid 同时用", 2)
         width, height, rgb, via = capture_screen()
     else:
@@ -545,7 +549,7 @@ def cmd_where(args):
         root = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
         print("(%d,%d) -> %s" % (x, y, describe(root)))
 
-    if args.window or args.pid is not None or args.hwnd is not None:
+    if has_target(args):
         hwnd = resolve_target(args)
         print("目标窗口: %s" % describe(hwnd))
         if args.hwnd is None and args.pid is not None:
@@ -562,7 +566,7 @@ def cmd_where(args):
 
 def cmd_click(args):
     if args.client:
-        if not (args.window or args.pid is not None or args.hwnd is not None):
+        if not has_target(args):
             raise UiError("--client 需要配合 --window / --pid / --hwnd 使用", 2)
         if len(args.client) != 2:
             raise UiError("--client 需要 X,Y", 2)
