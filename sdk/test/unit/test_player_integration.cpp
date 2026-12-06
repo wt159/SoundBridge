@@ -1004,7 +1004,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         }
 
         // 2026-12-06（裁决 #430）：parseFileName 已认 native '\'，MusicIndex.name 不再带
-        // 目录前缀，且保留扩展名（形如 "song.flac"）。按后缀认文件仍然最稳，不改。
+        // 目录前缀，且保留扩展名（形如 "good.wav"）。下面的后缀匹配因此必须含扩展名。
         int goodIndex = -1;
         int badIndex  = -1;
         {
@@ -1012,9 +1012,12 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             for (std::map<int, std::string>::const_iterator it = listener.music_list.begin();
                  it != listener.music_list.end(); ++it) {
                 const std::string &name = it->second;
-                if (name.size() >= 4 && name.compare(name.size() - 4, 4, "good") == 0)
+                // #430：name 为基名 + 扩展名（"good.wav"），后缀须含扩展名才命中。
+                // 2026-12-06 CI 抓到：仍按 "good" / "bad" 匹配会认不出 ⇒ 用例在 CI
+                // 以 skip 结束（CI 禁 skip），本地却只是被跳过而看着是绿的。
+                if (name.size() >= 8 && name.compare(name.size() - 8, 8, "good.wav") == 0)
                     goodIndex = it->first;
-                if (name.size() >= 3 && name.compare(name.size() - 3, 3, "bad") == 0)
+                if (name.size() >= 7 && name.compare(name.size() - 7, 7, "bad.wav") == 0)
                     badIndex = it->first;
             }
         }
