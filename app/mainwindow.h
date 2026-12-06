@@ -21,6 +21,8 @@
 #include <memory>
 using namespace soundbridge;
 
+class LyricsView;
+
 /* Media information struct. */
 struct MediaObjectInfo {
     /* Stores the song file name. */
@@ -99,11 +101,16 @@ private:
     /* Horizontal containers. */
     QWidget *mHWidget[4];
 
-    /* Label text. */
+    /* Label text. 下标 1 曾承载封面图，随歌词占位（§8.12 / #438）作废并置空。 */
     QLabel *mLabel[4];
     QLabel *mNowPlayingTitle;
     QLabel *mNowPlayingSubtitle;
     QCheckBox *mAutoSkipCheck;
+
+    /* 歌词区（§8.12）：占原封面位，三态自绘。`mLyricsTrackId` 是已加载歌词对应的
+       身份键（空 = 未加载 / 无曲目），切歌判定与收藏共用同一条 `TrackInfo::id`。 */
+    LyricsView *mLyricsView = nullptr;
+    QString mLyricsTrackId;
 
     /* 浮层（ADR 0015）。mListMask 已删除。 */
     VolumePopup *mVolumePopup;
@@ -184,6 +191,10 @@ protected:
     /* 「切换中」守卫（#289）：四个切歌命令槽的公共启动点 / 撤回公共尾部。 */
     void beginSwitchGuard();
     void clearSwitchGuard();
+
+    /* 歌词跟随（§8.12）：身份键变化即「清空 + 重载」，位置只改当前行。
+       两步在同一次渲染内完成，不产生中间空白帧。 */
+    void updateLyrics(const QString &trackId, qulonglong positionMs);
 
 protected:
 private slots:

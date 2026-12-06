@@ -1,12 +1,15 @@
 ﻿#include "mainwindow.h"
 #include "ExtractorFactory.h"
 #include "UrlSource.h"
+#include "lyrics.h"
+#include "lyricsview.h"
 #include "runtimeshape.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfoList>
 #include <QGuiApplication>
@@ -310,9 +313,11 @@ void MainWindow::musicLayout()
     for (int i = 0; i < 8; i++)
         mPushButton[i] = new QPushButton();
 
-    /* Labels */
+    /* Labels：下标 1 曾是封面图（`:/images/cd.png`），随歌词占位（§7 更正六 /
+       §8.12）作废。显式置空而不是缩小数组：其余三处的下标保持原值，读者不必
+       重新记一遍映射。 */
     for (int i = 0; i < 4; i++)
-        mLabel[i] = new QLabel();
+        mLabel[i] = (i == 1) ? nullptr : new QLabel();
     mNowPlayingTitle    = new QLabel();
     mNowPlayingSubtitle = new QLabel();
     mNowPlayingTitle->setObjectName("mNowPlayingTitle");
@@ -466,19 +471,18 @@ void MainWindow::musicLayout()
     QSpacerItem *vSpacer2 = layoutSpacer(320, 40, QSizePolicy::Minimum, QSizePolicy::Maximum);
     QSpacerItem *vSpacer3 = layoutSpacer(320, 20, QSizePolicy::Minimum, QSizePolicy::Maximum);
     QSpacerItem *vSpacer4 = layoutSpacer(320, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
-    mLabel[1]->setMinimumSize(320, 320);
-    /* 封面按 320×320 方框拉伸：专辑图长宽比各异，统一缩放比留白边更稳。 */
-    const int coverSide = 320;
-    mLabel[1]->setPixmap(QPixmap(":/images/cd.png")
-                             .scaled(coverSide, coverSide, Qt::IgnoreAspectRatio,
-                                     Qt::SmoothTransformation));
-    mLabel[1]->setAlignment(Qt::AlignCenter);
+    /* 歌词区（§8.12）：占原封面位的 320×320 方框，几何与让位前一致——右栏高度
+       需求不变，§7 更正六的 `UI-V2` 口径才继续成立。 */
+    mLyricsView = new LyricsView();
+    mLyricsView->setObjectName("mLyricsView");
+    mLyricsView->setMinimumSize(320, 320);
+    mLyricsView->setEmpty();
     /* 传输行容器内部为 H2(20) + 间隔 10 + H3(60) = 90；此前的 min/max 80 与内容自相
        矛盾，高度不足时先压掉 H2 的时长标签。改为 90，并让 V2 间距归零（间隔由 spacer 提供）。 */
     mVWidget[2]->setMinimumSize(320, 90);
     mVWidget[2]->setMaximumHeight(90);
     mVBoxLayout[1]->addSpacerItem(vSpacer2);
-    mVBoxLayout[1]->addWidget(mLabel[1]);
+    mVBoxLayout[1]->addWidget(mLyricsView);
     mVBoxLayout[1]->addSpacerItem(vSpacer3);
     mVBoxLayout[1]->addWidget(mDurationSlider);
     mVBoxLayout[1]->addWidget(mVWidget[2]);
@@ -1267,6 +1271,10 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         LogPrintf(LogLevel::Debug, kTag, "track key=%s index=%d", key.constData(), index);
     }
 
+    /* 歌词跟随（§8.12）：身份键与位置都取自本帧状态——不新开位置通道，
+       `positionMs` 仍是唯一时间源（ADR 0012 单向口径）。 */
+    updateLyrics(mCurrentTrackId, viewState.positionMs);
+
     /* 列表为空时面板没有内容可显示，按钮直接禁用（§8.6）。 */
     if (mPushButton[5] != nullptr) {
         mPushButton[5]->setEnabled(!viewState.playlist.isEmpty());
@@ -1373,6 +1381,58 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         mDurationSlider->setValue(positionMs / 1000);
     }
     mLabel[2]->setText(viewState.formattedPosition);
+}
+
+/* 歌词跟随（§8.12）。身份键变化才读盘：位置帧只推当前行，不重复枚举目录。
+   切歌时的「清空 + 重载」都在本函数内完成，调用点在渲染尾部，故列表标记与歌词
+   同帧更新，不出现「先空白再出词」的中间帧。 */
+void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs)
+{
+    if (mLyricsView == nullptr) {
+        return;
+    }
+
+    if (trackId != mLyricsTrackId) {
+        mLyricsTrackId = trackId;
+        if (trackId.isEmpty()) {
+            /* 无当前曲目：沉默口径，不显示占位文案（§8.12 / §2.5）。 */
+            mLyricsView->setEmpty();
+            return;
+        }
+
+        const QString path = locateLrcFile(trackId);
+        QString content;
+        if (!path.isEmpty()) {
+            QFile file(path);
+            if (file.open(QIODevice::ReadOnly)) {
+                content = QString::fromUtf8(file.readAll());
+                /* 剥 BOM：LRC 编辑器常写 UTF-8 BOM，留着会让首个 `[` 前多一个字符，
+                   第一行时间标签静默失配。 */
+                if (content.startsWith(QChar(0xFEFF))) {
+                    content.remove(0, 1);
+                }
+            } else {
+                LogPrintf(LogLevel::Warning, kTag, "lyrics open failed path=%s",
+                          path.toUtf8().constData());
+            }
+        }
+
+        const Lyrics lyrics = parseLrc(content);
+        if (lyrics.isEmpty()) {
+            /* 定位失败 / 打不开 / 空文件 / 零可读行统一落「无歌词」：错误只说这一件事，
+               不弹窗、不区分原因（§8.12）。 */
+            mLyricsView->setNoLyrics();
+            LogPrintf(LogLevel::Debug, kTag, "lyrics none key=%s path=%s",
+                      trackId.toUtf8().constData(), path.toUtf8().constData());
+        } else {
+            mLyricsView->setLyrics(lyrics);
+            LogPrintf(LogLevel::Debug, kTag, "lyrics loaded lines=%d timed=%d path=%s",
+                      lyrics.lines.size(), lyrics.timed ? 1 : 0,
+                      path.toUtf8().constData());
+        }
+    }
+
+    mLyricsView->setPositionMs(positionMs);
 }
 
 QString MainWindow::buildErrorMessageBoxText(int codeValue, const QString &detail, int trackIndex,

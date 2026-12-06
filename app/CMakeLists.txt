@@ -15,6 +15,10 @@ add_definitions(-DQT_MESSAGELOGCONTEXT) # Qt消息日志打开
 # ADR 0017（地图 #248 / 执行票 #257）：app 层生产源（不含 main.cpp）编进
 # app_core STATIC，SoundBridge.exe 与 UI 测试宿主共用一份编译产物、一份 moc。
 set(APP_CORE_SOURCES
+    lyrics.cpp
+    lyrics.h
+    lyricsview.cpp
+    lyricsview.h
     mainwindow.cpp
     mainwindow.h
     playercontroller.cpp
