@@ -74,6 +74,7 @@
 | `mUrlEdit` | `QLineEdit` | 新增 | URL 文本输入框（§8.11） |
 | `btn_urlConfirm` | `QPushButton` | 新增 | URL 浮层的确认按钮（§8.11） |
 | `btn_urlCancel` | `QPushButton` | 新增 | URL 浮层的取消按钮（§8.11） |
+| `mLyricsView` | `QWidget` 子类（`LyricsView`，自绘） | 新增 | 歌词区，占原封面位（§8.12） |
 
 **注（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`btn_favorite` / `btn_menu` / `btn_volume` 三行的「角色」列保留时点原文（占位），现行角色以 §8.4–§8.6 为准；`mListMask` 行随死代码删除作废，见 §7 更正四。
 
@@ -87,6 +88,7 @@
 - **解锁控件文案（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`Volume: <n>%`（`<n>` 为 0–100 的十进制、无前导零）、`Volume: muted`、`MUTE`（`btn_mute` 文本）、`Favorite` / `Favorited`（`btn_favorite` 提示）、`Playlist`（`btn_menu` 提示）。`Not implemented` 不再是任何控件的提示文案。
 - **列表编辑文案（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：`CLEAR`（`btn_clear` 文本）、`CANCEL`（`btn_cancelClear` 文本）、`Clear all <n> tracks?`（`mPanelConfirm` 的提示，`<n>` 为剩余条数的十进制、无前导零，与 `Volume: <n>%` 同一格式约定）、`CLEAR`（`btn_confirmClear` 文本，与触发按钮同名，不引入第二套词汇）。`Delete` 键不设控件文案——键盘手势没有控件，且不为列表行增加装饰（§8.6「不显示序号、时长、收藏标记、失败标记」同精神）。
 - **曲库入口文案（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`Add music`（`btn_add` 文本与提示）、`Open files`（`btn_addFiles` 文本）、`Set library folder`（`btn_addDir` 文本）、`Rescan library`（`btn_rescan` 文本）。四条均为按钮/菜单项文本，无前缀、无标点。剔除汇总文案 `N FILES IGNORED - UNSUPPORTED FORMAT` 属 subtitle 档，逐字定义见 §5.2 注记（`N` 为十进制、无前导零）。
+- **歌词文案（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：`NO LYRICS`（`mLyricsView` 在「有当前曲目但无可读歌词」档的占位，全大写、无标点，与 `IDLE` / `NOW PLAYING` / `SWITCHING` 同一大小写档）。无当前曲目时**不显示任何文案**，对齐 §2.5 的沉默口径。歌词正文与行文本逐字来自 `.lrc` 文件，属用户数据，不属锁定文案。
 - **网络音频源入口文案（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：`Open URL`（`btn_addUrl` 文本，与 `Open files` 同一句式）、`OPEN`（`btn_urlConfirm` 文本）、`CANCEL`（`btn_urlCancel` 文本）。后两条取**已在大写动作词表内**的 `OPEN` / `CANCEL`（`CANCEL` 与 `btn_cancelClear` 同词同写法），不引入第二套大小写词汇。`mUrlEdit` 的占位提示不属锁定文案。
 
 ### 1.5 新增控件流程
@@ -489,6 +491,11 @@
 2. `UI-V2` 的滚动条半边（「列表出现滚动条」）口径不变。滚动条由 6 px 加宽至 8 px、handle 不透明度上调并给槽加底色——这只会让「有滚动条」更容易判，不会把「有」判成「无」。
 3. `UI-V6`：选择器约束的适用范围由「`style.qss`」扩为「**全部样式来源**」。`QWidget::setStyleSheet()` 的运行期调用一律视为 `UI-V6` 不满足；唯一允许的样式装载点是 `app/main.cpp` 中 `qApp->setStyleSheet()` 读取 qrc 内 `style.qss` 的那一处。核对方式 A：全仓库 `setStyleSheet(` 只允许出现在该装载点。并回 qss 时选择器由类型选择器升为 ID 选择器（`QListWidget::item` → `QListWidget#mListWidget::item`），因控件级样式表整体删除，不存在特异性竞争；`padding` / `border-bottom` 是否仍生效须以截图核对，不靠推导。
 
+**更正六（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：`UI-V1` 右栏的首项由「封面」改为「歌词」；上表单元格保留时点原文、「判定方法」与双栏顺序判据不变。
+
+1. 右栏自上而下改为「歌词区（`mLyricsView`，占原 320×320 封面方框）/ 进度 / 时间 / 次级控制」。左栏一字不动，两栏宽度与 `UI-V2` 的最小尺寸口径（960×540）也不动——歌词区沿用封面位的既有几何，不新增高度需求。
+2. 原「封面」不是独立控件：它是 `mLabel[1]` 上的一张固定 qrc 图（`:/images/cd.png`），没有锚点、没有判据。它不再显示，资源文件保留在 qrc 内（`UI-V7` 逐条核对 `qrc` 中每个 `<file>` 在磁盘存在，与是否被引用无关）。删除资源本身不在本图范围内。
+
 ## 8. 占位控件与转正控件
 
 > **读法（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：本节原题「占位控件」。三个占位控件转正后，§8.1–§8.3 只对**将来**新增的占位控件有效（`UI-H1..H3` 已退役，保留时点原文），§8.4–§8.8 是转正后的可见语义与判据。当前占位清单为空。
@@ -768,6 +775,53 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **判据**：`UI-LIB12`–`UI-LIB15`（§9.7.2）；拖放两条 `UI-LIB16` / `UI-LIB17` 挂 §8.10 注记；人工冒烟步骤 26–27（§9.3）。
 
+### 8.12 歌词显示（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）
+
+本地 `.lrc` 的只读展示。**歌词此前是未登记能力，不是被否决的能力**：全仓库自有代码对歌词零命中（逐格式取证的时点快照见 [`docs/research/lyrics-and-position-channel-facts.md`](../docs/research/lyrics-and-position-channel-facts.md) §1），本节登记「同目录 `.lrc`」这一条路径。
+
+#### 数据来源：只认 `.lrc`，零 SDK 改动
+
+- 定位依据是 `TrackInfo::id`（ADR [0014](../docs/adr/0014-track-identity-and-favorites-ownership.md)）：归一化**绝对路径**（词法归一、分隔符统一 `/`、Windows 上大小写折叠）。app 侧由 `trackIds[i]` 反推目录，不新增 SDK 字段、不改 `PlayerCallbacks`、`SOUNDBRIDGE_ABI_VERSION` 保持 2。
+- **必须目录枚举而非拼路径**：`id` 已丢原始大小写（实测 `d:/workspace/soundbridge/music/…` vs 磁盘 `D:\workspace\SoundBridge\music\…`），故取 `id` 的目录段 → 枚举该目录 → **忽略大小写**匹配基名。基名 = `id` 的文件名去掉最后一个扩展名。
+- **接受两种变体**：`<基名>.lrc` 与 `<基名>.<lang>.lrc`（如 `song.zh.lrc`）。同目录同时存在时**精确匹配优先**；其余 `.lrc`（基名不同）一律不采。
+- **网络曲目无歌词**：`id` 以 `http://` / `https://` 开头，或没有目录段（非磁盘绝对路径）⇒ 不定位、不读盘。
+- 编码按 UTF-8 读取，剥 BOM。读失败（不存在 / 打不开 / 空文件 / 零可读行）统一落「无歌词」，**不弹窗、不报错、不做二次尝试**，只记一条日志。
+
+#### 解析口径（`parseLrc`，纯函数）
+
+| 形态 | 处置 |
+|---|---|
+| `[mm:ss]`、`[mm:ss.x]`、`[mm:ss.xx]`、`[mm:ss.xxx]`、`[mm:ss:xx]` | 时间标签。小数段按「秒的小数部分」解释并右补零到 3 位（`.5` = `.50` = `.500` = 500 ms） |
+| 一行多个时间标签 | 展开为多行，文本相同、时间各一 |
+| `[offset:+/-ms]` | 全文件生效，换算为 `max(0, 标签时间 - offset)`。可为正可为负，标签可出现在任意行 |
+| 乱序 | 按时间**稳定**升序排列 |
+| `[ti:]` / `[ar:]` / `[al:]` / `[by:]` / `[re:]` / `[ve:]` / `[length:]` 及任何非时间方括号组 | 该**整行**忽略（歌词行以 `[` 开头却含不可解析的组 ⇒ 视为元数据或畸形行，不猜） |
+| 无任何时间标签的行 | 仅当全文件**都没有**时间标签时，作为纯文本歌词逐行保留（`timed == false`，无高亮）；有标签的文件里出现的裸文本行一律丢弃 |
+| CRLF / 单独 LF / 单独 CR | 同一套换行切分 |
+
+#### 呈现与状态
+
+`mLyricsView`（`LyricsView`，`QWidget` 子类自绘）占原封面位，**不改双栏结构与宽度**（§7 更正六）。
+
+| 档 | 触发 | 呈现 |
+|---|---|---|
+| `Empty` | 无当前曲目（列表空或 `currentTrackIndex < 0`） | 空白。不显示占位文案，对齐 §2.5 的沉默口径 |
+| `NoLyrics` | 有当前曲目，但定位/读取/解析任一步落空 | 居中 `NO LYRICS`（§1.4） |
+| `Lines` | 有可读歌词 | 单行呈现、超宽 `ElideRight`；当前行加粗并取强调色，其余行取次要色 |
+
+- **当前行 = 最后一个 `timeMs <= positionMs` 的行**；首行之前返回 `-1`（前奏无高亮）。当前行垂直居中，上下按可见行数均分，**不做滚动条**、不接管键盘、不可选中、不响应鼠标——只读单向。
+- **切歌即清空并重载**，两步在同一次渲染内完成（与列表标记同帧），不出现「先空白再出词」的中间帧。
+- 位置唯一来源是 `PlayerViewState::positionMs`（ADR [0012](../docs/adr/0012-app-ui-contract.md) 单向口径）。本版**不新增位置通道**；高频刷新是否换窄信号由地图另一 frontier（[#439](https://github.com/wt159/SoundBridge/issues/439)）裁决。
+- 文本不落 qss：颜色与字重是**行状态**（当前行 / 其余行）、由控件常量给出，与 §7 更正五第 3 条「样式收敛到 qss」不冲突——该条约束的是选择器来源，本控件不注册选择器。
+
+#### 不做
+
+内嵌 tag（`USLT` / `LYRICS` / `©lyr` / `APEv2 Lyrics`，五类容器各需新增读取代码）、网络歌词（§11 界外 HTTPS）、逐字 karaoke 对齐、歌词编辑与偏移快捷键、多语言 `tr()`、封面加载（原封面位已让出，`:/images/cd.png` 保留但不再显示）。
+
+#### 判据
+
+`UI-LYR1`–`UI-LYR7`（§9.7.2）。人工冒烟：真实曲库放一首带 `.lrc` 的曲目，目视当前行随时间推进、长句右端省略、切歌整块换词。
+
 ## 9. 判据与验收
 
 ### 9.1 编号与两类判据
@@ -776,6 +830,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - **新增区（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`F`（收藏）、`M`（播放列表面板）、`VOL`（音量）。`VOL` 是三字母区，编号写作 `UI-VOL1` 不带连字符，以免与视觉区的 `UI-V1` 混淆。`H` 区自本日起无在册判据（占位清单为空），编号保留不复用。
 - **新增区（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：`D`（删除 / 编辑），编号 `UI-D1` 起。不并入 `M` 区——该区判据多数作用于**主列表**，并入「播放列表面板」区会误导读者。
 - **新增区（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`LIB`（曲库入口 / 文件接入），编号 `UI-LIB1` 起。三字母区，写法与 `VOL` 同约定（不带连字符），避免与列表区 `UI-L1` 混淆。`LIB` 区判据多数作用于**入口控件与命令口记录**，不并入 `L` 区（列表渲染）或 `M` 区（播放列表面板）。
+- **新增区（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：`LYR`（歌词显示），编号 `UI-LYR1` 起。三字母区，写法同 `VOL` / `LIB`。不并入 `V` 区——本区判据作用于**歌词内容与挂载**，只有 `UI-LYR7` 沾布局。
 - **A 类**：可脚本核对（锚点、选择器、资源、常量、键名）；当前不新增自动化测试，核对方式是 `grep` + 人工读代码，证据贴票。
 - **B 类**：手工冒烟；按步骤操作，截图/日志取证。
 
@@ -844,6 +899,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 25 | 从资源管理器拖入 1 个文件 + 1 个目录；再拖入一个 `.txt` | 文件与目录内容先后出现（**先文件后目录**）；`.txt` 被剔除并显示 `1 FILES IGNORED - UNSUPPORTED FORMAT` | `UI-LIB7`、`UI-LIB8`、`UI-LIB9` |
 | 26 | 点 `Add music` → `Open URL`，粘贴 `https://example.com/a.mp3` 后 `OPEN` | 浮层关闭；subtitle 为 `ONLY HTTP:// URLS ARE SUPPORTED`；列表不变 | `UI-LIB14` |
 | 27 | 粘贴一个可播的 `http://` 直链后 `OPEN` | 列表 +1（行文本为 URL 尾段名）；可播放；LIVE 源时进度条不可拖、时长为 `00:00` | `UI-LIB13`（自动半边）+ 人工 |
+| 28 | 给一首素材配同目录 `<基名>.lrc`（含 `[offset:]` 与一行多标签各一处），播放并观察右栏原封面位 | 歌词按时间推进、当前行加粗高亮并垂直居中、长句右端省略；切到无 `.lrc` 的曲目立刻变 `NO LYRICS`，再切回歌词重新出现；列表为空时歌词区空白 | `UI-LYR5`（自动半边）+ 人工 |
 
 **注（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285)）**：步骤 21 为本图新增，是「切换中」呈现的人工观察项（自动判据已覆盖迟滞与撤回逻辑，本步骤只观察常态路径不闪烁）。慢盘路径（`SWITCHING` 实际出现）不在本机可验，属「待验证」，验证环境 = 真机网盘 / 机械盘（见 #290 的判据落点）。
 
@@ -975,6 +1031,20 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注记（2026-12-06，裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)）**：上表 `V` 行 `UI-V4` 的判别式「断言选中 / 播放 / 播放且选中三种 `QBrush` 两两可区分」由 §7 更正五取代——改判通道三元组 `(背景, 竖条, 字重)`，分级仍为半自动、仍 1 条。在册总数 **84 不变**，自动 76 / 半自动 5 / 人工 3 不变（合计行与标题计数保留时点原文）。不新增 ctest 目标、不新增锚点；测试函数 `v4_state_colors_pairwise_distinct` 随之更名为 `v4_state_channels_pairwise_distinct`，`V` 区函数数仍为 9。
 
+**注记（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：上表新增 `LYR` 区 7 条（`UI-LYR1`–`UI-LYR7`），在册总数 **84 → 91**，自动 **76 → 80**，半自动 **5 → 8**，人工 3 不变（合计行与标题计数保留时点原文）。
+
+| 区 | 判据 | 分级 | 判别式 |
+|---|---|---|---|
+| LYR | `UI-LYR1` | 自动 | 注入无当前曲目的状态帧（列表空 / `currentTrackIndex == -1`）→ `mode() == Empty` 且 `statusText()` 为空串 |
+| LYR | `UI-LYR2` | 半自动 | 真实临时目录（音频文件存在、同目录**零** `.lrc`）→ `mode() == NoLyrics` 且 `statusText() == "NO LYRICS"`；空文件与仅有 `[ti:]` 元数据的文件同档 |
+| LYR | `UI-LYR3` | 自动 | `parseLrc()` 表驱动：基本标签 / 一行多标签 / `[offset:]` 正负 / 元数据行整行忽略 / 乱序稳定排序 / 纯文本无标签 / CRLF 与三位小数 |
+| LYR | `UI-LYR4` | 自动 | 直接驱动 `LyricsView`：注入固定 `positionMs` 序列 → `currentLine()` 只在跨过时间点时前进、首行之前为 `-1`、纯文本恒 `-1` |
+| LYR | `UI-LYR5` | 半自动 | 真实临时目录两曲（A 有 `.lrc`、B 无）→ 切 A/B/A 与清空四帧：`Lines` / `NoLyrics` / `Lines`（重载）/ `Empty`，且旧词在切走那一帧即消失 |
+| LYR | `UI-LYR6` | 半自动 | 真实临时目录：`locateLrcFile()` 忽略大小写命中、`<基名>.<lang>.lrc` 变体命中且精确匹配优先、基名不同的 `.lrc` 不采、`http://` 与无目录段 id 恒空 |
+| LYR | `UI-LYR7` | 自动 | 布局：`mLyricsView` 存在且占原封面位（在 `mDurationSlider` 之上、宽度 ≥ 320），960×540 下落在窗口内；全窗口仍只有一个 `QListWidget` |
+
+7 条全部落在既有 `sdk_app_ui_tests`（第 15 个目标），**不新增 ctest 目标**、不改 `TIMEOUT`；新增锚点 1 个（`mLyricsView`，§1.3），`AppUiTests.cpp` 的 `kAnchors` 常量已同步追加。`UI-LYR2` / `UI-LYR5` / `UI-LYR6` 为半自动的理由与 `UI-L6`、`UI-LIB10` 同构：需真实临时目录/文件，判定值仍是机器可读。
+
 ### 9.7.3 环境与隔离
 
 1. **offscreen 插件必须随测试 exe 部署**。2026-11-22 实测：把 `platforms/qoffscreen.dll` 拷到 exe 同目录后，`SoundBridge.exe` 才能在 `QT_QPA_PLATFORM=offscreen` 下建窗并写出 `render state=` 日志；缺它时进程停在 `Could not find the Qt platform plugin "offscreen"` 的致命对话框上，不返回、不写日志，`timeout` 只能看到退出码 `124`。`windeployqt` 的默认部署不含 offscreen，必须显式拷。
@@ -1080,6 +1150,14 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 3. **「SDK 公开契约」本图零改动**：`SOUNDBRIDGE_ABI_VERSION` 保持 2，`PlayerCommandPort` 保持 20 个方法（URL 与本地文件共用 `addTrack`），`AppUiPorts` 保持四字段。
 4. 其余条目（视觉重设计、快捷键、搜索/排序/重排、元数据编辑、封面、多语言、空状态引导）一律不动。
 
+**注（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：本图对上列条目的解除是**定向**的，其余一字不动——
+
+1. **「歌词显示」不在上列任何一条里，属未登记能力**（原文第 5 条与第 9 条只覆盖「封面」「空状态引导」），本次按 §1.5 流程登记为新能力，范围见 §8.12。只解除**本地同目录 `.lrc`** 一条路径。
+2. **仍在界外**：内嵌歌词 tag 的逐格式实现（五类容器各需新增读取代码）、网络歌词（`https://` 本构建不可用）、逐字 karaoke 对齐、歌词编辑、歌词偏移快捷键。**「SDK 公开契约」本图零改动**——`TrackInfo` 字段未动、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 保持四字段、`SOUNDBRIDGE_ABI_VERSION` 保持 2。
+3. **「封面」一条按新语义读**：原句「封面加载（当前封面是固定资源）」仍成立且仍属界外——本次不是加载封面，而是**封面位让给歌词**（§7 更正六）；`:/images/cd.png` 保留在 qrc 内但不再显示。
+4. **「空状态引导文案」仍属界外**：`NO LYRICS` 是**状态标识**（与 `IDLE` 同档），不带操作引导、不带按钮、不带下一步建议。
+5. 其余条目（视觉重设计、快捷键、列表搜索/排序/重排、元数据编辑、多语言）一律不动。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。
@@ -1102,3 +1180,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-06（地图 [#417](https://github.com/wt159/SoundBridge/issues/417) 收口）：app 侧网络音频源入口。§1.3 增 5 个锚点（`btn_addUrl` / `mUrlPopup` / `mUrlEdit` / `btn_urlConfirm` / `btn_urlCancel`）；§1.4 增网络音频源入口文案（`Open URL` / `OPEN` / `CANCEL`）；§5.2 增两条 UI 侧拒绝档；§8.7 浮层数注记（三 → 四）；§8.10 拖放表下增时点注记（`http://` 放行，`https://` / `.mpd` 仍整批拒绝）；新增 §8.11（入口 / 提交与校验 / 能力边界与呈现 / 已知代价 / 判据）；§9.3 增步骤 26–27；§9.7.1 增「不新增注入缝」注记；§9.7.2 增 `LIB` 行与计数注记（78 → 84，自动 70 → 76）；§10 增定向解除注记。ADR 无新增、无修订（ADR 0015 不豁免、ADR 0016 不改）。**既有行一字未改，零代码**，执行走图外票。
 - 2026-12-06（裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 首个裁决）：列表行三态通道分离与样式收敛。§3.1 增 `toolTip` 注记（截断时以同一条目文本原文作提示，不改写、不带路径）；§3.2 增「三态通道分离」注记（hover / 选中 / 播放中各自独占通道，文本色不承载状态，背景三档压缩为两档，常量改为 `kRowHoverBg` / `kRowSelectedBg` / `kRowPlayingBar`）；§7 增更正五（`UI-V4` 改判通道三元组 `(背景, 竖条, 字重)`、`UI-V2` 滚动条半边口径不变、`UI-V6` 扩为含运行期 `setStyleSheet`）；§9.7.2 增 `UI-V4` 口径注记。**既有行一字未改，在册判据总数 84 不变，零代码**，执行走图外票。
 - 2026-12-06（裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 第二个裁决）：`TrackInfo.name` 形态变更。§3.1 增注记（最初三条的第二、三条收窄：`name` = 基名 + 最后一个扩展名、不含目录、分隔符统一 `/`；UI 仍原样显示不解析；登记「跨目录同名不可辨」残余风险）；§3.6 增 `UI-L1` 口径注记（「含相对路径形态」半边作废，改为「基名 + 扩展名，不含目录」）。**`TrackInfo` 字段与 `SOUNDBRIDGE_ABI_VERSION` 保持 2，公开面零改动**；既有行一字未改，在册判据总数 84 不变，零代码，执行走图外票。
+- 2026-12-06（执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427)）：本地 `.lrc` 歌词显示。§1.3 增 1 个锚点（`mLyricsView`）；§1.4 增歌词文案（`NO LYRICS`，无曲目时不显示文案）；§7 增更正六（`UI-V1` 右栏首项由「封面」改为「歌词」，封面位既有几何与 `UI-V2` 口径不变）；新增 §8.12（数据来源 / 解析口径 / 呈现与状态 / 不做 / 判据）；§9.7.2 增 `LYR` 区 7 条与计数注记（84 → 91，自动 76 → 80，半自动 5 → 8）；§10 增定向解除注记。**零 SDK 改动**：`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段全部不动；不新增 ctest 目标、不改 `TIMEOUT`。取证快照归档进 `docs/research/lyrics-and-position-channel-facts.md`。
