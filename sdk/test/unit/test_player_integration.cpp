@@ -135,6 +135,9 @@ bool waitForQueuedBytes(MusicPlayer &player, size_t bytes, int timeoutMs)
 
 // 按名字后缀在回调快照里定位真实下标：扫描顺序不承诺字典序（规格 §3.5），
 // 而 Windows 上的 fileName 还可能带目录前缀，所以只按尾部匹配。
+// 按「文件名后缀」定位真实下标（扫描顺序不承诺字典序，§3.5）。
+// 2026-12-06（裁决 #430）：TrackInfo.name 改为基名 + 扩展名，调用方须传完整文件名
+// （如 "alpha.wav"），传去掉扩展名的基名不再命中——判据强度因此只增不减。
 int trackIndexBySuffix(MockPlayerCallbacks &callbacks, const std::string &suffix)
 {
     std::lock_guard<std::mutex> lock(callbacks.mutex);
@@ -1000,8 +1003,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             return;
         }
 
-        // recursiveFileSearch 在 Windows 上回的是反斜杠路径，而 FileProperties 只按 '/'
-        // 切目录，所以 MusicIndex.name 会带上目录前缀；按后缀认文件最稳。
+        // 2026-12-06（裁决 #430）：parseFileName 已认 native '\'，MusicIndex.name 不再带
+        // 目录前缀，且保留扩展名（形如 "good.wav"）。下面的后缀匹配因此必须含扩展名。
         int goodIndex = -1;
         int badIndex  = -1;
         {
@@ -1009,9 +1012,12 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             for (std::map<int, std::string>::const_iterator it = listener.music_list.begin();
                  it != listener.music_list.end(); ++it) {
                 const std::string &name = it->second;
-                if (name.size() >= 4 && name.compare(name.size() - 4, 4, "good") == 0)
+                // #430：name 为基名 + 扩展名（"good.wav"），后缀须含扩展名才命中。
+                // 2026-12-06 CI 抓到：仍按 "good" / "bad" 匹配会认不出 ⇒ 用例在 CI
+                // 以 skip 结束（CI 禁 skip），本地却只是被跳过而看着是绿的。
+                if (name.size() >= 8 && name.compare(name.size() - 8, 8, "good.wav") == 0)
                     goodIndex = it->first;
-                if (name.size() >= 3 && name.compare(name.size() - 3, 3, "bad") == 0)
+                if (name.size() >= 7 && name.compare(name.size() - 7, 7, "bad.wav") == 0)
                     badIndex = it->first;
             }
         }
@@ -2165,9 +2171,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             "列表回调没有到达");
 
         // 扫描顺序不承诺字典序（§3.5），按名字后缀定位真实下标。
-        const int alphaIndex   = trackIndexBySuffix(callbacks, "alpha");
-        const int bravoIndex   = trackIndexBySuffix(callbacks, "bravo");
-        const int charlieIndex = trackIndexBySuffix(callbacks, "charlie");
+        const int alphaIndex   = trackIndexBySuffix(callbacks, "alpha.wav");
+        const int bravoIndex   = trackIndexBySuffix(callbacks, "bravo.wav");
+        const int charlieIndex = trackIndexBySuffix(callbacks, "charlie.wav");
         REQUIRE_MESSAGE(alphaIndex >= 0, "回调里认不出 alpha.wav");
         REQUIRE_MESSAGE(bravoIndex >= 0, "回调里认不出 bravo.wav");
         REQUIRE_MESSAGE(charlieIndex >= 0, "回调里认不出 charlie.wav");
@@ -2273,9 +2279,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             waitFor([&callbacks]() { return callbacks.playlist_change_count.load() > 0; }, 3000),
             "列表回调没有到达");
 
-        const int alphaIndex   = trackIndexBySuffix(callbacks, "alpha");
-        const int bravoIndex   = trackIndexBySuffix(callbacks, "bravo");
-        const int charlieIndex = trackIndexBySuffix(callbacks, "charlie");
+        const int alphaIndex   = trackIndexBySuffix(callbacks, "alpha.wav");
+        const int bravoIndex   = trackIndexBySuffix(callbacks, "bravo.wav");
+        const int charlieIndex = trackIndexBySuffix(callbacks, "charlie.wav");
         REQUIRE_MESSAGE(alphaIndex >= 0, "回调里认不出 alpha.wav");
         REQUIRE_MESSAGE(bravoIndex >= 0, "回调里认不出 bravo.wav");
         REQUIRE_MESSAGE(charlieIndex >= 0, "回调里认不出 charlie.wav");
@@ -2518,8 +2524,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             waitFor([&callbacks]() { return callbacks.playlist_change_count.load() > 0; }, 3000),
             "列表回调没有到达");
 
-        const int keepIndex = trackIndexBySuffix(callbacks, "keep");
-        const int goneIndex = trackIndexBySuffix(callbacks, "gone");
+        const int keepIndex = trackIndexBySuffix(callbacks, "keep.wav");
+        const int goneIndex = trackIndexBySuffix(callbacks, "gone.wav");
         REQUIRE_MESSAGE(keepIndex >= 0, "回调里认不出 keep.wav");
         REQUIRE_MESSAGE(goneIndex >= 0, "回调里认不出 gone.wav");
 
