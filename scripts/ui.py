@@ -8,8 +8,8 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
 
 子命令
 ------
-  shot   截取窗口（或整屏）存成 PNG
-  map    打印窗口内容的亮度字符图，用来量控件坐标
+  shot   截取窗口（或整屏）存成 PNG；默认裁到客户区
+  map    打印窗口内容的亮度字符图，用来量控件坐标；刻度即 `--client` 坐标
   where  查询某个屏幕坐标落在哪个窗口，或打印窗口的位置信息
   click  点击屏幕绝对坐标，或窗口客户区内的相对坐标
 
@@ -17,10 +17,16 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
 --------
   --window "SoundBridge"   先按标题精确匹配，失败后退化为不区分大小写的子串匹配
   --pid 1234               按进程号定位（标题重复时更稳）
+  --hwnd 0x1A2B3C4         直接指定窗口句柄（十进制也接受）；优先级最高
+
+  浮层（`Qt::Popup`：添加菜单、音量/播放列表浮层、URL 输入框）与主窗口**同进程、
+  同标题**（实测 title 都是 `SoundBridge`），而 `--window` / `--pid` 会按面积取最大，
+  因此永远解析到主窗口；真正无标题的阴影层连候选都进不去。要操作浮层必须用
+  `--hwnd`，句柄从 `where --pid <pid>` 的「同级窗口」列表里取。
 
 典型用法
 --------
-  # 1. 截一张，看界面长什么样
+  # 1. 截一张，看界面长什么样（已是客户区，图内坐标可直接用于 --client）
   python scripts/ui.py shot --window SoundBridge --out shot.png
 
   # 2. 不知道按钮在哪：打字符图，按 step 像素一格读出坐标
@@ -32,11 +38,29 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
   # 4. 先看会点到谁，不真点
   python scripts/ui.py click --window SoundBridge --client 207,654 --dry-run
 
+  # 5. 操作没有标题的浮层：先从 where --pid 取句柄，再按句柄截/点
+  python scripts/ui.py where --pid 1234
+  python scripts/ui.py shot --hwnd 0x130C4C --out menu.png
+
 坐标约定
 --------
   `--client X,Y` 是**客户区坐标**（不含标题栏与边框），原点在客户区左上角，与 Qt 里
   控件的 geometry() 同一套坐标系。绝对坐标直接写 `X Y`。
+  `shot` 与 `map` 默认裁到客户区，就是为了让图上读到的数字直接能填进 `--client`；
+  需要连标题栏一起看时加 `--full-window`，此时会打印客户区在图内的偏移。
   两者都支持 `--dry-run`，此时只打印命中窗口不动作。
+
+故障排查顺序
+------------
+  点击「没反应」时按顺序排除，不要跳步：
+    1. 坐标是否真的落在控件上。`map` 的字符图是逐像素量的，可信；`shot` 出的 PNG
+       也是原始尺寸，但若被看图工具缩放显示，目视读数会偏几十到上百像素。
+    2. 该点最上层窗口是不是目标 —— `where X Y` 直接回答；真点击前工具也会自动比对，
+       被遮挡时打印警告。
+    3. 前两步都对仍无效，再考虑换投递通道。
+  `--post` 把鼠标消息直接投给窗口，坐标取自消息 `lParam`，**与真实光标位置无关**
+  （2026-12-06 实测：光标钉在窗口外，投递到按钮仍能弹出菜单）。因此它解决的是
+  「窗口被遮挡 / 抢不到前台」，不是「坐标算错了」——后者换通道一样点不中。
 
 退出码
 ------
@@ -120,7 +144,7 @@ def activate_window(hwnd):
     """把窗口提到前台。后台窗口被别的窗口盖住时，屏幕坐标点击会打到上层窗口上。
 
     注意：从非前台进程调用 SetForegroundWindow 常常被系统忽略，返回 False 也属正常；
-    这种情况请用 --post 走消息投递。
+    这种情况点击未必失败（Qt 5 的窗口通常仍收得到），必要时改走 --post 直接投递消息。
     """
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
@@ -131,7 +155,12 @@ def activate_window(hwnd):
 
 
 def post_click(hwnd, client_x, client_y, double=False):
-    """把鼠标消息直接投给窗口：不依赖前台，也不怕被遮挡。"""
+    """把鼠标消息直接投给窗口：不依赖前台，也不怕被遮挡。
+
+    坐标放在 `lParam`；Qt 5 按 `lParam` 解析位置（2026-12-06 实测：光标钉在窗口外，
+    投递到按钮仍能弹出菜单），所以它与真实光标无关。也因此，它解决不了「坐标算错」，
+    排查顺序见模块文档。
+    """
     lparam = (client_y << 16) | (client_x & 0xFFFF)
     rounds = 2 if double else 1
     for index in range(rounds):
@@ -185,15 +214,27 @@ def _visible_windows():
     return found
 
 
+def _area(hwnd):
+    """窗口面积；取不到（窗口正在消失）按 0 算，让它在候选里自然落选。"""
+    rect = wt.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return 0
+    return max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
+
+
 def find_window(title=None, pid=None):
-    """按标题/进程号找顶层窗口；标题支持精确优先、子串兜底。"""
+    """按标题/进程号找顶层窗口；标题支持精确优先、子串兜底。
+
+    浮层（Qt::Popup）与主窗口同进程、且会继承同一个标题，因此同名候选里按面积取
+    最大者：浮层只有几百像素，主窗口不会。否则浮层在场时寻址会随机漂到浮层上。
+    """
     candidates = _visible_windows()
 
     if pid is not None:
         matched = [h for h in candidates if window_pid(h) == int(pid)]
         if not matched:
             raise UiError("找不到 pid=%s 的可见顶层窗口" % pid, 3)
-        return matched[0]
+        return max(matched, key=_area)
 
     if not title:
         raise UiError("需要 --window 或 --pid 之一", 2)
@@ -201,10 +242,51 @@ def find_window(title=None, pid=None):
     exact = [h for h in candidates if window_title(h) == title]
     pool = exact or [h for h in candidates if title.lower() in window_title(h).lower()]
     if pool:
-        return max(pool, key=lambda h: _window_score(h, title))
+        return max(pool, key=lambda h: (_window_score(h, title), _area(h)))
 
     raise UiError("找不到标题匹配 %r 的窗口，可见窗口有：%s"
                   % (title, ", ".join(sorted({window_title(h) for h in candidates})[:12])), 3)
+
+
+def pid_windows(pid):
+    """该进程全部可见顶层窗口，含没有标题的（Qt::Popup 浮层）。
+
+    与 _visible_windows 的唯一差别是不筛标题——浮层正是靠这一点才被发现。
+    """
+    found = []
+    proto = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+
+    def callback(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and window_pid(hwnd) == int(pid):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(proto(callback), 0)
+    return found
+
+
+def parse_hwnd(text):
+    """句柄字面量：0x 前缀按十六进制，否则十进制。"""
+    try:
+        return int(text, 0)
+    except ValueError:
+        raise argparse.ArgumentTypeError("hwnd 需要 0x1A2B3C4 或十进制整数：%r" % text)
+
+
+def resolve_target(args):
+    """按 --hwnd / --pid / --window 定位窗口，--hwnd 优先。
+
+    浮层与主窗口同名同进程，前两者按面积总会选中主窗口，因此操作浮层只能指定句柄。
+    """
+    hwnd = getattr(args, "hwnd", None)
+    if hwnd is None:
+        return find_window(getattr(args, "window", None), getattr(args, "pid", None))
+    if not user32.IsWindow(hwnd):
+        raise UiError("--hwnd 0x%X 不是有效窗口句柄" % hwnd, 3)
+    if not user32.IsWindowVisible(hwnd):
+        raise UiError("--hwnd 0x%X 存在但不可见（class=%s），先让它显示出来"
+                      % (hwnd, window_class(hwnd)), 3)
+    return hwnd
 
 
 def window_rect(hwnd):
@@ -234,6 +316,24 @@ def describe(hwnd):
                left, top, right - left, bottom - top, cx, cy, cw, ch))
 
 
+def warn_if_covered(hwnd, x, y):
+    """真点击打的是屏幕上最上层窗口，目标被盖住就会打到别人身上。
+
+    只告警不阻断：遮罩层可能并不吃点击，是否继续交给调用方判断。
+    """
+    under = user32.WindowFromPoint(wt.POINT(x, y))
+    if under and (under == hwnd or user32.IsChild(hwnd, under)
+                  or user32.GetAncestor(under, GA_ROOT) == hwnd):
+        return True
+    if not under:
+        print("警告: (%d,%d) 处没有窗口，点击不会落到目标 0x%X" % (x, y, hwnd))
+        return False
+    print("警告: (%d,%d) 处最上层是 0x%X (class=%s title=%r)，不是目标 0x%X；"
+          "真点击会落到上层窗口，可加 --post 绕过遮挡"
+          % (x, y, under, window_class(under), window_title(under), hwnd))
+    return False
+
+
 def _grab(hdc_source, src_x, src_y, width, height):
     """从某个 DC 抠一块出来，返回 top-down 的 24bpp RGB 字节串。"""
     hdc_mem = gdi32.CreateCompatibleDC(hdc_source)
@@ -259,7 +359,11 @@ def _dib(hdc_mem, hbitmap, width, height):
 
 
 def capture_window(hwnd):
-    """优先 PrintWindow（被遮挡/在后台也能截），失败再退回屏幕抠图。"""
+    """优先 PrintWindow（被遮挡/在后台也能截），失败再退回屏幕抠图。
+
+    截的是**整个窗口**（含标题栏与边框），因此图内坐标与 `--client` 的客户区坐标之间
+    存在一个偏移；需要客户区坐标系请用 crop_to_client。
+    """
     left, top, right, bottom = window_rect(hwnd)
     width, height = right - left, bottom - top
     if width <= 0 or height <= 0:
@@ -287,6 +391,33 @@ def capture_screen():
     height = user32.GetSystemMetrics(1)
     hdc_screen = user32.GetDC(0)
     return width, height, _grab(hdc_screen, 0, 0, width, height), "screen"
+
+
+def client_offset(hwnd):
+    """客户区原点相对窗口原点的偏移 (dx, dy)；无边框窗口为 (0,0)。"""
+    left, top, _, _ = window_rect(hwnd)
+    cx, cy, _, _ = client_rect(hwnd)
+    return cx - left, cy - top
+
+
+def crop_to_client(hwnd, width, height, rgb):
+    """把整窗截图裁到客户区，让图内坐标与 `--client` 用同一套坐标系。"""
+    dx, dy = client_offset(hwnd)
+    _, _, cw, ch = client_rect(hwnd)
+    if dx == 0 and dy == 0 and cw == width and ch == height:
+        return width, height, rgb
+    cw = min(cw, width - dx)
+    ch = min(ch, height - dy)
+    if cw <= 0 or ch <= 0:
+        raise UiError("客户区与截图区域不相交：offset=(%d,%d) capture=%dx%d"
+                      % (dx, dy, width, height), 4)
+    stride = width * 3
+    row_bytes = cw * 3
+    out = bytearray(row_bytes * ch)
+    for row in range(ch):
+        src = (row + dy) * stride + dx * 3
+        out[row * row_bytes:(row + 1) * row_bytes] = rgb[src:src + row_bytes]
+    return cw, ch, bytes(out)
 
 
 # --------------------------------------------------------------------------
@@ -323,9 +454,16 @@ def cmd_shot(args):
     if args.all:
         width, height, rgb, via = capture_screen()
     else:
-        hwnd = find_window(args.window, args.pid)
+        hwnd = resolve_target(args)
         print(describe(hwnd))
         width, height, rgb, via = capture_window(hwnd)
+        if not args.full_window:
+            width, height, rgb = crop_to_client(hwnd, width, height, rgb)
+            print("已裁到客户区 %dx%d：图内坐标可直接用作 --client" % (width, height))
+        else:
+            dx, dy = client_offset(hwnd)
+            print("整窗区域 %dx%d；客户区原点在图内 (%d,%d)，"
+                  "图内坐标减该偏移才是 --client" % (width, height, dx, dy))
 
     out = args.out or time.strftime("ui_shot_%Y%m%d_%H%M%S.png")
     out = os.path.abspath(out)
@@ -335,9 +473,14 @@ def cmd_shot(args):
 
 
 def cmd_map(args):
-    hwnd = find_window(args.window, args.pid)
+    hwnd = resolve_target(args)
     print(describe(hwnd))
     width, height, rgb, via = capture_window(hwnd)
+    if not args.full_window:
+        width, height, rgb = crop_to_client(hwnd, width, height, rgb)
+    else:
+        dx, dy = client_offset(hwnd)
+        print("整窗区域 %dx%d；客户区原点在图内 (%d,%d)" % (width, height, dx, dy))
     stride = width * 3
 
     x0, y0, x1, y1 = 0, 0, width, height
@@ -351,7 +494,8 @@ def cmd_map(args):
         y1 = min(height, y0 + parts[3])
 
     step = max(2, args.step)
-    print("via %s, step=%d, region=(%d,%d)-(%d,%d)" % (via, step, x0, y0, x1, y1))
+    print("via %s, step=%d, 坐标=客户区, region=(%d,%d)-(%d,%d)"
+          % (via, step, x0, y0, x1, y1))
     ruler = [" "] * ((x1 - x0) // step + 1)
     for x in range(x0, x1, step * 10):
         label = str(x)
@@ -394,19 +538,28 @@ def cmd_where(args):
         root = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
         print("(%d,%d) -> %s" % (x, y, describe(root)))
 
-    if args.window or args.pid:
-        hwnd = find_window(args.window, args.pid)
+    if args.window or args.pid is not None or args.hwnd is not None:
+        hwnd = resolve_target(args)
         print("目标窗口: %s" % describe(hwnd))
+        if args.hwnd is None and args.pid is not None:
+            # 同进程的其它顶层窗口（含无标题的浮层）：--hwnd 的取样入口。
+            for sibling in pid_windows(args.pid):
+                if sibling == hwnd:
+                    continue
+                left, top, right, bottom = window_rect(sibling)
+                print("  同级窗口 0x%X class=%s title=%r (%d,%d) %dx%d"
+                      % (sibling, window_class(sibling), window_title(sibling),
+                         left, top, right - left, bottom - top))
     return 0
 
 
 def cmd_click(args):
     if args.client:
-        if not (args.window or args.pid):
-            raise UiError("--client 需要配合 --window 或 --pid 使用", 2)
+        if not (args.window or args.pid is not None or args.hwnd is not None):
+            raise UiError("--client 需要配合 --window / --pid / --hwnd 使用", 2)
         if len(args.client) != 2:
             raise UiError("--client 需要 X,Y", 2)
-        hwnd = find_window(args.window, args.pid)
+        hwnd = resolve_target(args)
         cx, cy, cw, ch = client_rect(hwnd)
         rel_x, rel_y = args.client
         if not (0 <= rel_x < cw and 0 <= rel_y < ch):
@@ -419,6 +572,8 @@ def cmd_click(args):
     else:
         if not args.coords or len(args.coords) != 2:
             raise UiError("需要绝对坐标 X Y，或 --window ... --client X,Y", 2)
+        if args.hwnd is not None:
+            raise UiError("--hwnd 只对 --client 坐标有意义；绝对坐标请直接写 X Y", 2)
         x, y = args.coords
         hwnd = user32.WindowFromPoint(wt.POINT(x, y))
         target_hwnd = user32.GetAncestor(hwnd, GA_ROOT) if hwnd else 0
@@ -431,7 +586,8 @@ def cmd_click(args):
 
     if args.post:
         if not args.client:
-            raise UiError("--post 需要 --window ... --client X,Y（消息坐标是客户区坐标）", 2)
+            raise UiError("--post 需要 --window/--pid/--hwnd 配 --client X,Y"
+                          "（消息坐标是客户区坐标）", 2)
         post_click(target_hwnd, args.client[0], args.client[1], args.double)
         print("已投递点击事件 客户区(%d,%d)%s"
               % (args.client[0], args.client[1], "（双击）" if args.double else ""))
@@ -441,7 +597,10 @@ def cmd_click(args):
         if activate_window(target_hwnd):
             print("窗口已激活到前台")
         else:
-            print("警告: 没能把窗口提到前台，若点击无反应请改用 --post")
+            print("警告: 没能把窗口提到前台；若它被其它窗口盖住，真点击会落到上层窗口")
+
+    if target_hwnd:
+        warn_if_covered(target_hwnd, x, y)
 
     user32.SetCursorPos(x, y)
     time.sleep(0.05)
@@ -467,17 +626,24 @@ def build_parser():
     def add_window_opts(p):
         p.add_argument("--window", "-w", help="窗口标题（精确优先，子串兜底）")
         p.add_argument("--pid", type=int, help="按进程号定位窗口")
+        p.add_argument("--hwnd", type=parse_hwnd,
+                       help="直接指定窗口句柄（0x1A2B3C4 或十进制）；"
+                            "Qt 的浮层没有标题，只能用这个定位")
 
-    p_shot = sub.add_parser("shot", help="截图存 PNG")
+    p_shot = sub.add_parser("shot", help="截图存 PNG（默认裁到客户区）")
     add_window_opts(p_shot)
     p_shot.add_argument("--out", "-o", help="输出文件，默认 ui_shot_<时间戳>.png")
     p_shot.add_argument("--all", action="store_true", help="截整个主屏而不是某个窗口")
+    p_shot.add_argument("--full-window", action="store_true",
+                        help="连标题栏与边框一起截（默认裁掉，使图内坐标 == --client）")
     p_shot.set_defaults(func=cmd_shot)
 
     p_map = sub.add_parser("map", help="打印亮度字符图，用来量控件坐标")
     add_window_opts(p_map)
     p_map.add_argument("--step", type=int, default=10, help="每格像素数，默认 10")
-    p_map.add_argument("--region", help="只看一块区域：x,y,w,h")
+    p_map.add_argument("--region", help="只看一块区域：x,y,w,h（客户区坐标）")
+    p_map.add_argument("--full-window", action="store_true",
+                       help="不裁到客户区（默认裁剪，字符图的刻度即 --client 坐标）")
     p_map.set_defaults(func=cmd_map)
 
     p_where = sub.add_parser("where", help="查询坐标命中哪个窗口 / 打印窗口位置")
@@ -495,7 +661,7 @@ def build_parser():
     p_click.add_argument("--no-activate", action="store_true",
                          help="点击前不把窗口提到前台（默认会提，否则后台窗口的点击会被上层窗口截走）")
     p_click.add_argument("--post", action="store_true",
-                         help="用消息投递代替真实鼠标（窗口被遮挡或抢不到前台时用）")
+                         help="用消息投递代替真实鼠标（坐标取自 lParam，不受遮挡影响）")
     p_click.set_defaults(func=cmd_click)
 
     return parser
