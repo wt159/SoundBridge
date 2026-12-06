@@ -118,8 +118,19 @@ bool isSupportedAudioPath(const QString &path)
     return ExtractorFactory::isSupportedExtension(QFileInfo(path).suffix().toStdString());
 }
 
-/* 只接受 file://（规格 §8.10）：其它 MIME 或任一非本地 URL 整体拒绝。 */
-bool hasOnlyLocalFileUrls(const QMimeData *mimeData)
+/* §8.11 提交预检与 §8.10 拖放共用的放行判定：只认字面 `http://` 前缀，且路径
+   剥 `?#` 后不以 `.mpd` 结尾（大小写不敏感，与 UrlSource::isMpdExtensionUrl 同源）。 */
+bool isAllowedHttpUrl(const QString &url)
+{
+    if (!url.startsWith(QStringLiteral("http://"))) {
+        return false;
+    }
+    return !QUrl(url).path().endsWith(QStringLiteral(".mpd"), Qt::CaseInsensitive);
+}
+
+/* 拖放放行：每个 URL 要么是本地文件，要么在 http:// 放行范围内；任一不合即整批拒绝
+   （规格 §8.10 拖放表下的 2026-12-06 注记，无「部分接受」）。 */
+bool hasOnlyDroppableUrls(const QMimeData *mimeData)
 {
     if (mimeData == nullptr || !mimeData->hasUrls()) {
         return false;
@@ -129,7 +140,10 @@ bool hasOnlyLocalFileUrls(const QMimeData *mimeData)
         return false;
     }
     for (const QUrl &url : urls) {
-        if (!url.isLocalFile()) {
+        if (url.isLocalFile()) {
+            continue;
+        }
+        if (!isAllowedHttpUrl(url.toString())) {
             return false;
         }
     }
@@ -198,6 +212,7 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     mVolumePopup   = new VolumePopup(mPushButton[6]);
     mPlaylistPopup = new PlaylistPopup(mPushButton[5]);
     mAddPopup      = new AddPopup(mPushButton[7]);
+    mUrlPopup      = new UrlPopup(mPushButton[7]);
 
     /* 音量写盘去抖（规格 §6.1）：滑杆拖动每像素一次 valueChanged，不能逐次写盘。 */
     mVolumeSaveTimer = new QTimer(this);
@@ -222,6 +237,8 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     connect(mAddPopup, SIGNAL(setLibraryFolderRequested()), this,
             SLOT(requestSetLibraryFolder()));
     connect(mAddPopup, SIGNAL(rescanRequested()), this, SLOT(requestRescanLibrary()));
+    connect(mAddPopup, SIGNAL(openUrlRequested()), this, SLOT(requestOpenUrl()));
+    connect(mUrlPopup, SIGNAL(urlSubmitted(QString)), this, SLOT(submitOpenUrl(QString)));
 
     restoreWindowState();
 
@@ -983,6 +1000,14 @@ void MainWindow::clearFilesIgnoredNotice()
     mFilesIgnoredText.clear();
 }
 
+void MainWindow::showPinnedNotice(const QString &text)
+{
+    /* 常驻覆盖：写字段 + 立即上屏，后续渲染帧按优先级继续显示它（§5.2 注记 2）。 */
+    mFilesIgnoredText   = text;
+    mFilesIgnoredActive = true;
+    mNowPlayingSubtitle->setText(text);
+}
+
 void MainWindow::btn_add_clicked()
 {
     LogPrintf(LogLevel::Debug, kTag, "btn_add_clicked visible=%d",
@@ -1044,10 +1069,35 @@ void MainWindow::requestRescanLibrary()
     restartLibraryScan(mMusicDirectory);
 }
 
+void MainWindow::requestOpenUrl()
+{
+    mUrlPopup->popup();
+}
+
+void MainWindow::submitOpenUrl(const QString &url)
+{
+    /* 浮层已由 UrlPopup 关闭（三种终态都关，§8.11）；这里只决定命令与文案。 */
+    clearFilesIgnoredNotice();
+    if (url.isEmpty()) {
+        return; /* 空/全空白：零命令，等同 CANCEL。 */
+    }
+    if (!url.startsWith(QStringLiteral("http://"))) {
+        showPinnedNotice(QStringLiteral("ONLY HTTP:// URLS ARE SUPPORTED"));
+        return;
+    }
+    if (!isAllowedHttpUrl(url)) {
+        /* 走到这里只剩 `.mpd`：`https://` 已被前缀挡掉（§8.11 提交表）。 */
+        showPinnedNotice(QStringLiteral("DASH IS NOT SUPPORTED"));
+        return;
+    }
+    m_commands->addTrack(url.toUtf8().constData());
+}
+
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    /* 只接受 file://（§8.10）；其它 MIME 或任一非本地 URL 在进入即拒绝，系统给禁止光标。 */
-    if (hasOnlyLocalFileUrls(event->mimeData())) {
+    /* file:// 与放行范围内的 http://（§8.10 注记）；其它 MIME 或任一越界 URL 在
+       进入即拒绝，系统给禁止光标。 */
+    if (hasOnlyDroppableUrls(event->mimeData())) {
         event->acceptProposedAction();
         return;
     }
@@ -1056,15 +1106,21 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 
 void MainWindow::dropEvent(QDropEvent *event)
 {
-    if (!hasOnlyLocalFileUrls(event->mimeData())) {
+    if (!hasOnlyDroppableUrls(event->mimeData())) {
         event->ignore();
         return;
     }
 
     QStringList files;
     QStringList directories;
+    QStringList urls;
     int ignored = 0;
     for (const QUrl &url : event->mimeData()->urls()) {
+        if (!url.isLocalFile()) {
+            /* 放行范围已由谓词保证（http:// 且非 .mpd）；不做扩展名白名单（§8.11 代价 3）。 */
+            urls.push_back(url.toString());
+            continue;
+        }
         const QString path = url.toLocalFile();
         const QFileInfo info(path);
         if (info.isDir()) {
@@ -1078,17 +1134,18 @@ void MainWindow::dropEvent(QDropEvent *event)
     }
 
     event->acceptProposedAction();
-    /* 顺序固定先文件后目录（§8.10）；目录内容不预筛，交 SDK 扫描白名单。 */
+    /* 顺序固定先文件、再目录、最后 URL（§8.10 注记）；目录内容不预筛，交 SDK 扫描白名单。 */
     for (const QString &path : files) {
         m_commands->addTrack(path.toUtf8().constData());
     }
     for (const QString &path : directories) {
         m_commands->addMusicDirectory(path.toUtf8().constData());
     }
+    for (const QString &url : urls) {
+        m_commands->addTrack(url.toUtf8().constData());
+    }
     if (ignored > 0) {
-        mFilesIgnoredText   = QString("%1 FILES IGNORED - UNSUPPORTED FORMAT").arg(ignored);
-        mFilesIgnoredActive = true;
-        mNowPlayingSubtitle->setText(mFilesIgnoredText);
+        showPinnedNotice(QString("%1 FILES IGNORED - UNSUPPORTED FORMAT").arg(ignored));
     }
 }
 

@@ -100,6 +100,7 @@ private:
     VolumePopup *mVolumePopup;
     PlaylistPopup *mPlaylistPopup;
     AddPopup *mAddPopup;
+    UrlPopup *mUrlPopup;
 
     /* 收藏（本地偏好，ADR 0014）。 */
     QSet<QString> mFavorites;
@@ -140,7 +141,7 @@ protected:
     /* 主列表的 Delete（§8.9）：QListWidget 不处理该键，事件自然上抛到这里。 */
     void keyPressEvent(QKeyEvent *event) override;
 
-    /* 拖放（规格 §8.10）：只接受 file://，先文件后目录。 */
+    /* 拖放（规格 §8.10）：file:// 与放行范围内的 http://，先文件、再目录、最后 URL。 */
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 
@@ -153,6 +154,8 @@ protected:
     /* 曲库根三级解析（§8.10）：注入 > `library/music_root` > 默认探测。 */
     QString resolveMusicRoot(const QString &injected) const;
     void clearFilesIgnoredNotice();
+    /* 常驻 subtitle 覆盖（剔除汇总档与 URL 预检拒绝共用一套，§5.2 注记 2 / §8.11）。 */
+    void showPinnedNotice(const QString &text);
 
     /* Initialize media player. */
     void mediaPlayerInit(PlayerCommandPort *injectedPort);
@@ -195,11 +198,14 @@ private slots:
     /* Volume button clicked. */
     void btn_volume_clicked();
 
-    /* 曲库入口（规格 §8.10）：btn_add 与三项菜单的槽。 */
+    /* 曲库入口（规格 §8.10）：btn_add 与四项菜单的槽。 */
     void btn_add_clicked();
     void requestOpenFiles();
     void requestSetLibraryFolder();
     void requestRescanLibrary();
+    /* URL 入口（规格 §8.11）：显示浮层 / 提交预检与下发。 */
+    void requestOpenUrl();
+    void submitOpenUrl(const QString &url);
 
     /* List item clicked. */
     void listItemClicked(QListWidgetItem *);

@@ -4,6 +4,7 @@
 #include <QWidget>
 
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
@@ -22,7 +23,7 @@ public:
     ~PopupPanel() override;
 
     // 按可用空间定尺寸、定位、显示并取焦点。
-    void popup();
+    virtual void popup();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -111,7 +112,7 @@ private:
     QPushButton *m_cancelButton;
 };
 
-// 添加音乐菜单（规格 §8.10）：三个动作的容器，不承载设置项。
+// 添加音乐菜单（规格 §8.10 / §8.11）：四个动作的容器，不承载设置项。
 // 点击任一项都先关浮层再发信号——与 §8.9 确认条同一纪律，一次点击只发一条命令。
 class AddPopup : public PopupPanel {
     Q_OBJECT
@@ -123,6 +124,7 @@ signals:
     void openFilesRequested();
     void setLibraryFolderRequested();
     void rescanRequested();
+    void openUrlRequested();
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -131,9 +133,42 @@ private slots:
     void openFilesClicked();
     void setLibraryFolderClicked();
     void rescanClicked();
+    void openUrlClicked();
 
 private:
     QPushButton *m_openFiles;
     QPushButton *m_setLibraryFolder;
     QPushButton *m_rescan;
+    QPushButton *m_openUrl;
+};
+
+// URL 输入浮层（规格 §8.11）：QLineEdit + OPEN / CANCEL，一次提交一个终态。
+// 提交与取消都由本类先关浮层，命令与文案判定留给 MainWindow（§8.11 提交表）。
+class UrlPopup : public PopupPanel {
+    Q_OBJECT
+
+public:
+    explicit UrlPopup(QWidget *anchor);
+
+    // 当前输入的已剥空白值；提交槽用它做预检（§8.11）。
+    QString url() const;
+
+    // 显示前清空输入并让输入框取焦点（§8.11「每次打开」）。
+    void popup() override;
+
+signals:
+    // 已关闭浮层后发出；空串表示用户提交了空输入（等同 CANCEL）。
+    void urlSubmitted(const QString &url);
+
+protected:
+    void showEvent(QShowEvent *event) override;
+
+private slots:
+    void submitClicked();
+    void cancelClicked();
+
+private:
+    QLineEdit *m_edit;
+    QPushButton *m_confirm;
+    QPushButton *m_cancel;
 };
