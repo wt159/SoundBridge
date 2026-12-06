@@ -1287,7 +1287,8 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
     /* 播放行：左侧竖条 + 强调背景，且竖条与常态行同列像素不同。 */
     const QRect playRect = list->visualItemRect(list->item(0));
     const QPoint barPoint(playRect.left() + 1, playRect.center().y());
-    QVERIFY2(playingImg.pixelColor(barPoint) != plainImg.pixelColor(barPoint), "播放行竖条未出现");
+    /* 竖条要跟**同一行**的背景比：跟常态行比会被「播放行背景已变」这条通过，判不出竖条在不在。 */
+    QVERIFY2(playingImg.pixelColor(barPoint) != bgOf(playingImg, bgPoint(0)), "播放行竖条未出现");
     QVERIFY2(bgOf(playingImg, bgPoint(0)) != plainPixel, "播放行背景未变化");
 
     /* 字重是播放中的第三项证据，但不在此判：离屏平台（CI 与 ctest 都用
