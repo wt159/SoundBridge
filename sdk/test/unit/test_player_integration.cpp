@@ -1000,8 +1000,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             return;
         }
 
-        // recursiveFileSearch 在 Windows 上回的是反斜杠路径，而 FileProperties 只按 '/'
-        // 切目录，所以 MusicIndex.name 会带上目录前缀；按后缀认文件最稳。
+        // 2026-12-06（裁决 #430）：parseFileName 已认 native '\'，MusicIndex.name 不再带
+        // 目录前缀，且保留扩展名（形如 "song.flac"）。按后缀认文件仍然最稳，不改。
         int goodIndex = -1;
         int badIndex  = -1;
         {

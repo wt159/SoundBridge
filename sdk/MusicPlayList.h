@@ -40,36 +40,47 @@ struct FileProperties {
     std::string extensionName;
     std::string fileDir;
 
+    // 三个字段的口径（2026-12-06，裁决 #430 / 规格 app-ui-spec.md §3.1 注记）：
+    //   fileDir       = 目录部分，分隔符统一 '/'，含末尾 '/'
+    //   fileName      = **真实文件名，含最后一个扩展名**（不再剥，展示层要它来显示格式）
+    //   extensionName = 最后一个点段（含点），无扩展名时为空
     void parseFileName()
     {
         if (fullPath.empty())
             return;
-        // Find the last slash position.
-        size_t lastSlashPos = fullPath.find_last_of("/");
+        // 分隔符必须两种都认：recursiveFileSearch() 返回 native 形态（Windows 为 '\'），
+        // 而 Qt 侧注入的曲库根是 '/' 形式，fullPath 因此可能混用两者。只认 '/' 时
+        // find_last_of 会落在根的父目录上，fileName 吞进根的末段（零信息前缀
+        // "music\"），这正是列表文本长期带前缀的根因。
+        size_t lastSlashPos = fullPath.find_last_of("/\\");
+        // 无分隔符（纯文件名）也要有落点：原实现整块跳过 ⇒ 三字段全空 ⇒
+        // extensionName 为空 ⇒ createExtractor 选不到提取器。结构缺口，不是边界情况。
+        const size_t nameStart = (lastSlashPos == std::string::npos) ? 0 : lastSlashPos + 1;
         if (lastSlashPos != std::string::npos) {
-            // Extract the directory path.
-            fileDir           = fullPath.substr(0, lastSlashPos + 1);
-            // Extract the file name.
-            fileName          = fullPath.substr(lastSlashPos + 1);
-            // 仅 URL 可能带 query / fragment：切最后一个点之前先去掉，避免扩展名被
-            // "?token=..." / "#frag" 污染。本地 POSIX 文件名可合法包含 '#'，
-            // 不能被误剥离，因此只在 http:// / https:// 前缀时才剥离。
-            const bool isUrl = fullPath.compare(0, 7, "http://") == 0
-                            || fullPath.compare(0, 8, "https://") == 0;
-            if (isUrl) {
-                const size_t queryOrFragment = fileName.find_first_of("?#");
-                if (queryOrFragment != std::string::npos) {
-                    fileName = fileName.substr(0, queryOrFragment);
+            fileDir = fullPath.substr(0, nameStart);
+            // 与 id 的口径一致：目录部分的分隔符统一成 '/'。
+            for (size_t i = 0; i < fileDir.size(); ++i) {
+                if (fileDir[i] == '\\') {
+                    fileDir[i] = '/';
                 }
             }
-            // Find the last dot position.
-            size_t lastDotPos = fileName.find_last_of(".");
-            if (lastDotPos != std::string::npos) {
-                // Extract the extension.
-                extensionName = fileName.substr(lastDotPos);
-                // Remove the extension from the file name.
-                fileName      = fileName.substr(0, lastDotPos);
+        }
+        fileName = fullPath.substr(nameStart);
+        // 仅 URL 可能带 query / fragment：切扩展名之前先去掉，避免被 "?token=..." /
+        // "#frag" 污染。本地 POSIX 文件名可合法包含 '#'，不能被误剥离，
+        // 因此只在 http:// / https:// 前缀时才剥离。
+        const bool isUrl = fullPath.compare(0, 7, "http://") == 0
+                        || fullPath.compare(0, 8, "https://") == 0;
+        if (isUrl) {
+            const size_t queryOrFragment = fileName.find_first_of("?#");
+            if (queryOrFragment != std::string::npos) {
+                fileName = fileName.substr(0, queryOrFragment);
             }
+        }
+        // 扩展名单独给出供提取器选择；fileName 不再剥掉它。
+        size_t lastDotPos = fileName.find_last_of(".");
+        if (lastDotPos != std::string::npos) {
+            extensionName = fileName.substr(lastDotPos);
         }
     }
 };

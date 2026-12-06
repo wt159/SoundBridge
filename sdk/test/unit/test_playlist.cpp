@@ -185,7 +185,8 @@ TEST_SUITE("FileProperties")
         props.parseFileName();
 
         REQUIRE(props.fileDir == "/tmp/music/");
-        REQUIRE(props.fileName == "song");
+        // fileName 含扩展名（#430）：展示层靠它显示格式，不再由扩展名缺席来表达。
+        REQUIRE(props.fileName == "song.flac");
         REQUIRE(props.extensionName == ".flac");
     }
 
@@ -198,6 +199,42 @@ TEST_SUITE("FileProperties")
         REQUIRE(props.fileDir == "/tmp/music/");
         REQUIRE(props.fileName == "song");
         REQUIRE(props.extensionName.empty());
+    }
+
+    /* 2026-12-06（裁决 #430）：Windows 上 recursiveFileSearch 返回 native '\'，
+       而注入的根是 '/'，fullPath 会混用两者。只认 '/' 时 fileName 会吞进根的末段，
+       列表文本因此长期带 "music\" 前缀。以下三例钉住修正后的口径。 */
+    TEST_CASE("Parse mixed separators keeps the base name only")
+    {
+        FileProperties props;
+        props.fullPath = "D:/root/music\\song.flac";
+        props.parseFileName();
+
+        REQUIRE(props.fileName == "song.flac");
+        REQUIRE(props.fileDir == "D:/root/music/");
+        REQUIRE(props.extensionName == ".flac");
+    }
+
+    TEST_CASE("Parse mixed separators across several levels")
+    {
+        FileProperties props;
+        props.fullPath = "D:/root\\sub\\song.flac";
+        props.parseFileName();
+
+        REQUIRE(props.fileName == "song.flac");
+        REQUIRE(props.fileDir == "D:/root/sub/");
+    }
+
+    TEST_CASE("Parse a bare file name without any separator")
+    {
+        FileProperties props;
+        props.fullPath = "song.flac";
+        props.parseFileName();
+
+        // 原实现整块跳过 ⇒ 三字段全空 ⇒ 提取器选择失败。现在必须有落点。
+        REQUIRE(props.fileName == "song.flac");
+        REQUIRE(props.extensionName == ".flac");
+        REQUIRE(props.fileDir.empty());
     }
 }
 

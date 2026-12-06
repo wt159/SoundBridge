@@ -537,7 +537,7 @@ TEST_SUITE("PlaylistUrlDispatch")
         REQUIRE(cb.currentBufs.size() == 1);
         MusicPropertiesPtr props = cb.currentBufs.front();
         REQUIRE(props->fileProperties.extensionName == ".wav");
-        REQUIRE(props->fileProperties.fileName == "music");
+        REQUIRE(props->fileProperties.fileName == "music.wav");
         REQUIRE(props->signalProperties.spec.sampleRate > 0);
         REQUIRE(props->signalProperties.durationMs > 0);
     }
@@ -547,13 +547,13 @@ TEST_SUITE("PlaylistUrlDispatch")
         FileProperties withQuery;
         withQuery.fullPath = "http://127.0.0.1:1234/music.wav?token=abc";
         withQuery.parseFileName();
-        REQUIRE(withQuery.fileName == "music");
+        REQUIRE(withQuery.fileName == "music.wav");
         REQUIRE(withQuery.extensionName == ".wav");
 
         FileProperties withFragment;
         withFragment.fullPath = "http://127.0.0.1:1234/music.wav#seg";
         withFragment.parseFileName();
-        REQUIRE(withFragment.fileName == "music");
+        REQUIRE(withFragment.fileName == "music.wav");
         REQUIRE(withFragment.extensionName == ".wav");
     }
 
@@ -563,7 +563,7 @@ TEST_SUITE("PlaylistUrlDispatch")
         local.fullPath = "/tmp/music/song#x.wav";
         local.parseFileName();
         REQUIRE(local.extensionName == ".wav");
-        REQUIRE(local.fileName == "song#x");
+        REQUIRE(local.fileName == "song#x.wav");
     }
 }
 
