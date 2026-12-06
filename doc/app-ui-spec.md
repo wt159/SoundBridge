@@ -184,12 +184,27 @@
 - 不解析路径、不取扩展名、不读取元数据；命名归提取器/SDK，UI 不改写。
 - 现状形如 `music\48000_fltp_1`，属预期，不是缺陷。
 
+**注（2026-12-06，裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)）**：上三条不变。列表按 `ElideRight` 截断时，每条条目必须设置 `toolTip` = **同一条目文本原文**（`TrackInfo.name`，不含路径、不做任何改写），让 310 px 宽度下被截断的长名有可读出口。`toolTip` 不新增字段、不解析路径，不违反上条「不解析路径、不读取元数据」——它只是同一字段在悬停时的完整呈现。
+
 ### 3.2 选中态与播放中
 
 - 两个标记**必须同时可区分**：选中（当前选择行）与播放中（`kRolePlaying = true` 的行）。
 - 播放中标记至少包含两项可见证据：行背景变化 + 左侧竖条；选中标记由选中态提供。
 - 同一行可以同时是选中与播放中，此时两种标记都要可见。
 - 切换曲目或重建列表后，旧行的播放中标记必须清除，新行必须设置。
+
+**注（2026-12-06，裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)）：三态通道分离**。上四条不变，但其视觉实现自本日起按「一个状态只占自己的通道」执行——任一状态不得借用他状态的通道：
+
+| 状态 | 背景 | 左侧竖条 | 字重 | 文本色 |
+|---|---|---|---|---|
+| hover | 中性提亮（无彩色） | 无 | 不变 | 不变 |
+| 选中 | 强调色块 | 无 | 不变 | 不变 |
+| 播放中 | 强调色块 | 3 px 强调竖条 | 加粗 | 不变 |
+
+- 播放中的两项证据仍是「行背景变化 + 左侧竖条」；加粗是**第三项**，不得替代前两项中的任何一项。
+- 选中与播放中同处一行时背景相同，两标记的同时可读性由**竖条 + 字重**承担，灰度化截图下仍成立。
+- **文本色不承载任何行状态**：`::item:hover` 与 `::item:selected` 一律不得声明 `color`。此前两者共用同一强调色、截图无法归因，根因即此；且自绘委托在绘制文本前清除 `State_Selected`，`::item:selected` 的 `color` 从未生效，属死规则。
+- 背景三档（选中 / 播放 / 播放且选中）随之压缩为**两档**：hover 一档、选中与播放中共用一档。删除 `kPlayBg` / `kPlayBgSelected`，只留 `kRowHoverBg` / `kRowSelectedBg` / `kRowPlayingBar`。
 
 ### 3.3 点击语义
 
@@ -463,6 +478,12 @@
 **更正三（2026-11-21，[#228](https://github.com/wt159/SoundBridge/issues/228) 落地）**：`UI-V2` 的通过条件恢复为原文口径——最小尺寸 `960×540` 下无重叠、无裁切，且列表出现滚动条。此前「收窄为默认 `1200×720` 无裁切」只覆盖缺口期，随本票落地作废；`UI-V2` 的判定列（「缩到 960×540 截图」）也因此重新可用。上表单元格不改。
 
 **更正四（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235) 落地）**：`UI-V8` 作废——`mListMask` 是死对象（构造时几何高度被 `setMinimumHeight(50)` 钳制、`hide()` 后从未 `show()`、无任何消费方），随三控件转正一并删除，`mListMask` 也不再是锚点（§1.3 该行同步作废）。删除理由与替代物见 ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md)：列表底部不再需要遮罩，浮层自行管理边界。上表 `UI-V8` 单元格保留时点原文。
+
+**更正五（2026-12-06，裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)）**：`UI-V4` 的判定口径、`UI-V2` 的滚动条半边与 `UI-V6` 的适用范围按本条执行；上表单元格保留时点原文。
+
+1. `UI-V4`：不再判「选中 / 播放中 / hover 三种状态色两两不同」。该判法只约束背景一个通道，一旦两个状态共用背景就必然判不过，也无法表达 hover 与选中的语义差。改判**通道三元组 `(背景, 竖条, 字重)`**：三态的三元组两两不同，且任两态叠加（选中 + 播放中、hover + 选中、hover + 播放中）后的三元组与这两个状态各自单独出现时都不同。三元组由 `MainWindow::listRowStyle()` 纯函数给出、机器断言，因此仍为半自动分级；「好不好看」永久人工，`UI-V3` 口径不变。
+2. `UI-V2` 的滚动条半边（「列表出现滚动条」）口径不变。滚动条由 6 px 加宽至 8 px、handle 不透明度上调并给槽加底色——这只会让「有滚动条」更容易判，不会把「有」判成「无」。
+3. `UI-V6`：选择器约束的适用范围由「`style.qss`」扩为「**全部样式来源**」。`QWidget::setStyleSheet()` 的运行期调用一律视为 `UI-V6` 不满足；唯一允许的样式装载点是 `app/main.cpp` 中 `qApp->setStyleSheet()` 读取 qrc 内 `style.qss` 的那一处。核对方式 A：全仓库 `setStyleSheet(` 只允许出现在该装载点。并回 qss 时选择器由类型选择器升为 ID 选择器（`QListWidget::item` → `QListWidget#mListWidget::item`），因控件级样式表整体删除，不存在特异性竞争；`padding` / `border-bottom` 是否仍生效须以截图核对，不靠推导。
 
 ## 8. 占位控件与转正控件
 
@@ -948,6 +969,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注记（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：上表新增 `LIB` 区 6 条（`UI-LIB12`–`UI-LIB17`），在册总数 **78 → 84**，自动 **70 → 76**，半自动 5、人工 3 不变（合计行与标题计数保留时点原文）。6 条全为自动分级，落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**、不改 `TIMEOUT`；新增锚点 5 个（§1.3），`AppUiTests.cpp` 的 `kAnchors` 常量必须同步追加（实现期项）。
 
+**注记（2026-12-06，裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)）**：上表 `V` 行 `UI-V4` 的判别式「断言选中 / 播放 / 播放且选中三种 `QBrush` 两两可区分」由 §7 更正五取代——改判通道三元组 `(背景, 竖条, 字重)`，分级仍为半自动、仍 1 条。在册总数 **84 不变**，自动 76 / 半自动 5 / 人工 3 不变（合计行与标题计数保留时点原文）。不新增 ctest 目标、不新增锚点；测试函数 `v4_state_colors_pairwise_distinct` 随之更名为 `v4_state_channels_pairwise_distinct`，`V` 区函数数仍为 9。
+
 ### 9.7.3 环境与隔离
 
 1. **offscreen 插件必须随测试 exe 部署**。2026-11-22 实测：把 `platforms/qoffscreen.dll` 拷到 exe 同目录后，`SoundBridge.exe` 才能在 `QT_QPA_PLATFORM=offscreen` 下建窗并写出 `render state=` 日志；缺它时进程停在 `Could not find the Qt platform plugin "offscreen"` 的致命对话框上，不返回、不写日志，`timeout` 只能看到退出码 `124`。`windeployqt` 的默认部署不含 offscreen，必须显式拷。
@@ -1073,3 +1096,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-11-30（地图 [#374](https://github.com/wt159/SoundBridge/issues/374) 收口）：曲库入口与文件接入。§1.3 增 5 个锚点（`btn_add` / `mAddPopup` / `btn_addFiles` / `btn_addDir` / `btn_rescan`）；§1.4 增四条入口文案；§3.5 增两层来源注记；§5.2 增「显式失败 vs 批量汇总」判别键与剔除汇总档；§6.1 增 `library/music_root` 行与写入档位注记；§6.3 启动顺序第 4 步注记；§8.7 浮层数注记；新增 §8.10（两层模型 / 入口 / 打开文件 / 换根与重扫 / 拖放 / 测试接缝 / 已知代价）；§9.1 增 `LIB` 区，§9.2 增 `UI-A14`–`UI-A18` 与 `UI-A13` 收窄注记，§9.3 增步骤 22–25，§9.7.1 端口 19 → 20 与 `AppUiPorts` 四字段注记，§9.7.2 增 `LIB` 行与计数注记（67 → 78，自动 60 → 70），§9.7.5 增对话框呈现人工项，§10 增定向解除注记。ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md) / [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 各追加注记。本图零代码。
 - 2026-12-02（地图 [#390](https://github.com/wt159/SoundBridge/issues/390) 收口）：Windows 分发契约另立 [`distribution-spec.md`](distribution-spec.md)。本文文首加一行增补，§6.1 / §6.3 / §8.10 / §9.2 各追加指针注记（便携态 ini、安装态不探测、日志兜底、`UI-A14` 收窄），§10 追加定向解除注记。**既有行一字未改，在册判据总数不变，零代码**。ADR [0023](../docs/adr/0023-version-source-and-tag-mirror.md) / [0024](../docs/adr/0024-distribution-shape-and-runtime-state.md) 同批落地。
 - 2026-12-06（地图 [#417](https://github.com/wt159/SoundBridge/issues/417) 收口）：app 侧网络音频源入口。§1.3 增 5 个锚点（`btn_addUrl` / `mUrlPopup` / `mUrlEdit` / `btn_urlConfirm` / `btn_urlCancel`）；§1.4 增网络音频源入口文案（`Open URL` / `OPEN` / `CANCEL`）；§5.2 增两条 UI 侧拒绝档；§8.7 浮层数注记（三 → 四）；§8.10 拖放表下增时点注记（`http://` 放行，`https://` / `.mpd` 仍整批拒绝）；新增 §8.11（入口 / 提交与校验 / 能力边界与呈现 / 已知代价 / 判据）；§9.3 增步骤 26–27；§9.7.1 增「不新增注入缝」注记；§9.7.2 增 `LIB` 行与计数注记（78 → 84，自动 70 → 76）；§10 增定向解除注记。ADR 无新增、无修订（ADR 0015 不豁免、ADR 0016 不改）。**既有行一字未改，零代码**，执行走图外票。
+- 2026-12-06（裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 首个裁决）：列表行三态通道分离与样式收敛。§3.1 增 `toolTip` 注记（截断时以同一条目文本原文作提示，不改写、不带路径）；§3.2 增「三态通道分离」注记（hover / 选中 / 播放中各自独占通道，文本色不承载状态，背景三档压缩为两档，常量改为 `kRowHoverBg` / `kRowSelectedBg` / `kRowPlayingBar`）；§7 增更正五（`UI-V4` 改判通道三元组 `(背景, 竖条, 字重)`、`UI-V2` 滚动条半边口径不变、`UI-V6` 扩为含运行期 `setStyleSheet`）；§9.7.2 增 `UI-V4` 口径注记。**既有行一字未改，在册判据总数 84 不变，零代码**，执行走图外票。
