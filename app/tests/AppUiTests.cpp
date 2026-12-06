@@ -1,6 +1,6 @@
 // AppUiTests —— app 层 UI 判据自动化（地图 #248 / 执行票 #257）。
 //
-// 判据真源：doc/app-ui-spec.md §9.7.2（在册 78 条：自动 70 / 半自动 5 / 人工 3）。
+// 判据真源：doc/app-ui-spec.md §9.7.2（在册 84 条：自动 76 / 半自动 5 / 人工 3）。
 // 本文件按判据编号命名用例；`UI-VOL1` / `UI-VOL2` 由既有 MusicPlayerVolume +
 // PcmGain 单测承担，本目标不重复（§9.7.2）；永久人工三条（UI-E2 呈现半边 /
 // UI-V3 / UI-P4）不写用例（§9.7.5）。
@@ -33,6 +33,7 @@
 #include <QMimeData>
 #include <QUrl>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPointer>
 #include <QPushButton>
@@ -59,6 +60,8 @@ const QStringList kAnchors = {
     "btn_mute",        "mPlaylistPopup",  "mPanelList",         "btn_clear",
     "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",   "btn_add",
     "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
+    "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
+    "btn_urlCancel",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -326,6 +329,12 @@ private slots:
     void lib9_drop_all_ignored_zero_commands();
     void lib10_root_resolution_three_levels();
     void lib11_explicit_failure_subtitle_has_no_suffix();
+    void lib12_url_entry_and_focus();
+    void lib13_url_success_adds_track_exactly_once();
+    void lib14_url_precheck_table();
+    void lib15_url_cancel_and_escape();
+    void lib16_drop_mixed_order_files_dirs_urls();
+    void lib17_drop_rejects_https_or_mpd();
 
     /* 形态区：运行期形态（便携 / 安装）的 app 侧前提（地图 #390 / 执行票 #406）。
        不是新的 UI 判据，落的是 `PKG-M7` 的自动化半边：安装态不扫进程工作目录。 */
@@ -1198,7 +1207,7 @@ void AppUiTests::v6_qss_selectors_stay_within_anchors()
     QRegularExpression singleColon("(?<!:):(handle|sub-page|add-line|sub-line)\\b");
     QVERIFY2(!singleColon.match(qss).hasMatch(), "single-colon pseudo element found");
 
-    /* ⑤ 28 个锚点全部落在实际窗口树里。 */
+    /* ⑤ 全部锚点都落在实际窗口树里（§1.3 增补后 33 个）。 */
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
@@ -2175,6 +2184,293 @@ void AppUiTests::lib11_explicit_failure_subtitle_has_no_suffix()
         soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1,
         "3 files cannot be played", QString());
     QCOMPARE(batch, QString("3 FILES CANNOT BE PLAYED"));
+}
+
+void AppUiTests::lib12_url_entry_and_focus()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_add_clicked"));
+    QTest::qWait(20);
+    QPushButton *urlItem = btnOf(w.get(), "btn_addUrl");
+    QVERIFY(urlItem != nullptr);
+    /* 第四项恒可见、文案逐字（§1.4 / §8.11）。 */
+    QVERIFY(urlItem->isVisible());
+    QCOMPARE(urlItem->text(), QString("Open URL"));
+
+    urlItem->click();
+    QTest::qWait(20);
+
+    QWidget *addPopup = w->findChild<QWidget *>("mAddPopup");
+    QWidget *popup    = w->findChild<QWidget *>("mUrlPopup");
+    QLineEdit *edit   = w->findChild<QLineEdit *>("mUrlEdit");
+    QPushButton *confirm = btnOf(w.get(), "btn_urlConfirm");
+    QPushButton *cancel  = btnOf(w.get(), "btn_urlCancel");
+    QVERIFY(addPopup != nullptr && popup != nullptr && edit != nullptr);
+    QVERIFY(confirm != nullptr && cancel != nullptr);
+    /* 菜单先关、URL 浮层再开（§8.11 入口）；输入为空且持焦点。 */
+    QVERIFY(!addPopup->isVisible());
+    QVERIFY(popup->isVisible());
+    QCOMPARE(edit->text(), QString());
+    QCOMPARE(popup->focusWidget(), static_cast<QWidget *>(edit));
+    QVERIFY(confirm->isVisible());
+    QVERIFY(cancel->isVisible());
+    QCOMPARE(confirm->text(), QString("OPEN"));
+    QCOMPARE(cancel->text(), QString("CANCEL"));
+}
+
+void AppUiTests::lib13_url_success_adds_track_exactly_once()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.calls.clear();
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    QLineEdit *edit = w->findChild<QLineEdit *>("mUrlEdit");
+    QVERIFY(edit != nullptr);
+
+    /* ① OPEN：URL 逐字下发（含 query 与 fragment），恰一次，浮层关闭。 */
+    const QString verbatim = "http://example.com/a.mp3?token=abc#frag";
+    edit->setText(verbatim);
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.calls.size(), 1);
+    QCOMPARE(fake.calls.at(0).name, QString("addTrack"));
+    QCOMPARE(fake.lastArgOf("addTrack"), verbatim);
+    /* 瞬态语义（§8.11）：不自动播放、不写根、不清列表。 */
+    QCOMPARE(fake.countOf("playPause"), 0);
+    QCOMPARE(fake.countOf("clearPlaylist"), 0);
+    QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
+
+    /* ② 回车与 OPEN 同槽；首尾空白在提交前剥掉。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("  http://example.com/b.ogg  ");
+    QTest::keyClick(edit, Qt::Key_Return);
+    QTest::qWait(20);
+    QCOMPARE(fake.countOf("addTrack"), 2);
+    QCOMPARE(fake.lastArgOf("addTrack"), QString("http://example.com/b.ogg"));
+    QCOMPARE(fake.calls.size(), 2);
+    QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
+
+    /* ③ 百分号编码不参与 .mpd 判定（与 UrlSource 的原始子串口径同源）：放行、逐字下发。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("http://example.com/a.mp%64");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.countOf("addTrack"), 3);
+    QCOMPARE(fake.lastArgOf("addTrack"), QString("http://example.com/a.mp%64"));
+    QCOMPARE(fake.calls.size(), 3);
+}
+
+void AppUiTests::lib14_url_precheck_table()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    /* 基线：subtitle 来自状态帧，用于判断「空白提交零变化」。 */
+    fake.state.subtitle = "NOW PLAYING";
+    inject(w.get(), &fake);
+    fake.calls.clear();
+    QLabel *subtitle = w->findChild<QLabel *>("mNowPlayingSubtitle");
+    QVERIFY(subtitle != nullptr);
+
+    /* ① 空 / 全空白：零命令、等同 CANCEL，subtitle 不动（§8.11 提交表）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    QLineEdit *edit = w->findChild<QLineEdit *>("mUrlEdit");
+    QVERIFY(edit != nullptr);
+    edit->setText("   ");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.calls.size(), 0);
+    QCOMPARE(subtitle->text(), QString("NOW PLAYING"));
+    QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
+
+    /* ② 非 http:// 前缀：两条样本（https 与裸域名）都只给唯一文案。 */
+    const QStringList notHttp = {"https://example.com/a.mp3", "example.com/a.mp3"};
+    for (const QString &input : notHttp) {
+        QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+        QTest::qWait(20);
+        edit->setText(input);
+        btnOf(w.get(), "btn_urlConfirm")->click();
+        QTest::qWait(20);
+        QCOMPARE(fake.calls.size(), 0);
+        QCOMPARE(subtitle->text(), QString("ONLY HTTP:// URLS ARE SUPPORTED"));
+        QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
+    }
+
+    /* ③ .mpd（大小写不敏感，query/fragment 不参与扩展名判定）：另一条文案。 */
+    const QStringList dash = {"http://example.com/a.MPD", "http://example.com/a.mpd?x=1#y"};
+    for (const QString &input : dash) {
+        QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+        QTest::qWait(20);
+        edit->setText(input);
+        btnOf(w.get(), "btn_urlConfirm")->click();
+        QTest::qWait(20);
+        QCOMPARE(fake.calls.size(), 0);
+        QCOMPARE(subtitle->text(), QString("DASH IS NOT SUPPORTED"));
+        QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
+    }
+
+    /* ④ 空白提交等同 CANCEL：不清常驻档，随后一帧仍显示上一条拒绝文案（§5.2 注记 2）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("  ");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.calls.size(), 0);
+    fake.state.subtitle = "NOW PLAYING";
+    inject(w.get(), &fake);
+    QCOMPARE(subtitle->text(), QString("DASH IS NOT SUPPORTED"));
+}
+
+void AppUiTests::lib15_url_cancel_and_escape()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.subtitle = "NOW PLAYING";
+    inject(w.get(), &fake);
+    fake.calls.clear();
+    QLabel *subtitle = w->findChild<QLabel *>("mNowPlayingSubtitle");
+    QWidget *popup   = w->findChild<QWidget *>("mUrlPopup");
+    QLineEdit *edit  = w->findChild<QLineEdit *>("mUrlEdit");
+    QVERIFY(subtitle != nullptr && popup != nullptr && edit != nullptr);
+
+    /* ① CANCEL：零命令、subtitle 不变、浮层关闭。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("http://example.com/cancel.mp3");
+    btnOf(w.get(), "btn_urlCancel")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.calls.size(), 0);
+    QCOMPARE(subtitle->text(), QString("NOW PLAYING"));
+    QVERIFY(!popup->isVisible());
+
+    /* ② Esc 在 mUrlEdit 持焦点时同样关闭并丢弃输入（§8.11）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("http://example.com/escape.mp3");
+    edit->setFocus(Qt::PopupFocusReason);
+    QCOMPARE(popup->focusWidget(), static_cast<QWidget *>(edit));
+    QTest::keyClick(edit, Qt::Key_Escape);
+    QTest::qWait(20);
+    QCOMPARE(fake.calls.size(), 0);
+    QCOMPARE(subtitle->text(), QString("NOW PLAYING"));
+    QVERIFY(!popup->isVisible());
+
+    /* ③ 重新打开：上一次的输入不保留（§8.11「每次打开清空」）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    QVERIFY(popup->isVisible());
+    QCOMPARE(edit->text(), QString());
+    QCOMPARE(popup->focusWidget(), static_cast<QWidget *>(edit));
+    btnOf(w.get(), "btn_urlCancel")->click();
+    QTest::qWait(20);
+}
+
+void AppUiTests::lib16_drop_mixed_order_files_dirs_urls()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<DropTestWindow> w(makeDropWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    /* 先制造一个常驻拒绝档（URL 预检）：成功拖入属显式命令，旧档必须让位（§5.2 注记 2）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    w->findChild<QLineEdit *>("mUrlEdit")->setText("https://example.com/stale.mp3");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QLabel *subtitle = w->findChild<QLabel *>("mNowPlayingSubtitle");
+    QVERIFY(subtitle != nullptr);
+    QCOMPARE(subtitle->text(), QString("ONLY HTTP:// URLS ARE SUPPORTED"));
+    fake.calls.clear();
+
+    const QString file = g_musicDir + "/drop_url.wav";
+    QFile probe(file);
+    QVERIFY(probe.open(QIODevice::WriteOnly));
+    probe.close();
+    const QString directory = g_musicDir + "/drop_url_dir";
+    QDir().mkpath(directory);
+    const QString url = "http://example.com/live.mp3?x=1";
+
+    /* 混合拖入且 URL 在最前：分派顺序仍是文件 → 目录 → URL（§8.10 注记）。 */
+    QMimeData mime;
+    mime.setUrls(QList<QUrl>() << QUrl(url) << QUrl::fromLocalFile(directory)
+                              << QUrl::fromLocalFile(file));
+    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    w->dropEvent(&drop);
+
+    QVERIFY(drop.isAccepted());
+    QCOMPARE(fake.calls.size(), 3);
+    QCOMPARE(fake.calls.at(0).name, QString("addTrack"));
+    QCOMPARE(fake.calls.at(0).args.first(), file);
+    QCOMPARE(fake.calls.at(1).name, QString("addMusicDirectory"));
+    QCOMPARE(fake.calls.at(1).args.first(), QDir(directory).absolutePath());
+    QCOMPARE(fake.calls.at(2).name, QString("addTrack"));
+    QCOMPARE(fake.calls.at(2).args.first(), url);
+    /* 不做扩展名白名单与剔除计数（§8.11 代价 3）；旧拒绝档已清，下一帧回到状态文案。 */
+    fake.state.subtitle = "NOW PLAYING";
+    inject(w.get(), &fake);
+    QCOMPARE(subtitle->text(), QString("NOW PLAYING"));
+}
+
+void AppUiTests::lib17_drop_rejects_https_or_mpd()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<DropTestWindow> w(makeDropWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.calls.clear();
+
+    const QString good = g_musicDir + "/drop_reject.wav";
+    QFile probe(good);
+    QVERIFY(probe.open(QIODevice::WriteOnly));
+    probe.close();
+
+    /* 混入越界 URL ⇒ 整批拒绝：dragEnter 即 ignore，drop 零命令（同批本地文件也不下发）。 */
+    const QStringList rejected = {"https://example.com/a.mp3", "http://example.com/a.mpd"};
+    for (const QString &bad : rejected) {
+        QMimeData mime;
+        mime.setUrls(QList<QUrl>() << QUrl::fromLocalFile(good) << QUrl(bad));
+        QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton,
+                              Qt::NoModifier);
+        w->dragEnterEvent(&enter);
+        QVERIFY2(!enter.isAccepted(), qPrintable("dragEnter accepted: " + bad));
+
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton,
+                        Qt::NoModifier);
+        w->dropEvent(&drop);
+        QVERIFY2(!drop.isAccepted(), qPrintable("drop accepted: " + bad));
+        QCOMPARE(fake.calls.size(), 0);
+    }
+
+    /* 正对照：同形批只把越界项换成放行范围内的 http:// ⇒ 接受（拒绝不是恒假）。 */
+    QMimeData okMime;
+    okMime.setUrls(QList<QUrl>() << QUrl("http://example.com/a.mp3"));
+    QDragEnterEvent okEnter(QPoint(5, 5), Qt::CopyAction, &okMime, Qt::LeftButton,
+                            Qt::NoModifier);
+    w->dragEnterEvent(&okEnter);
+    QVERIFY(okEnter.isAccepted());
 }
 
 void AppUiTests::shape1_install_state_skips_default_probe()

@@ -7,6 +7,7 @@
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QScreen>
@@ -356,9 +357,10 @@ AddPopup::AddPopup(QWidget *anchor)
     , m_openFiles(nullptr)
     , m_setLibraryFolder(nullptr)
     , m_rescan(nullptr)
+    , m_openUrl(nullptr)
 {
-    /* 三项内容自适应：3 × 28 高 + 2 × 2 间距 + 上下留白 12 = 100（§8.10）。 */
-    setPreferredSize(200, 100);
+    /* 四项内容自适应：4 × 28 高 + 3 × 2 间距 + 上下留白 12 = 130（§8.10 / §8.11）。 */
+    setPreferredSize(200, 130);
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
@@ -376,9 +378,14 @@ AddPopup::AddPopup(QWidget *anchor)
     m_rescan->setObjectName("btn_rescan");
     layout->addWidget(m_rescan);
 
+    m_openUrl = new QPushButton("Open URL", this);
+    m_openUrl->setObjectName("btn_addUrl");
+    layout->addWidget(m_openUrl);
+
     connect(m_openFiles, SIGNAL(clicked()), this, SLOT(openFilesClicked()));
     connect(m_setLibraryFolder, SIGNAL(clicked()), this, SLOT(setLibraryFolderClicked()));
     connect(m_rescan, SIGNAL(clicked()), this, SLOT(rescanClicked()));
+    connect(m_openUrl, SIGNAL(clicked()), this, SLOT(openUrlClicked()));
 }
 
 void AddPopup::openFilesClicked()
@@ -397,6 +404,12 @@ void AddPopup::rescanClicked()
 {
     hide();
     emit rescanRequested();
+}
+
+void AddPopup::openUrlClicked()
+{
+    hide();
+    emit openUrlRequested();
 }
 
 void AddPopup::showEvent(QShowEvent *event)
@@ -428,4 +441,78 @@ void PlaylistPopup::updateCurrentIndex(int index)
         m_list->setCurrentRow(index);
         m_list->scrollToItem(m_list->item(index), QAbstractItemView::PositionAtCenter);
     }
+}
+
+UrlPopup::UrlPopup(QWidget *anchor)
+    : PopupPanel("mUrlPopup", anchor)
+    , m_edit(nullptr)
+    , m_confirm(nullptr)
+    , m_cancel(nullptr)
+{
+    /* 单行输入 + 一行按钮：28 + 6 + 28 + 上下留白 16 = 78（§8.11）。 */
+    setPreferredSize(320, 78);
+
+    QVBoxLayout *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(6);
+
+    m_edit = new QLineEdit(this);
+    m_edit->setObjectName("mUrlEdit");
+    layout->addWidget(m_edit);
+
+    QHBoxLayout *buttons = new QHBoxLayout();
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(4);
+    buttons->addStretch(1);
+
+    m_confirm = new QPushButton("OPEN", this);
+    m_confirm->setObjectName("btn_urlConfirm");
+    buttons->addWidget(m_confirm);
+
+    m_cancel = new QPushButton("CANCEL", this);
+    m_cancel->setObjectName("btn_urlCancel");
+    buttons->addWidget(m_cancel);
+
+    layout->addLayout(buttons);
+
+    /* 两个提交入口同槽（§8.11）：回车与点 OPEN 是同一个终态。 */
+    connect(m_confirm, SIGNAL(clicked()), this, SLOT(submitClicked()));
+    connect(m_cancel, SIGNAL(clicked()), this, SLOT(cancelClicked()));
+    connect(m_edit, SIGNAL(returnPressed()), this, SLOT(submitClicked()));
+}
+
+QString UrlPopup::url() const
+{
+    return m_edit != nullptr ? m_edit->text().trimmed() : QString();
+}
+
+void UrlPopup::popup()
+{
+    PopupPanel::popup();
+    /* 底座在 show() 之后把焦点收回面板自身；输入框必须拿回来，否则打开即无法键入。 */
+    if (m_edit != nullptr) {
+        m_edit->setFocus(Qt::PopupFocusReason);
+    }
+}
+
+void UrlPopup::showEvent(QShowEvent *event)
+{
+    PopupPanel::showEvent(event);
+    /* 每次打开清空（§8.11）：上一次的输入不跨会话残留，拒绝后也不保留。 */
+    if (m_edit != nullptr) {
+        m_edit->clear();
+    }
+}
+
+void UrlPopup::submitClicked()
+{
+    /* 先关再发（与 §8.9 确认条同纪律）：浮层是一次性命令面，终态只有一个。 */
+    const QString submitted = url();
+    hide();
+    emit urlSubmitted(submitted);
+}
+
+void UrlPopup::cancelClicked()
+{
+    hide();
 }
