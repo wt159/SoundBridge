@@ -1,5 +1,6 @@
 ﻿#include "mainwindow.h"
 #include "ExtractorFactory.h"
+#include "UrlSource.h"
 #include "runtimeshape.h"
 #include <QApplication>
 #include <QCoreApplication>
@@ -118,14 +119,24 @@ bool isSupportedAudioPath(const QString &path)
     return ExtractorFactory::isSupportedExtension(QFileInfo(path).suffix().toStdString());
 }
 
-/* §8.11 提交预检与 §8.10 拖放共用的放行判定：只认字面 `http://` 前缀，且路径
-   剥 `?#` 后不以 `.mpd` 结尾（大小写不敏感，与 UrlSource::isMpdExtensionUrl 同源）。 */
-bool isAllowedHttpUrl(const QString &url)
+/* §8.11 提交预检与 §8.10 拖放共用的放行判定（唯一分类点）：只认字面 `http://`
+   前缀；`.mpd` 判定直接调 SDK 的 UrlSource::isMpdExtensionUrl（剥 `?#`、大小写
+   不敏感、不解码百分号），与分派层同源，不留第二套实现。 */
+enum class UrlVerdict {
+    Allowed,
+    NotHttp,
+    Dash,
+};
+
+UrlVerdict classifyHttpUrl(const QString &url)
 {
     if (!url.startsWith(QStringLiteral("http://"))) {
-        return false;
+        return UrlVerdict::NotHttp;
     }
-    return !QUrl(url).path().endsWith(QStringLiteral(".mpd"), Qt::CaseInsensitive);
+    if (UrlSource::isMpdExtensionUrl(url.toStdString())) {
+        return UrlVerdict::Dash;
+    }
+    return UrlVerdict::Allowed;
 }
 
 /* 拖放放行：每个 URL 要么是本地文件，要么在 http:// 放行范围内；任一不合即整批拒绝
@@ -140,11 +151,11 @@ bool hasOnlyDroppableUrls(const QMimeData *mimeData)
         return false;
     }
     for (const QUrl &url : urls) {
-        if (url.isLocalFile()) {
+        if (!url.isLocalFile()) {
+            if (classifyHttpUrl(url.toString()) != UrlVerdict::Allowed) {
+                return false;
+            }
             continue;
-        }
-        if (!isAllowedHttpUrl(url.toString())) {
-            return false;
         }
     }
     return true;
@@ -1077,20 +1088,23 @@ void MainWindow::requestOpenUrl()
 void MainWindow::submitOpenUrl(const QString &url)
 {
     /* 浮层已由 UrlPopup 关闭（三种终态都关，§8.11）；这里只决定命令与文案。 */
-    clearFilesIgnoredNotice();
     if (url.isEmpty()) {
-        return; /* 空/全空白：零命令，等同 CANCEL。 */
+        /* 空/全空白等同 CANCEL：零命令，也不清常驻档（不是一次命令）。 */
+        return;
     }
-    if (!url.startsWith(QStringLiteral("http://"))) {
+    /* 非空提交是显式用户命令：常驻档到此为止（§5.2 注记 2 的寿命规则）。 */
+    clearFilesIgnoredNotice();
+    switch (classifyHttpUrl(url)) {
+    case UrlVerdict::NotHttp:
         showPinnedNotice(QStringLiteral("ONLY HTTP:// URLS ARE SUPPORTED"));
         return;
-    }
-    if (!isAllowedHttpUrl(url)) {
-        /* 走到这里只剩 `.mpd`：`https://` 已被前缀挡掉（§8.11 提交表）。 */
+    case UrlVerdict::Dash:
         showPinnedNotice(QStringLiteral("DASH IS NOT SUPPORTED"));
         return;
+    case UrlVerdict::Allowed:
+        m_commands->addTrack(url.toUtf8().constData());
+        return;
     }
-    m_commands->addTrack(url.toUtf8().constData());
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
@@ -1110,6 +1124,8 @@ void MainWindow::dropEvent(QDropEvent *event)
         event->ignore();
         return;
     }
+    /* 拖入是显式用户命令：旧常驻档（剔除汇总 / URL 预检拒绝）到此为止（§5.2 注记 2）。 */
+    clearFilesIgnoredNotice();
 
     QStringList files;
     QStringList directories;

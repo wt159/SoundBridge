@@ -123,7 +123,8 @@ private:
     std::function<QString()> mSelectDirectory;
     /* 换根/重扫的链式第二步（§8.10）：非空 = 等列表空帧后要提交的根。 */
     QString mPendingLibraryScan;
-    /* 剔除汇总档（§5.2 注记 2）：保留到下一次显式用户命令或新错误。 */
+    /* 常驻 subtitle 覆盖（§5.2 注记 2）：剔除汇总档与 §8.11 两条 URL 预检拒绝共用，
+       保留到下一次非空提交/拖入等显式用户命令或新错误。 */
     QString mFilesIgnoredText;
     bool mFilesIgnoredActive = false;
     /* 曲库根是否由用户确认过（§6.1）：只有为真时 closeEvent 才兜底写键。 */

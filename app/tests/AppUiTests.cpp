@@ -2260,6 +2260,16 @@ void AppUiTests::lib13_url_success_adds_track_exactly_once()
     QCOMPARE(fake.lastArgOf("addTrack"), QString("http://example.com/b.ogg"));
     QCOMPARE(fake.calls.size(), 2);
     QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
+
+    /* ③ 百分号编码不参与 .mpd 判定（与 UrlSource 的原始子串口径同源）：放行、逐字下发。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("http://example.com/a.mp%64");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.countOf("addTrack"), 3);
+    QCOMPARE(fake.lastArgOf("addTrack"), QString("http://example.com/a.mp%64"));
+    QCOMPARE(fake.calls.size(), 3);
 }
 
 void AppUiTests::lib14_url_precheck_table()
@@ -2314,6 +2324,17 @@ void AppUiTests::lib14_url_precheck_table()
         QCOMPARE(subtitle->text(), QString("DASH IS NOT SUPPORTED"));
         QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
     }
+
+    /* ④ 空白提交等同 CANCEL：不清常驻档，随后一帧仍显示上一条拒绝文案（§5.2 注记 2）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    edit->setText("  ");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QCOMPARE(fake.calls.size(), 0);
+    fake.state.subtitle = "NOW PLAYING";
+    inject(w.get(), &fake);
+    QCOMPARE(subtitle->text(), QString("DASH IS NOT SUPPORTED"));
 }
 
 void AppUiTests::lib15_url_cancel_and_escape()
@@ -2371,6 +2392,16 @@ void AppUiTests::lib16_drop_mixed_order_files_dirs_urls()
     m_lastWindow = w.get();
     w->show();
     QTest::qWait(30);
+
+    /* 先制造一个常驻拒绝档（URL 预检）：成功拖入属显式命令，旧档必须让位（§5.2 注记 2）。 */
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QTest::qWait(20);
+    w->findChild<QLineEdit *>("mUrlEdit")->setText("https://example.com/stale.mp3");
+    btnOf(w.get(), "btn_urlConfirm")->click();
+    QTest::qWait(20);
+    QLabel *subtitle = w->findChild<QLabel *>("mNowPlayingSubtitle");
+    QVERIFY(subtitle != nullptr);
+    QCOMPARE(subtitle->text(), QString("ONLY HTTP:// URLS ARE SUPPORTED"));
     fake.calls.clear();
 
     const QString file = g_musicDir + "/drop_url.wav";
@@ -2396,8 +2427,10 @@ void AppUiTests::lib16_drop_mixed_order_files_dirs_urls()
     QCOMPARE(fake.calls.at(1).args.first(), QDir(directory).absolutePath());
     QCOMPARE(fake.calls.at(2).name, QString("addTrack"));
     QCOMPARE(fake.calls.at(2).args.first(), url);
-    /* 不做扩展名白名单与剔除计数（§8.11 代价 3）。 */
-    QVERIFY(!w->findChild<QLabel *>("mNowPlayingSubtitle")->text().contains("IGNORED"));
+    /* 不做扩展名白名单与剔除计数（§8.11 代价 3）；旧拒绝档已清，下一帧回到状态文案。 */
+    fake.state.subtitle = "NOW PLAYING";
+    inject(w.get(), &fake);
+    QCOMPARE(subtitle->text(), QString("NOW PLAYING"));
 }
 
 void AppUiTests::lib17_drop_rejects_https_or_mpd()
