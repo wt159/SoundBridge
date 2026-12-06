@@ -580,6 +580,20 @@ M 类逐条勾在 Release 草稿说明里，**全部勾完且 M8 通过才允许
 > 于是「回填 `uninstall.exe` + 保留卸载键与开始菜单」会稳定复现；判 `M6` 前应**先确认目录可删**，否则
 > 测到的是 #412 的保护行为，不是「卸载失败」。明细与留证见 [#415](https://github.com/wt159/SoundBridge/issues/415)。
 
+> **注记（2026-12-06）｜`M6` 的 Win10 侧「未验证」已由复验关闭，上一段的两条观察不因此改变**：
+> 复验仍在同一台 Win10 22H2（build 19045）上进行，先确认目录可删——对 `%LOCALAPPDATA%\Programs\SoundBridge`
+> 做 `rename` 往返成功（前一日同一操作返回 `ERROR_SHARING_VIOLATION 32`，说明持锁方是会话内进程，随进程退出释放）。
+> 随后静默装 `v0.1.2`（`rc=0`、4.0 s、36 文件 / 76,374,275 B / 72.84 MB，`licenses/`、开始菜单三项、卸载键齐备），
+> 再静默卸载（launcher `rc=0`）：**1.4 s 内程序目录消失**，`licenses/`、开始菜单项、卸载键一并移除，桌面快捷方式
+> 全程未创建（`M3` 已判「桌面不建」）。设置树 `HKCU\Software\SoundBridge\SoundBridge` 卸载前后 sha256 均为
+> `1b7b460c…`，**逐字节一致**；该值与上一段的 `2f7a3675…` 不同，差异只有一项——`M7` 阳性对照写入的
+> `library\music_root`（`D:/workspace/SoundBridge/music`），复验后已删除，哈希回到 `2f7a3675…`。
+> 唯一残留是 `%TEMP%\~nsu1.tmp`（0 字节，NSIS 自解压副本，不在程序目录内）。
+>
+> 结论：`M6` 在 `v0.1.2` 上**双平台齐**。上一段②的失败路径仍然成立，但它是「外部句柄在场」时的确定性行为；
+> 操作顺序仍是「先验目录可删，再判 `M6`」，本次复验正是按这个顺序做的。留证见
+> [#416](https://github.com/wt159/SoundBridge/issues/416)（程序目录、设置树导出与哈希均在 `D:/hyperv/win10/evidence/`）。
+
 ### 8.4 接入方式
 
 **不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md) 的 15 个不动）。
