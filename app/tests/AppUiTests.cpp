@@ -1,6 +1,6 @@
 // AppUiTests —— app 层 UI 判据自动化（地图 #248 / 执行票 #257）。
 //
-// 判据真源：doc/app-ui-spec.md §9.7.2（在册 84 条：自动 76 / 半自动 5 / 人工 3）。
+// 判据真源：doc/app-ui-spec.md §9.7.2（在册 91 条：自动 80 / 半自动 8 / 人工 3）。
 // 本文件按判据编号命名用例；`UI-VOL1` / `UI-VOL2` 由既有 MusicPlayerVolume +
 // PcmGain 单测承担，本目标不重复（§9.7.2）；永久人工三条（UI-E2 呈现半边 /
 // UI-V3 / UI-P4）不写用例（§9.7.5）。
@@ -13,6 +13,8 @@
 //   错误呈现走纯函数 buildErrorMessageBoxText 断言（UI-E2 文案半边）。
 
 #include "FakeCommandPort.hpp"
+#include "lyrics.h"
+#include "lyricsview.h"
 #include "mainwindow.h"
 #include "runtimeshape.h"
 #include "TestProcess.hpp"
@@ -63,7 +65,7 @@ const QStringList kAnchors = {
     "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",   "btn_add",
     "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
     "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
-    "btn_urlCancel",
+    "btn_urlCancel",   "mLyricsView",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -87,6 +89,24 @@ const QList<int> kUnrecoverableCodes = {
 
 QString g_musicDir;    // 存在的空曲库根（scanSongs 会下发 addMusicDirectory）
 QString g_missingDir;  // 不存在的曲库根（UI-L6）
+QString g_lyricsDir;   // 歌词素材根（UI-LYR*），与曲库根分开以免被扫描计入
+
+/* LYR 区素材：建临时子目录并返回路径（统一 '/' 分隔符，与 TrackInfo::id 同形态）。 */
+QString makeLyricsDir(const QString &name)
+{
+    const QString dir = g_lyricsDir + "/" + name;
+    QDir().mkpath(dir);
+    return dir;
+}
+
+/* 素材文件只需存在与内容可控：LR 区不播放，只走「定位 → 读取 → 解析」。 */
+void writeTextFile(const QString &path, const QString &content)
+{
+    QFile file(path);
+    QVERIFY2(file.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(path));
+    file.write(content.toUtf8());
+    file.close();
+}
 
 QPushButton *btnOf(MainWindow *w, const char *name)
 {
@@ -354,6 +374,15 @@ private slots:
     void lib16_drop_mixed_order_files_dirs_urls();
     void lib17_drop_rejects_https_or_mpd();
 
+    /* LYR 区：歌词显示（规格 §8.12 / §9.7.2，执行票 #438）。 */
+    void lyr1_empty_state_has_no_text();
+    void lyr2_no_lrc_yields_no_lyrics();
+    void lyr3_parse_table();
+    void lyr4_current_line_follows_position();
+    void lyr5_track_switch_clears_and_reloads();
+    void lyr6_locate_is_case_insensitive_and_variant_aware();
+    void lyr7_lyrics_view_takes_cover_slot();
+
     /* 形态区：运行期形态（便携 / 安装）的 app 侧前提（地图 #390 / 执行票 #406）。
        不是新的 UI 判据，落的是 `PKG-M7` 的自动化半边：安装态不扫进程工作目录。 */
     void shape1_install_state_skips_default_probe();
@@ -373,6 +402,8 @@ void AppUiTests::initTestCase()
     g_musicDir = QDir::tempPath() + "/app_ui_tests_music_" + pid;
     QDir().mkpath(g_musicDir);
     g_missingDir = g_musicDir + "_does_not_exist";
+    g_lyricsDir  = QDir::tempPath() + "/app_ui_tests_lyrics_" + pid;
+    QDir().mkpath(g_lyricsDir);
 }
 
 void AppUiTests::init()
@@ -1334,7 +1365,7 @@ void AppUiTests::v6_qss_selectors_stay_within_anchors()
     QRegularExpression singleColon("(?<!:):(handle|sub-page|add-line|sub-line)\\b");
     QVERIFY2(!singleColon.match(qss).hasMatch(), "single-colon pseudo element found");
 
-    /* ⑤ 全部锚点都落在实际窗口树里（§1.3 增补后 33 个）。 */
+    /* ⑤ 全部锚点都落在实际窗口树里（§1.3 增补后 34 个）。 */
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
@@ -2615,6 +2646,291 @@ void AppUiTests::lib17_drop_rejects_https_or_mpd()
                             Qt::NoModifier);
     w->dragEnterEvent(&okEnter);
     QVERIFY(okEnter.isAccepted());
+}
+
+// ============ LYR 区（歌词显示，规格 §8.12 / 执行票 #438）============
+
+void AppUiTests::lyr1_empty_state_has_no_text()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+
+    LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
+    QVERIFY(view != nullptr);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Empty));
+    QVERIFY(view->statusText().isEmpty());
+    QVERIFY(view->lines().isEmpty());
+
+    /* 「列表里有歌」不等于「有当前曲目」：索引 -1 仍是 Empty，且不显示任何文案
+       （对齐 §2.5 的沉默口径，不给空状态加引导）。 */
+    fake.state.playlist = (QStringList() << "a.wav");
+    fake.state.trackIds = (QStringList() << (g_musicDir + "/a.wav"));
+    fake.state.currentTrackIndex = -1;
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Empty));
+    QVERIFY(view->statusText().isEmpty());
+}
+
+void AppUiTests::lyr2_no_lrc_yields_no_lyrics()
+{
+    /* 三个素材同目录：零 `.lrc` / 空文件 / 只有元数据行。三档都落「无歌词」——
+       错误只说这一件事，不区分原因（§8.12）。 */
+    const QString dir = makeLyricsDir("no_lrc");
+    writeTextFile(dir + "/bare.wav", "RIFF");
+    writeTextFile(dir + "/empty.wav", "RIFF");
+    writeTextFile(dir + "/empty.lrc", "");
+    writeTextFile(dir + "/meta.wav", "RIFF");
+    writeTextFile(dir + "/meta.lrc", "[ti:Title]\n[ar:Artist]\n[al:Album]\n[by:someone]\n");
+
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake, dir));
+    m_lastWindow = w.get();
+    LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
+    QVERIFY(view != nullptr);
+
+    fake.state.playlist = (QStringList() << "bare.wav" << "empty.wav" << "meta.wav");
+    fake.state.trackIds = (QStringList() << (dir + "/bare.wav") << (dir + "/empty.wav")
+                                         << (dir + "/meta.wav"));
+
+    for (int index = 0; index < 3; ++index) {
+        fake.state.currentTrackIndex = index;
+        fake.state.positionMs        = 1000;
+        inject(w.get(), &fake);
+        QCOMPARE(view->mode(), static_cast<int>(LyricsView::NoLyrics));
+        QCOMPARE(view->statusText(), QString("NO LYRICS"));
+        QVERIFY(view->lines().isEmpty());
+    }
+}
+
+void AppUiTests::lyr3_parse_table()
+{
+    /* 表驱动：每种形态一条。全部是纯函数断言，不需要窗口。 */
+    {
+        /* 基本标签 + 三位小数：小数段按秒的小数部分解释。 */
+        const Lyrics lyrics = parseLrc("[00:01.500]one\n[00:02.50]two\n[01:00]three");
+        QCOMPARE(lyrics.lines.size(), 3);
+        QVERIFY(lyrics.timed);
+        QCOMPARE(lyrics.lines.at(0).timeMs, qint64(1500));
+        QCOMPARE(lyrics.lines.at(1).timeMs, qint64(2500));
+        QCOMPARE(lyrics.lines.at(2).timeMs, qint64(60000));
+        QCOMPARE(lyrics.lines.at(2).text, QString("three"));
+    }
+    {
+        /* 一行多时间标签：展开为多行，文本相同、时间各一。 */
+        const Lyrics lyrics = parseLrc("[00:01.00][00:05.00]chorus");
+        QCOMPARE(lyrics.lines.size(), 2);
+        QCOMPARE(lyrics.lines.at(0).timeMs, qint64(1000));
+        QCOMPARE(lyrics.lines.at(1).timeMs, qint64(5000));
+        QCOMPARE(lyrics.lines.at(0).text, QString("chorus"));
+        QCOMPARE(lyrics.lines.at(1).text, QString("chorus"));
+    }
+    {
+        /* [offset:] 正负都生效，负偏移把词整体推晚；越零钳到 0。 */
+        const Lyrics early = parseLrc("[offset:-300]\n[00:02.00]late");
+        QCOMPARE(early.lines.at(0).timeMs, qint64(2300));
+        const Lyrics late = parseLrc("[00:02.00]early\n[offset:800]");
+        QCOMPARE(late.lines.at(0).timeMs, qint64(1200));
+        const Lyrics clamped = parseLrc("[00:00.10]zero\n[offset:5000]");
+        QCOMPARE(clamped.lines.at(0).timeMs, qint64(0));
+    }
+    {
+        /* 元数据行整行忽略；不可解析的方括号组连同行尾文本一起丢（不猜）。 */
+        const Lyrics lyrics
+            = parseLrc("[ti:Title]\n[ar:Artist]\n[00:01.00]kept\n[xx:junk]dropped");
+        QCOMPARE(lyrics.lines.size(), 1);
+        QCOMPARE(lyrics.lines.at(0).text, QString("kept"));
+    }
+    {
+        /* 乱序按时间稳定升序；同时间点的两行保持文件内顺序。 */
+        const Lyrics lyrics
+            = parseLrc("[00:10.00]b\n[00:02.00]a\n[00:02.00]a2\n[00:06.00]c");
+        QCOMPARE(lyrics.lines.size(), 4);
+        QCOMPARE(lyrics.lines.at(0).text, QString("a"));
+        QCOMPARE(lyrics.lines.at(1).text, QString("a2"));
+        QCOMPARE(lyrics.lines.at(2).text, QString("c"));
+        QCOMPARE(lyrics.lines.at(3).text, QString("b"));
+    }
+    {
+        /* 纯文本档：零时间标签 ⇒ 逐行保留、timed 为假；有标签时裸文本行被丢弃。 */
+        const Lyrics plain = parseLrc("first line\r\nsecond line\rthird line\n");
+        QCOMPARE(plain.lines.size(), 3);
+        QVERIFY(!plain.timed);
+        QCOMPARE(plain.lines.at(2).text, QString("third line"));
+        QCOMPARE(plain.lineIndexAt(999999), -1);
+
+        const Lyrics mixed = parseLrc("[00:01.00]timed\nloose text");
+        QCOMPARE(mixed.lines.size(), 1);
+        QCOMPARE(mixed.lines.at(0).text, QString("timed"));
+    }
+    {
+        /* 边界：空文本与只有空行 ⇒ 零行（调用方据此落「无歌词」）。 */
+        QVERIFY(parseLrc(QString()).isEmpty());
+        QVERIFY(parseLrc("\n\n  \n").isEmpty());
+    }
+}
+
+void AppUiTests::lyr4_current_line_follows_position()
+{
+    const Lyrics lyrics = parseLrc("[00:02.00]first\n[00:04.00]second\n[00:06.00]third");
+    QCOMPARE(lyrics.lines.size(), 3);
+
+    LyricsView view;
+    view.setLyrics(lyrics);
+    QCOMPARE(view.mode(), static_cast<int>(LyricsView::Lines));
+    /* 前奏无高亮：首行时间之前 currentLine == -1。 */
+    QCOMPARE(view.currentLine(), -1);
+
+    view.setPositionMs(1999);
+    QCOMPARE(view.currentLine(), -1);
+    view.setPositionMs(2000);
+    QCOMPARE(view.currentLine(), 0);
+    view.setPositionMs(5999);
+    QCOMPARE(view.currentLine(), 1);
+    view.setPositionMs(6000);
+    QCOMPARE(view.currentLine(), 2);
+    /* 只前进、不回退：越过末行后停在末行。 */
+    view.setPositionMs(600000);
+    QCOMPARE(view.currentLine(), 2);
+    QCOMPARE(view.currentText(), QString("third"));
+
+    /* 纯文本档恒无高亮，但行内容照常可读。 */
+    view.setLyrics(parseLrc("alpha\nbeta"));
+    view.setPositionMs(9000);
+    QCOMPARE(view.currentLine(), -1);
+    QCOMPARE(view.lines().size(), 2);
+    QCOMPARE(view.lines().at(1), QString("beta"));
+
+    /* 无歌词 / 无曲目两档的占位与清空。 */
+    view.setNoLyrics();
+    QCOMPARE(view.mode(), static_cast<int>(LyricsView::NoLyrics));
+    QCOMPARE(view.statusText(), QString("NO LYRICS"));
+    view.setEmpty();
+    QCOMPARE(view.mode(), static_cast<int>(LyricsView::Empty));
+    QVERIFY(view.statusText().isEmpty());
+}
+
+void AppUiTests::lyr5_track_switch_clears_and_reloads()
+{
+    const QString dir = makeLyricsDir("switch");
+    writeTextFile(dir + "/withlrc.wav", "RIFF");
+    writeTextFile(dir + "/withlrc.lrc", "[00:01.00]alpha\n[00:03.00]beta\n");
+    writeTextFile(dir + "/plain.wav", "RIFF");
+
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake, dir));
+    m_lastWindow = w.get();
+    LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
+    QVERIFY(view != nullptr);
+
+    fake.state.playlist = (QStringList() << "withlrc.wav" << "plain.wav");
+    fake.state.trackIds = (QStringList() << (dir + "/withlrc.wav") << (dir + "/plain.wav"));
+
+    fake.state.currentTrackIndex = 0;
+    fake.state.positionMs        = 0;
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 2);
+    QCOMPARE(view->currentLine(), -1);
+
+    fake.state.positionMs = 3500;
+    inject(w.get(), &fake);
+    QCOMPARE(view->currentLine(), 1);
+    QCOMPARE(view->currentText(), QString("beta"));
+
+    /* 切到无 `.lrc` 的曲目：旧词在切走这一帧即消失（不留残影、不留半帧）。 */
+    fake.state.currentTrackIndex = 1;
+    fake.state.positionMs        = 0;
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::NoLyrics));
+    QVERIFY(view->lines().isEmpty());
+
+    /* 切回：重新读盘（同一窗口、同一身份键缓存被换掉），位置按新帧解释。 */
+    fake.state.currentTrackIndex = 0;
+    fake.state.positionMs        = 3000;
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 2);
+    QCOMPARE(view->currentLine(), 1);
+
+    /* 清空列表：无当前曲目 ⇒ 空白。 */
+    fake.state.playlist.clear();
+    fake.state.trackIds.clear();
+    fake.state.currentTrackIndex = -1;
+    fake.state.positionMs        = 0;
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Empty));
+    QVERIFY(view->statusText().isEmpty());
+}
+
+void AppUiTests::lyr6_locate_is_case_insensitive_and_variant_aware()
+{
+    /* ① 基名与扩展名大小写都不同 ⇒ 必须命中（`id` 已折叠大小写，拼路径 + exists()
+       在大小写敏感卷上会失效，故实现走目录枚举）。 */
+    const QString exact = makeLyricsDir("locate_exact");
+    writeTextFile(exact + "/Track.wav", "RIFF");
+    writeTextFile(exact + "/track.LRC", "[00:01.00]a\n");
+    QCOMPARE(locateLrcFile(exact + "/Track.wav"), exact + "/track.LRC");
+
+    /* ② 精确匹配优先于 `<基名>.<lang>.lrc` 变体。 */
+    const QString both = makeLyricsDir("locate_both");
+    writeTextFile(both + "/song.wav", "RIFF");
+    writeTextFile(both + "/song.zh.lrc", "[00:01.00]zh\n");
+    writeTextFile(both + "/song.lrc", "[00:01.00]plain\n");
+    QCOMPARE(locateLrcFile(both + "/song.wav"), both + "/song.lrc");
+
+    /* ③ 只有变体时取变体。 */
+    const QString variant = makeLyricsDir("locate_variant");
+    writeTextFile(variant + "/song.wav", "RIFF");
+    writeTextFile(variant + "/song.zh.lrc", "[00:01.00]zh\n");
+    QCOMPARE(locateLrcFile(variant + "/song.wav"), variant + "/song.zh.lrc");
+
+    /* ④ 基名不同的 `.lrc` 不采（不猜「目录里唯一那一个」）；前缀近似也不算命中。 */
+    const QString other = makeLyricsDir("locate_other");
+    writeTextFile(other + "/song.wav", "RIFF");
+    writeTextFile(other + "/other.lrc", "[00:01.00]x\n");
+    writeTextFile(other + "/songbook.lrc", "[00:01.00]y\n");
+    QVERIFY(locateLrcFile(other + "/song.wav").isEmpty());
+
+    /* ⑤ 网络曲目与无目录段的 id 一律空：前者没有同目录概念，后者不是磁盘绝对路径。 */
+    QVERIFY(locateLrcFile("http://example.com/song.mp3").isEmpty());
+    QVERIFY(locateLrcFile("https://example.com/song.mp3").isEmpty());
+    QVERIFY(locateLrcFile("song.wav").isEmpty());
+    QVERIFY(locateLrcFile(QString()).isEmpty());
+
+    /* ⑥ 目录不存在 ⇒ 空，不抛错、不弹窗。 */
+    QVERIFY(locateLrcFile(g_missingDir + "/song.wav").isEmpty());
+}
+
+void AppUiTests::lyr7_lyrics_view_takes_cover_slot()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+
+    LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
+    QSlider *slider  = w->findChild<QSlider *>("mDurationSlider");
+    QVERIFY(view != nullptr);
+    QVERIFY(slider != nullptr);
+
+    w->resize(960, 540);
+    w->show();
+    QTest::qWait(80);
+
+    /* ① 占的是原封面位的 320×320 方框：宽度不缩水，双栏结构不变。 */
+    QVERIFY(view->width() >= 320);
+    QVERIFY(view->height() >= 320);
+    const QRect viewRect(view->mapTo(w.get(), QPoint(0, 0)), view->size());
+    QVERIFY(w->rect().contains(viewRect));
+
+    /* ② 右栏顺序：歌词在进度条之上（§7 更正六）。 */
+    const QRect sliderRect(slider->mapTo(w.get(), QPoint(0, 0)), slider->size());
+    QVERIFY2(viewRect.bottom() < sliderRect.top(), "lyrics view must sit above the slider");
+
+    /* ③ 歌词区不是第二个列表控件：自绘控件才可能容下「当前行居中 + ElideRight」
+       而不引入新的选择模型。祖先链上出现 QListWidget 即判不过。 */
+    QVERIFY(qobject_cast<QListWidget *>(view) == nullptr);
+    QVERIFY(view->findChildren<QListWidget *>().isEmpty());
 }
 
 void AppUiTests::shape1_install_state_skips_default_probe()
