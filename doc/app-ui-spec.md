@@ -186,6 +186,8 @@
 
 **注（2026-12-06，裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)）**：上三条不变。列表按 `ElideRight` 截断时，每条条目必须设置 `toolTip` = **同一条目文本原文**（`TrackInfo.name`，不含路径、不做任何改写），让 310 px 宽度下被截断的长名有可读出口。`toolTip` 不新增字段、不解析路径，不违反上条「不解析路径、不读取元数据」——它只是同一字段在悬停时的完整呈现。
 
+**注（2026-12-06，裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)：`name` 形态变更）**：本节**最初三条**中的第二、三条按此注收窄，第一条（条目文本 = `TrackInfo.name` 原样）不变。自 `parseFileName` 修复起，`name` 的形态规定为 **基名 + 最后一个扩展名，不含目录段，分隔符统一 `/`**（例：`48000_fltp_1.aac`、`小镇姑娘-陶喆.96.amr`、`像我这样的人-毛不易.128.mp3`）。原因：`recursiveFileSearch` 返回 native 分隔符（Windows 为 `\`）而 `parseFileName` 只认 `/`，`fileName` 因此吞进曲库根末段，形成零信息前缀。**UI 侧零改动**：仍原样显示、不解析路径、不取扩展名——扩展名由 SDK 写进 `name`，不是 UI 拼的。同时登记两项代价，均为本注接受而非忽略：① 跨目录同名条目从此不可由列表文本区分（当前单根单层素材不触发，记为残余风险，未解决；若日后需要，走「toolTip 带相对路径」的独立裁决）；② `UI-L1` 口径同步收窄（见 §3.6 同注）。
+
 ### 3.2 选中态与播放中
 
 - 两个标记**必须同时可区分**：选中（当前选择行）与播放中（`kRolePlaying = true` 的行）。
@@ -237,6 +239,8 @@
 | `UI-L5` | 播放中切到列表外的曲目（`next`） | 新行居中可见，旧行标记清除 | B |
 | `UI-L6` | 删除/改名 `music` 目录后启动 | 空列表 + Warning 日志，无弹窗 | B |
 | `UI-L7` | 锚点集合 | `mListWidget` 存在且唯一 | A |
+
+**注（2026-12-06，裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)）**：`UI-L1` 的判定口径随之收窄——「与文件名一致（含相对路径形态）」的**相对路径形态**半边作废，改为「与文件名一致（**基名 + 最后一个扩展名**，不含目录）」。条目数、编号、类别均不变（L 区仍 7 条，判据总数仍 84）。取证方式不变：仍是实机对照 `music/` 下的文件名逐行核对，只是期望文本少掉目录前缀、多出扩展名。
 
 ## 4. 传输控制与播放模式
 
@@ -1097,3 +1101,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-02（地图 [#390](https://github.com/wt159/SoundBridge/issues/390) 收口）：Windows 分发契约另立 [`distribution-spec.md`](distribution-spec.md)。本文文首加一行增补，§6.1 / §6.3 / §8.10 / §9.2 各追加指针注记（便携态 ini、安装态不探测、日志兜底、`UI-A14` 收窄），§10 追加定向解除注记。**既有行一字未改，在册判据总数不变，零代码**。ADR [0023](../docs/adr/0023-version-source-and-tag-mirror.md) / [0024](../docs/adr/0024-distribution-shape-and-runtime-state.md) 同批落地。
 - 2026-12-06（地图 [#417](https://github.com/wt159/SoundBridge/issues/417) 收口）：app 侧网络音频源入口。§1.3 增 5 个锚点（`btn_addUrl` / `mUrlPopup` / `mUrlEdit` / `btn_urlConfirm` / `btn_urlCancel`）；§1.4 增网络音频源入口文案（`Open URL` / `OPEN` / `CANCEL`）；§5.2 增两条 UI 侧拒绝档；§8.7 浮层数注记（三 → 四）；§8.10 拖放表下增时点注记（`http://` 放行，`https://` / `.mpd` 仍整批拒绝）；新增 §8.11（入口 / 提交与校验 / 能力边界与呈现 / 已知代价 / 判据）；§9.3 增步骤 26–27；§9.7.1 增「不新增注入缝」注记；§9.7.2 增 `LIB` 行与计数注记（78 → 84，自动 70 → 76）；§10 增定向解除注记。ADR 无新增、无修订（ADR 0015 不豁免、ADR 0016 不改）。**既有行一字未改，零代码**，执行走图外票。
 - 2026-12-06（裁决 [#431](https://github.com/wt159/SoundBridge/issues/431)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 首个裁决）：列表行三态通道分离与样式收敛。§3.1 增 `toolTip` 注记（截断时以同一条目文本原文作提示，不改写、不带路径）；§3.2 增「三态通道分离」注记（hover / 选中 / 播放中各自独占通道，文本色不承载状态，背景三档压缩为两档，常量改为 `kRowHoverBg` / `kRowSelectedBg` / `kRowPlayingBar`）；§7 增更正五（`UI-V4` 改判通道三元组 `(背景, 竖条, 字重)`、`UI-V2` 滚动条半边口径不变、`UI-V6` 扩为含运行期 `setStyleSheet`）；§9.7.2 增 `UI-V4` 口径注记。**既有行一字未改，在册判据总数 84 不变，零代码**，执行走图外票。
+- 2026-12-06（裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 第二个裁决）：`TrackInfo.name` 形态变更。§3.1 增注记（最初三条的第二、三条收窄：`name` = 基名 + 最后一个扩展名、不含目录、分隔符统一 `/`；UI 仍原样显示不解析；登记「跨目录同名不可辨」残余风险）；§3.6 增 `UI-L1` 口径注记（「含相对路径形态」半边作废，改为「基名 + 扩展名，不含目录」）。**`TrackInfo` 字段与 `SOUNDBRIDGE_ABI_VERSION` 保持 2，公开面零改动**；既有行一字未改，在册判据总数 84 不变，零代码，执行走图外票。
