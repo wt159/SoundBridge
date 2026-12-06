@@ -1233,7 +1233,7 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
     fake.state.playlist.clear();
-    fake.state.playlist << "Track" << "Track" << "Track"; /* 同文本，便于比字重 */
+    fake.state.playlist << "Track" << "Track" << "Track"; /* 同文本，排除字串差异干扰取色 */
     fake.state.currentTrackIndex = 0;                     /* 第 0 行 = 播放中 */
     inject(w.get(), &fake);
     w->resize(1200, 720);
@@ -1284,7 +1284,7 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
     QVERIFY2(hoverPixel.lightness() != plainPixel.lightness(), "hover 与常态明度相同");
     QVERIFY2(selectPixel.lightness() != hoverPixel.lightness(), "选中与 hover 明度相同");
 
-    /* 播放行：左侧竖条 + 强调背景，且竖条与常态行同列像素不同。 */
+    /* 播放行：强调背景 + 左侧竖条。竖条与**同一行**的背景比，才判得出它在不在。 */
     const QRect playRect = list->visualItemRect(list->item(0));
     const QPoint barPoint(playRect.left() + 1, playRect.center().y());
     /* 竖条要跟**同一行**的背景比：跟常态行比会被「播放行背景已变」这条通过，判不出竖条在不在。 */
