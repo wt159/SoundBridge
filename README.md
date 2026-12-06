@@ -147,8 +147,8 @@ python scripts/ui.py click --hwnd 0x130C4C --client 100,110       # 操作浮层
 `shot` / `map` 默认裁到客户区，图上的数字可以直接填进 `--client`；要连标题栏一起看加
 `--full-window`（此时会打印客户区在图内的偏移）。浮层（`Qt::Popup`：添加菜单、音量/播放
 列表浮层、URL 输入框）与主窗口同进程同名，`--window` / `--pid` 只会选到主窗口，操作浮层
-必须用 `--hwnd`，句柄从 `where --pid` 的「同级窗口」列表里取。真点击前工具会用
-`WindowFromPoint` 比对落点，被别的窗口盖住时打印警告。
+必须用 `--hwnd`，句柄从 `where --pid` 的「同级窗口」列表里取。按 `--client` 点击时，
+工具会先用 `WindowFromPoint` 比对落点，被别的窗口盖住就打印警告。
 
 ### Portable 运行（推荐）
 
