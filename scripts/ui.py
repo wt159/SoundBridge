@@ -51,6 +51,10 @@ Pillow / pyautogui / mss —— 换台机器、进容器都能直接跑。
   `shot` 与 `map` 默认裁到客户区，就是为了让图上读到的数字直接能填进 `--client`；
   需要连标题栏一起看时加 `--full-window`，此时会打印客户区在图内的偏移。
 
+  `shot` 出的 PNG 是 24bpp RGB，通道序已按 PNG 约定校正，**可以直接取色核对配色**
+  （DIB 内存序是 BGR，转换在 `_dib` 里做）；`map` 的字符图按 ITU-R 601 亮度加权，
+  只看明暗，不用它判断颜色。
+
 故障排查顺序
 ------------
   点击「没反应」时按顺序排除，不要跳步：
@@ -357,6 +361,15 @@ def _grab(hdc_source, src_x, src_y, width, height):
         gdi32.DeleteDC(hdc_mem)
 
 
+def _bgr_to_rgb(bgr):
+    """BGR 字节串换成 RGB；按切片换序，纯 C 层，1200x720 约 3 ms。"""
+    rgb = bytearray(len(bgr))
+    rgb[0::3] = bgr[2::3]
+    rgb[1::3] = bgr[1::3]
+    rgb[2::3] = bgr[0::3]
+    return bytes(rgb)
+
+
 def _dib(hdc_mem, hbitmap, width, height):
     # 负数高度 = 让 GetDIBits 直接按 top-down 输出，省一次整幅翻转。
     header = struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 24, 0, 0, 0, 0, 0, 0)
@@ -364,7 +377,10 @@ def _dib(hdc_mem, hbitmap, width, height):
     got = gdi32.GetDIBits(hdc_mem, hbitmap, 0, height, buf, header, 0)
     if got != height:
         raise UiError("GetDIBits 只拿到 %s/%s 行" % (got, height), 4)
-    return buf.raw
+    # 24bpp BI_RGB 的内存序是 B,G,R 三字节一组（DIB 约定），而 write_png 写的是
+    # R,G,B —— 这里必须换序。少了这一步整幅图红蓝通道互换：界面青色 #5edcf3 会
+    # 出成 (243,220,94) 的金褐色，背景 #25242a 会成 (42,36,37)（2026-12-07 实测）。
+    return _bgr_to_rgb(buf.raw)
 
 
 def capture_window(hwnd):
@@ -525,7 +541,7 @@ def cmd_map(args):
                 base = y * stride
                 for x in range(gx, min(gx + step, x1), 2):
                     p = base + x * 3
-                    b, g, r = rgb[p], rgb[p + 1], rgb[p + 2]
+                    r, g, b = rgb[p], rgb[p + 1], rgb[p + 2]
                     total += (r * 299 + g * 587 + b * 114) // 1000
                     count += 1
             lum = total // max(count, 1)
