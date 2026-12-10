@@ -216,10 +216,17 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setTextElideMode(Qt::ElideRight);
-    /* 与主列表共用同一绘制单元（§8.6 注记）：只画「名称区 + 时长槽」，
-       面板不给行装饰——播放中仍是条目前景色 + 加粗（`UI-M2` 口径不变）。
+    /* 与主列表共用同一绘制单元与同一三态映射（§8.6 注记 / 裁决 #467）：
+       映射只有一份实现（`listrow::rowVisual`），面板转调它而不是复制。
+       与主列表的唯一差别是**没有竖条**——竖条由 `MainWindow::listRowStyle` 追加。
+       此前这里传 `nullptr`，叠加「委托清掉 State_Selected」与「qss 无
+       `#mPanelList::item:selected`」两条，面板的当前行在两条绘制路径上都没人画。
        内边距取 qss `QListWidget#mPanelList::item { padding: 2px 6px }` 的 6。 */
-    m_list->setItemDelegate(new listrow::RowDelegate(nullptr, 6, m_list));
+    m_list->setItemDelegate(new listrow::RowDelegate(
+        [](bool hovered, bool selected, bool playing) {
+            return listrow::rowVisual(hovered, selected, playing);
+        },
+        6, m_list));
     layout->addWidget(m_list);
 
     /* 常态入口（§8.9）：单条删除没有确认，清空必须过确认条。 */
@@ -268,6 +275,25 @@ void PlaylistPopup::listItemClicked(QListWidgetItem *item)
 
 void PlaylistPopup::keyPressEvent(QKeyEvent *event)
 {
+    /* 方向键在本层显式处理，不依赖「焦点是否真的落进了列表」这条管道：
+       实测 offscreen 下 `QApplication::focusWidget()` 是浮层自身而不是列表
+       （窗口未激活时 `m_list->setFocus` 不生效），靠焦点的写法在两种宿主上行为不同。
+       上下移动的是 `currentRow`——正是 `Delete` 会读的那个量（§8.6 注记 / 裁决 #468），
+       所以这里必须与它同源，不能另立一个「光标下标」。 */
+    if (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) {
+        if (m_list != nullptr && m_list->count() > 0) {
+            const int row    = m_list->currentRow();
+            const int delta  = (event->key() == Qt::Key_Down) ? 1 : -1;
+            const int target = qBound(0, (row < 0 ? 0 : row) + delta, m_list->count() - 1);
+            if (target != row) {
+                m_list->setCurrentRow(target);
+                m_list->scrollToItem(m_list->item(target), QAbstractItemView::EnsureVisible);
+            }
+        }
+        event->accept();
+        return;
+    }
+
     /* 面板内 Delete 必须在 Esc 分支之前拦下（§8.9）：删完面板不关，可接着连删。
        无选中时同样 accept——否则事件会冒泡到 MainWindow，删掉的是主列表那一行。 */
     if (event->key() == Qt::Key_Delete) {

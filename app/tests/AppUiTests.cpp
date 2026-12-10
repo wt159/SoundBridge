@@ -353,6 +353,8 @@ private slots:
     void m4_panel_highlight_follows_next();
     void m5_both_popups_are_qt_popup_and_esc_closes();
     void m6_panel_shares_duration_slot();
+    void m7_panel_row_visual_has_no_bar();
+    void m8_panel_arrow_keys_move_current_row();
 
     /* D 区：列表编辑（规格 §8.9 / §9.7.2）。 */
     void d1_main_list_delete_removes_current_row();
@@ -2002,6 +2004,127 @@ void AppUiTests::m6_panel_shares_duration_slot()
     /* 共用绘制单元：两边都是同一委托类型，不是各写一份。 */
     QVERIFY(dynamic_cast<listrow::RowDelegate *>(panel->itemDelegate()) != nullptr);
     QVERIFY(dynamic_cast<listrow::RowDelegate *>(mainList->itemDelegate()) != nullptr);
+}
+
+void AppUiTests::m7_panel_row_visual_has_no_bar()
+{
+    /* 面板档三态映射表（§9.7.2 `UI-M7`，裁决 [#467]）。锁的是**确定取值**而不是像素：
+       offscreen 下 `viewport()->grab()` 取不到 QSS 绘制的背景（实测选中行与未选中行
+       的采样点全等、基色为白），像素断言会假绿；「看得见」的目视半边走 §9.3 冒烟。 */
+    auto sameVisual = [](const listrow::RowVisual &a, const listrow::RowVisual &b) {
+        return a.paintBackground == b.paintBackground && a.background == b.background
+               && a.paintBar == b.paintBar && a.boldText == b.boldText;
+    };
+
+    const listrow::RowVisual none    = listrow::rowVisual(false, false, false);
+    const listrow::RowVisual hover   = listrow::rowVisual(true, false, false);
+    const listrow::RowVisual cursor  = listrow::rowVisual(false, true, false);
+    const listrow::RowVisual playing = listrow::rowVisual(false, false, true);
+    const listrow::RowVisual both    = listrow::rowVisual(false, true, true);
+
+    /* 静默行：不画背景、不加粗。 */
+    QVERIFY(!none.paintBackground);
+    QVERIFY(!none.boldText);
+
+    /* hover 弱档、当前行与播放行共用强调档。 */
+    QVERIFY(hover.paintBackground);
+    QCOMPARE(hover.background, QColor(255, 255, 255, 10));
+    QVERIFY(!hover.boldText);
+    QVERIFY(cursor.paintBackground);
+    QCOMPARE(cursor.background, QColor(94, 220, 243, 56));
+    QVERIFY(!cursor.boldText);
+    QVERIFY(playing.paintBackground);
+    QCOMPARE(playing.background, QColor(94, 220, 243, 56));
+    QVERIFY(playing.boldText);
+
+    /* 叠加态：背景来自「当前行」，字重来自「播放」，两个语义各占一个通道。 */
+    QVERIFY(sameVisual(both, cursor) == false);   /* bold 不同 */
+    QCOMPARE(both.background, cursor.background);
+    QVERIFY(both.boldText);
+
+    /* 面板档没有竖条——竖条是主列表独有的装饰。八种组合一律为假。 */
+    for (int mask = 0; mask < 8; ++mask) {
+        const bool h = (mask & 1) != 0;
+        const bool s = (mask & 2) != 0;
+        const bool p = (mask & 4) != 0;
+        QVERIFY2(!listrow::rowVisual(h, s, p).paintBar,
+                 "panel row visual must never paint the playing bar");
+    }
+
+    /* 主列表转调同一份映射后**只多一条竖条**，其余与面板逐项相同（唯一实现的证据）。 */
+    const MainWindow::ListRowStyle mainBoth = MainWindow::listRowStyle(false, true, true);
+    QVERIFY(mainBoth.paintBar);
+    QCOMPARE(mainBoth.background, both.background);
+    QCOMPARE(mainBoth.boldText, both.boldText);
+    QCOMPARE(mainBoth.paintBackground, both.paintBackground);
+
+    /* 面板**真的**转调了这份映射：曾经的缺陷形态是给委托传 `nullptr`，
+       此时 `visualFor` 返回全默认——映射表本身断言不出这一条，故必须查实活对象。 */
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.state.playlist          = (QStringList() << "A" << "B");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    QListWidget *panel = w->findChild<QListWidget *>("mPanelList");
+    QVERIFY(panel != nullptr && panel->isVisible());
+    const listrow::RowDelegate *panelDelegate
+        = dynamic_cast<const listrow::RowDelegate *>(panel->itemDelegate());
+    QVERIFY(panelDelegate != nullptr);
+    QVERIFY2(sameVisual(panelDelegate->visualFor(false, true, false), cursor),
+             "panel delegate must be fed the shared tri-state mapping (not nullptr)");
+    QVERIFY2(!panelDelegate->visualFor(false, true, false).paintBar,
+             "panel row must stay bar-free");
+}
+
+void AppUiTests::m8_panel_arrow_keys_move_current_row()
+{
+    /* `UI-M8`（§9.7.2，裁决 [#468]）：方向键必须作用在 `Delete` 会读的那个量
+       （`mPanelList->currentRow()`）上，而不是「界面看着变了」。 */
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    QListWidget *panel = w->findChild<QListWidget *>("mPanelList");
+    QVERIFY(panel != nullptr && panel->isVisible());
+    QCOMPARE(panel->count(), 3);
+    QCOMPARE(panel->currentRow(), 0);
+
+    /* 方向键在面板层显式处理（`PlaylistPopup::keyPressEvent`），不依赖焦点是否
+       真的落进列表——实测 offscreen 下 `QApplication::focusWidget()` 是浮层自身，
+       靠焦点的写法在两种宿主上行为不同。这里按键投给浮层，锁的是它的契约。 */
+    PlaylistPopup *popup = w->findChild<PlaylistPopup *>("mPlaylistPopup");
+    QVERIFY(popup != nullptr && popup->isVisible());
+
+    QTest::keyClick(popup, Qt::Key_Down);
+    QCOMPARE(panel->currentRow(), 1);
+    QTest::keyClick(popup, Qt::Key_Down);
+    QCOMPARE(panel->currentRow(), 2);
+
+    /* 末行按下：停在原行，不越界（越界会让 `Delete` 删到别的行或什么都不删）。 */
+    QTest::keyClick(popup, Qt::Key_Down);
+    QCOMPARE(panel->currentRow(), 2);
+
+    QTest::keyClick(popup, Qt::Key_Up);
+    QCOMPARE(panel->currentRow(), 1);
+    QTest::keyClick(popup, Qt::Key_Up);
+    QTest::keyClick(popup, Qt::Key_Up);
+    QCOMPARE(panel->currentRow(), 0);
+
+    /* `Enter` 没有动作（§8.6 注记）：面板内不构成第二条选曲入口。 */
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(fake.countOf("selectTrack"), 0);
 }
 
 // ============ D 区（列表编辑，规格 §8.9） ============

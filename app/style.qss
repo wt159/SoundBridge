@@ -156,8 +156,11 @@ QListWidget#mPanelList::item {
 padding: 2px 6px;
 }
 
+/* hover 由委托的 kRowHoverBg 画（§8.6 注记 / 裁决 #467）；本规则保留但背景置空——
+   删掉它会让 viewport 失去 hover 追踪，委托就拿不到 State_MouseOver
+   （与 #mListWidget::item:hover 保留空规则同一理由）。 */
 QListWidget#mPanelList::item:hover {
-background: rgba(255,255,255,12);
+background: transparent;
 }
 
 QListWidget#mPanelList QScrollBar:vertical {
