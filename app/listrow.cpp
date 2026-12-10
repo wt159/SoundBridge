@@ -98,6 +98,21 @@ QRect gutterRect(const QRect &rowRect, int gutter, int padding)
     return QRect(left, rowRect.top(), qMax(0, right - left + 1), rowRect.height());
 }
 
+const QColor kHoverBg(255, 255, 255, 10);
+const QColor kSelectedBg(94, 220, 243, 56);
+const QColor kPlayingBar(94, 220, 243, 200);
+
+RowVisual rowVisual(bool hovered, bool selected, bool playing)
+{
+    /* 两档背景：选中与播放共用强调档，hover 用弱档（与 §3.2 注记一致）。
+       播放语义由竖条（仅主列表）与字重承担，背景不靠 alpha 微差区分三态。 */
+    RowVisual visual;
+    visual.paintBackground = playing || selected || hovered;
+    visual.background      = (playing || selected) ? kSelectedBg : kHoverBg;
+    visual.boldText        = playing;
+    return visual;
+}
+
 void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                         const QModelIndex &index) const
 {
@@ -108,7 +123,7 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
     const bool selected = (opt.state & QStyle::State_Selected) != 0;
     const bool playing  = index.data(kRolePlaying).toBool();
 
-    const RowVisual visual = m_visual ? m_visual(hovered, selected, playing) : RowVisual();
+    const RowVisual visual = visualFor(hovered, selected, playing);
 
     painter->save();
     if (visual.paintBackground) {

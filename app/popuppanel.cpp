@@ -216,10 +216,17 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setTextElideMode(Qt::ElideRight);
-    /* 与主列表共用同一绘制单元（§8.6 注记）：只画「名称区 + 时长槽」，
-       面板不给行装饰——播放中仍是条目前景色 + 加粗（`UI-M2` 口径不变）。
+    /* 与主列表共用同一绘制单元与同一三态映射（§8.6 注记 / 裁决 #467）：
+       映射只有一份实现（`listrow::rowVisual`），面板转调它而不是复制。
+       与主列表的唯一差别是**没有竖条**——竖条由 `MainWindow::listRowStyle` 追加。
+       此前这里传 `nullptr`，叠加「委托清掉 State_Selected」与「qss 无
+       `#mPanelList::item:selected`」两条，面板的当前行在两条绘制路径上都没人画。
        内边距取 qss `QListWidget#mPanelList::item { padding: 2px 6px }` 的 6。 */
-    m_list->setItemDelegate(new listrow::RowDelegate(nullptr, 6, m_list));
+    m_list->setItemDelegate(new listrow::RowDelegate(
+        [](bool hovered, bool selected, bool playing) {
+            return listrow::rowVisual(hovered, selected, playing);
+        },
+        6, m_list));
     layout->addWidget(m_list);
 
     /* 常态入口（§8.9）：单条删除没有确认，清空必须过确认条。 */

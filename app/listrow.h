@@ -60,6 +60,17 @@ struct RowVisual {
     bool boldText = false;
 };
 
+/* 三态映射的**唯一**实现（规格 §8.6 注记 / 裁决 #467）：主列表与播放列表面板都转调它。
+   返回的 `RowVisual` 只含「背景 + 字重」，**不含竖条**——竖条是主列表独有的装饰，
+   由 `MainWindow::listRowStyle` 转调后自行追加，面板永不加。
+   两处各写一份映射时，「同一状态两种呈现」会重新长出来，故禁止复制。 */
+RowVisual rowVisual(bool hovered, bool selected, bool playing);
+
+/* 三态用色：全仓唯一的色值来源，`MainWindow::kRow*` 是它们的别名。 */
+extern const QColor kHoverBg;
+extern const QColor kSelectedBg;
+extern const QColor kPlayingBar;
+
 class RowDelegate : public QStyledItemDelegate {
 public:
     using VisualFn = std::function<RowVisual(bool hovered, bool selected, bool playing)>;
@@ -73,6 +84,14 @@ public:
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
                const QModelIndex &index) const override;
+
+    /* 本委托对三态给出的视觉（只读访问器，供判据断言「调用方确实喂了映射」）。
+       传 `nullptr` 构造的委托在此返回全默认值——这正是面板曾经的缺陷形态，
+       故 `UI-M7` 用它锁住「面板必须转调共享映射」这条不变量。 */
+    RowVisual visualFor(bool hovered, bool selected, bool playing) const
+    {
+        return m_visual ? m_visual(hovered, selected, playing) : RowVisual();
+    }
 
 private:
     VisualFn m_visual;
