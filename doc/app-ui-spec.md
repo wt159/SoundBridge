@@ -631,6 +631,24 @@
 
 **注（2026-12-10，地图 [#453](https://github.com/wt159/SoundBridge/issues/453)，裁决 [#454](https://github.com/wt159/SoundBridge/issues/454)：面板同步 `toolTip`）**：上列各条不变，本条只登记一条**对称扩项**——`toolTip` 属「共用」的那一半（与时长槽同性质）：面板的 `toolTip` 与主列表**逐字一致**，两边共用同一组装函数；面板此前**没有任何** `toolTip`，本条等于给它新开这条通道（每项一次 `setToolTip`，与既有 `setData` 同批）。行装饰（播放中青色前景 + 加粗）仍各自不变。
 
+**注（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 裁决 [#467](https://github.com/wt159/SoundBridge/issues/467)：面板当前行的可见呈现）**：上列 [#442](https://github.com/wt159/SoundBridge/issues/442) 注记中的「行装饰（无竖条、**无行背景**、播放中青色加粗）不变」，其「无行背景」读作**「播放行不用背景表达」**，不是「面板永不使用背景」（读法先例：本条上文「`§8.9` 的『不给列表行增加任何控件或装饰』读作『不给列表行增加编辑入口』」）。本注固定的是**当前行**这一态：
+
+1. **当前行由背景表达**，取与主列表**同一个** `kRowSelectedBg`；播放行仍只靠前景（`#5edcf3`）与字重，面板**仍无竖条**。
+2. **三态取值**（与主列表同构，面板少一条竖条）：
+
+   | 状态 | 背景 | 竖条 | 字重 | 前景 |
+   |---|---|---|---|---|
+   | 仅当前行 | `kRowSelectedBg` | 无 | 常规 | 默认 |
+   | 仅播放 | 无 | 无 | 加粗 | `#5edcf3`（`UI-M2` 不动） |
+   | 当前行 + 播放 | `kRowSelectedBg` | 无 | 加粗 | `#5edcf3` |
+
+3. **此前这一态两个绘制路径都没画**：共享委托按设计清掉 `opt.state` 的 `State_Selected`（§3.2 注记「文本色不承载行状态」的配套），qss 从未给 `#mPanelList` 写过 `::item:selected`，面板又给委托传了空视觉回调。三者叠加 ⇒ 方向键移动光标时界面无任何变化，而 `Delete` 作用的正是该行（见下一条注记）。
+4. **三态映射只有一份实现**：下沉到 `listrow`，`MainWindow::listRowStyle` 与面板都转调它；禁止在面板里复制第二份（两处漂移时「同一状态两种呈现」会重新长出来）。
+5. **hover 不再双层叠加**：由委托的 `kRowHoverBg` 统一承担，`#mPanelList::item:hover` 的 `background` 改为 `transparent`，**规则本身保留**——删掉它会让 viewport 失去 hover 追踪、委托拿不到 `State_MouseOver`（与 `#mListWidget::item:hover` 保留空规则同一理由）。
+6. **不构成视觉语言收敛**：本注只补面板缺的一个状态，不改配色体系、不给面板加竖条、不碰主列表——[#444](https://github.com/wt159/SoundBridge/issues/444) 对「统一两套视觉语言」的界外裁定不变。
+
+**注（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 裁决 [#468](https://github.com/wt159/SoundBridge/issues/468)：面板内的键盘只服务删除）**：`Delete` 与方向键都由 `PlaylistPopup::keyPressEvent` **同层拦截**，不依赖焦点是否真的落进列表——`showEvent` 里的 `m_list->setFocus` 只是尽力而为，offscreen 实测 `QApplication::focusWidget()` 是浮层自身，靠焦点的写法行为随宿主而变。方向键移动的是 `mPanelList` 的 `currentRow`，正是 `Delete` 会读的那个量（不另立「光标下标」）。语义定死为：**方向键只用于定位删除目标，`Enter` 无动作**——不加第二条选曲入口，`§8.6` 的「点任意行 = `selectTrack(row)`，随后面板关闭」仍是唯一入口。这也是上一条注记「当前行必须可见」的直接理由：`Delete` 作用的对象就是它。
+
 ### 8.7 浮层底座
 
 两个浮层共用 `PopupPanel`（ADR [0015](../docs/adr/0015-popup-base-and-list-mask-removal.md)）：
@@ -981,6 +999,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)）**：步骤 28 的人工半边**追加一步**——把鼠标移到被 `ElideRight` 截断的歌词行上，浮层应显示该行**原文**；移到未被截断的行或行间空白处不弹浮层。行内文字保留时点原样。
 
+**注记（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 执行票 [#469](https://github.com/wt159/SoundBridge/issues/469)）**：面板的目视冒烟**追加一步**——打开播放列表面板，按方向键上下移动，**光标所在行的底色应随之变化**（青色档背景，与主列表选中档同色相）；此时按 `Delete`，删掉的应是光标那一行。行内文字保留时点原样。该步覆盖的正是「删除作用于不可见目标」这一缺陷的两个半边（可见性 + 目标一致性），自动半边由 `UI-M7` / `UI-M8` 承担。
+
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：步骤 22–25 为本图新增。步骤 23 的「重启后自动扫该目录」是人工半边，自动半边（根解析三级）由 `UI-LIB10` 承担。
 
 **注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：步骤 26–27 为本图新增。步骤 27 的「可播放 / LIVE 呈现」是人工半边（真实公网，**不进 CI 门禁**），自动半边（URL 原样下发、恰一次命令）由 `UI-LIB13` 承担。
@@ -1091,6 +1111,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | VOL | `UI-VOL3`–`UI-VOL4` | 半自动 | 持久化值与 `volume` / `muted` 状态全自动；「输出音量一致」用 `PcmGain` 数学 + ring 采样取证，**不做人耳判断** |
 | M | `UI-M1`–`UI-M5` | 自动 | `btn_menu->isEnabled()` 两态、面板条目数与加粗字重、点第 3 行 → `selectTrack(2)` + 面板关闭 + 主列表同步、`next` 后高亮行在视口内 |
 | M | `UI-M6` | 自动 | 面板收到同一时长快照后与主列表**共用槽口径**（逐行槽文本一致，含 `--:--` 档）；面板行装饰与 `UI-M2` 的青色前景 + 加粗不变 |
+| M | `UI-M7` | 自动 | 面板档三态映射表（2×2×2 含叠加格）：仅当前行 = 背景 `kRowSelectedBg` / 无竖条 / 常规字重 / 默认前景；仅播放 = 无背景 / 加粗 / `#5edcf3`；二者叠加 = 背景 + 加粗 + `#5edcf3`。映射只有一份实现，面板与主列表转调同一函数 |
+| M | `UI-M8` | 自动 | 向面板投 `Qt::Key_Down` / `Qt::Key_Up` 后 `mPanelList->currentRow()` 递增 / 递减 1；首行按 `Up`、末行按 `Down` 后停在原行（不越界）。锁的是「方向键作用在 `Delete` 会读的那个量上」 |
 | D | `UI-D1`–`UI-D8` | 自动 | `keyClick(Key_Delete)` → `removeTrack(row)` 一次 / 零次；面板内删后 `isVisible()` 仍为真；`CLEAR` → 确认条可见且零命令；`CANCEL` → 复位且零命令；确认 → `clearPlaylist()` 一次且面板关闭；空列表 ⇒ `btn_menu` 禁用且面板不可停留；删后 `currentRow == min(p, n-1)` |
 | LIB | `UI-LIB1`–`UI-LIB11` | 自动 10 / 半自动 1 | `btn_add` 恒可用、三项菜单可见；选择器注入 → `FakeCommandPort` 记录 `addTrack` 顺序与次数；取消/空返回零命令；空列表首条 → `currentRow == 0` 且选中；选目录 → `clearPlaylist` 先于 `addMusicDirectory`（空帧后）且写键；列表空时选目录 → 无 `clearPlaylist`；合成 `QDropEvent` → 先 `addTrack` 后 `addMusicDirectory`；剔除档文案 `N FILES IGNORED - UNSUPPORTED FORMAT`；全剔除 → 零命令；启动根解析三级（真实临时目录两态 + 预置 ini + 日志）；显式失败 → 基础文案无后缀 |
 | LIB | `UI-LIB12`–`UI-LIB17` | 自动 6 | 菜单四项可见、点 `Open URL` → `mUrlPopup` 可见且 `mUrlEdit` 空并持焦点；`setText` + `OPEN` → `addTrack` 恰一次且参数逐字（含 query）、浮层关闭；预检表驱动（`https://` / `.MPD` / 空白）→ 零命令 + 对应文案或零变化；`CANCEL` / Esc（含 `mUrlEdit` 持焦点）→ 零命令；合成 `QDropEvent` 混合批 → 文件 → 目录 → URL；混入 `https://` 或 `.mpd` → `dragEnter` 拒且零命令 |
@@ -1128,6 +1150,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)）**：`LYR` 区新增 2 条（`UI-LYR8` 自动、`UI-LYR9` 半自动）。在册总数 **97 → 99**，自动 **86 → 87**，半自动 **8 → 9**，人工 3 不变（合计行与标题计数保留时点原文）。两条落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、**不新增锚点**（第 1124 行「新增锚点 1 个」是 2026-12-06 的时点记录；本批沿用 `mLyricsView`，§1.3 仍 34 个，`kAnchors` 不变）。`UI-LYR9` 的半自动理由与前 6 条不同：不是需要真实临时目录，而是需要**浮层真的抬头**——`QToolTip` 在 offscreen 宿主下的可断言性须实测，不可断言则降为人工（人工 3 → 4、半自动 8 → 7），判定对象不变。
 
 **注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)，收口审计的实施期实测）**：上条预案的「不可断言则降为人工」**未被采用**，改为**收窄判定对象**，分级与计数不变（半自动仍 9、人工 3、在册 99）。实测两条：① 长行的 `QToolTip::text()` **仍可逐字断言**，故上表「等于被悬停行的原文」半边成立；② 未截断行与行间空白区的「两态为空串」半边**不可成立**——offscreen 宿主下 `QToolTip::hideText()` 即使直接调用也不生效（`isVisible()` 仍为真、`text()` 保留上一次的值），该半边因此改判**控件是否接管 `QEvent::ToolTip`**（`QHelpEvent::isAccepted()` 为假 = 交回 Qt = 等同无提示）。落点共三态：未截断行不接管、截断行接管且 `text()` 逐字等于原文、空白区不接管；「浮层抬头与收回」的目视半边走 §9.3 步骤 28 的人工冒烟（该步已含悬停一步）。上表行内文字保留时点原样。
+
+**注记（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 执行票 [#469](https://github.com/wt159/SoundBridge/issues/469)，裁决 [#467](https://github.com/wt159/SoundBridge/issues/467) / [#468](https://github.com/wt159/SoundBridge/issues/468)）**：上表 `M` 区新增 2 条（`UI-M7` / `UI-M8`，均自动）。在册总数 **99 → 101**，自动 **87 → 89**，半自动 9、人工 3 不变（合计行与标题计数保留时点原文）。两条落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、**不新增锚点**（`mPanelList` 已在册，§1.3 仍 34）。`UI-M7` 与 `UI-V4` 同构——锁三态映射的确定取值而非像素；`UI-M8` 锁的是 `currentRow` 这个 `Delete` 会读的量，而不是「界面变了」。**为什么不断言像素**：offscreen 宿主下 `viewport()->grab()` 取不到 QSS 绘制的背景（实测选中行与未选中行的采样点全等、基色为白），像素断言会假绿；「看得见」的目视半边走 §9.3 冒烟。
 
 **注记（2026-12-06，裁决 [#439](https://github.com/wt159/SoundBridge/issues/439)）**：本节 `S` 区新增 `UI-S11` 一条（登记在 §9.7.2 首表末尾，紧邻 `UI-S9`–`UI-S10`），自动分级。在册总数 **91 → 92**，自动 **80 → 81**，半自动 8、人工 3 不变（合计行与标题计数保留时点原文）。判别式锁的是 §2.4 注记裁定「保持单帧」所依赖的那条不变量——**位置帧只推行位置、不重建列表、不改身份**；「列表未重建」以首项实例指针与测试写入的自定义角色标记共同观测（重建会丢两者，实例地址可能被分配器复用，故不单靠指针）。落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**、不新增锚点。
 
@@ -1275,3 +1299,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-10（地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)，裁决 [#444](https://github.com/wt159/SoundBridge/issues/444)）：列表时长槽与按条时长查询。§3.1 增两条注记（时长槽：行尾右对齐、恒定宽度、`durationMs == 0` 渲染 `--:--`、时长口径复用 `formatTime`、槽不承载行状态；`toolTip` 两行化，第二行**只放时长、不切扩展名**）；新增 §3.7「行内布局」（单行 / 分区 / 槽宽按字体量测 / 恒定槽 / 名称区变窄的代价登记）；§8.6 增注（面板同步同一槽与同一口径、共用绘制单元但装饰各自不变、§8.9 的「不加控件或装饰」读作「不加编辑入口」）；§9.7.2 增 `UI-S12`、`UI-L8`–`UI-L9`、`UI-M6` 与计数注记（92 → 96，自动 81 → 85）；[`player-state-contract.md`](player-state-contract.md) 增 §4.3（按条时长查询 / 发布点快照 / 可在回调内调用）。**ABI 定向声明**：`Player` 新增**非虚** `uint64_t trackDuration(int index) const`，`TrackInfo` / `PlayerCallbacks` 一字未动，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段，**不新建 ADR**（先例 ADR 0018）。研究快照 `docs/research/list-info-density-facts.md` 随本批归档进 master；不新增 ctest 目标、不新增锚点。执行走图外票 [#445](https://github.com/wt159/SoundBridge/issues/445)。
 - 2026-12-10（地图 [#453](https://github.com/wt159/SoundBridge/issues/453) / 执行票 [#456](https://github.com/wt159/SoundBridge/issues/456)，裁决 [#454](https://github.com/wt159/SoundBridge/issues/454) / [#455](https://github.com/wt159/SoundBridge/issues/455)）：跨目录同名曲目的可辨性。§3.1 增一条注记（`toolTip` 三行化：第三行 = 相对曲库根的全相对目录、含末尾 `/`；目录置于**第三行**以保前两行逐字不变；空目录退回两行；剥根失败回落绝对目录；面板同步且共用组装函数；登记「目录默认不可见」为接受的取舍与再开条件）；§8.6 增注（`toolTip` 属共用的一半，面板由此新开 `toolTip` 通道）；§9.7.2 增 `UI-L10`、为 `UI-L9` 追加第三行半边、为 `UI-M6` 追加 `toolTip` 逐字一致半边，与计数注记（96 → 97，自动 85 → 86）；[`player-state-contract.md`](player-state-contract.md) 增 §4.4（按条目录查询 / 发布点快照 / 空串边界）。**ABI 定向声明**：`Player` 新增**非虚** `std::string trackDirectory(int index) const`，`TrackInfo` / `PlayerCallbacks` 一字未动，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段，**不新建 ADR**（先例 ADR 0018）。不新增 ctest 目标、不新增锚点。
 - 2026-12-10（地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)，裁决 [#460](https://github.com/wt159/SoundBridge/issues/460) / [#461](https://github.com/wt159/SoundBridge/issues/461)）：歌词长行的截断与全文可及。§8.12 呈现与状态增两条注记（`Lines` 档的全文可及通道：`ElideRight` 截断的行悬停以浮层显示该行原文、未截断的行不弹、浮层不改行状态与布局；「不响应鼠标」读作「不接受点击 / 选中 / 滚动 / 键盘」、悬停提示不构成交互、控件不再声明 `WA_TransparentForMouseEvents`，而拖放按 `findDnDTarget` 的父链上溯仍由主窗口处理）；§8.12 判据段增注（区扩为 `UI-LYR1`–`UI-LYR9`、人工冒烟追加悬停一步、绘制与命中几何须共用同一份纯函数结果）；§9.3 步骤 28 增人工半边注记；§9.7.2 增 `UI-LYR8` / `UI-LYR9` 与计数注记（97 → 99，自动 86 → 87，半自动 8 → 9）。**零 SDK 改动**（`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段）、不新增锚点（§1.3 仍 34）、不新增 ctest 目标、不新建 ADR（可逆的注记收窄，且列表侧已有两次同构先例）。
+- 2026-12-10（地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 执行票 [#469](https://github.com/wt159/SoundBridge/issues/469)，裁决 [#467](https://github.com/wt159/SoundBridge/issues/467) / [#468](https://github.com/wt159/SoundBridge/issues/468)）：播放列表面板的当前行可见呈现与键盘语义。§8.6 增两条注记（①「无行背景」读作「**播放行**不用背景表达」，当前行由与主列表同一个 `kRowSelectedBg` 表达、面板仍无竖条、三态表与叠加态取值、三态映射只有一份实现、hover 统一由委托承担且 `#mPanelList::item:hover` 的 `background` 改 `transparent` 但规则保留、不构成视觉语言收敛；② 面板内方向键只用于定位删除目标、`Enter` 无动作，焦点给列表是为 `§8.9` 的 `Delete` 连删服务）；§9.3 面板目视冒烟追加一步（方向键移动光标应见底色变化、随后 `Delete` 删掉的正是该行）；§9.7.2 增 `UI-M7` / `UI-M8` 与计数注记（99 → 101，自动 87 → 89；不断言像素，理由为 offscreen 下 `viewport()->grab()` 取不到 QSS 背景）。**零 SDK 改动**（`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段）、不新增锚点（§1.3 仍 34）、不新增 ctest 目标、不新建 ADR。
