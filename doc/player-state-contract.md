@@ -250,6 +250,22 @@ void clearPlaylist();
 3. **未来若要引入后到值，三条前置须齐备**（缺一不得开图）：① 修订 §3.1「`onDurationChanged` 每曲恰好一次」与 §5「一个曲目会话内 `duration()` 不变」；② 提供**不重建列表**的窄通知通道——若走 `PlayerCallbacks` 加虚函数，属**真 ABI 变更**（vtable；[#442](https://github.com/wt159/SoundBridge/issues/442) 确立的「加非虚成员不破 ABI」不适用），须定向声明；③ 迁移清单至少含 `test_playback_position.cpp:216-226` 与 §5 对应断言。
 4. **三条替代路径已被否决**（勿重复提议）：重发 `onPlaylistChanged`（app 侧是全量重建，播放期闪动并丢滚动/选中）；`PlayerCallbacks` 加虚函数（ABI 代价，收益仅覆盖「渐进流 + 用户停留在已播完条目」）；SDK 静默回写 + 下次列表带出（时点不可知，UI 只能轮询，撞 `UI-S12`）。
 
+### 4.4 按条目录查询（2026-12-10，地图 [#453](https://github.com/wt159/SoundBridge/issues/453) / 执行票 [#456](https://github.com/wt159/SoundBridge/issues/456)，裁决 [#455](https://github.com/wt159/SoundBridge/issues/455)）
+
+本节新增一个**查询**，不新增命令、不改任何既有命令语义，与 §4.3 同一模式。
+
+- **方法**：`std::string Player::trackDirectory(int index) const`，**非虚成员函数**。语义是「列表里第 `index` 条所在目录」。
+- **返回形态**：SDK 归一化的**绝对目录**——分隔符统一 `/`、**含末尾 `/`**（与内部 `FileProperties::fileDir` 同形）。绝对性取决于入列路径：曲库根扫描与 `QFileDialog` / 拖放的瞬态加入都传绝对路径，故实际为绝对。**SDK 不返回相对路径**：它不保存扫描根（`scanDirectory(rootPath)` 以参数接收，`sdk/MusicPlayList.h:234`），且根的语义（可换、可空、多来源）属呈现层。
+- **空串边界**（三态合并为同一信号，与 §7 对 `0` 的处理同风格）：
+  1. `index < 0` 或 `index >= trackCount()`；
+  2. **URL 来源**——`http(s)://` 条目的 `fileDir` 是 URL 前缀（如 `http://host/a/`）而**不是**文件系统目录，据此显示目录会误导，故一律返回空串。判定留在 SDK 的既有分类点（`FileProperties::parseFileName()` 已做同一前缀判定），UI 不解析路径；
+  3. **无路径来源**（`id` 可为空的将来形态）。
+- **ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**。同 §4.3 的论证：`Player` 无虚成员、只有 `std::unique_ptr<Impl>` 一个数据成员 ⇒ 新增非虚成员函数不改对象布局、不改 vtable、不改既有符号修饰名；`TrackInfo` / `PlayerCallbacks` **一字未动**。**不新建 ADR**（沿用 ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 先例）。
+- **取值来源是发布点快照，不是活读条目**：快照在 `onPlaylistChanged` 发布时一次性构建，与 §4.3 的时长快照**同批、同一把锁**（`PlayerCallbacksAdapter` 内 `m_trackNames` / `m_durations` / `m_directories` 一起写）。**禁止**实现成按 `index` 去 `m_musicListProperties` 活读：该向量无锁、扫描期会 realloc（同 §4.3 的禁忌与 ADR [0011](../docs/adr/0011-device-double-and-injection-surface.md) 纪律）。
+- **可从回调内调用**：同 §4.3——纯读取、不入队、不碰 `WorkQueue`。
+- **快照时效**：调用方必须以 `onPlaylistChanged` 为准判断快照是否过期，列表变化后旧下标无意义。
+- **相对化归调用方**：把绝对目录剥成「相对曲库根」是**呈现层**职责（基准只有它有）。剥根失败（根外瞬态条目）时呈现层回落绝对目录，属可见降级；本契约不规定该策略。
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。
