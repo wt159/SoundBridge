@@ -233,6 +233,16 @@ void clearPlaylist();
 
 **判定接缝（不属公开面）**：袋的三态由两个只读方法给出——`randomBagBuiltForTest()`（未建 = `false`）与 `randomBagForTest()`（剩余条目，保序；未建时为空），组合为 `(false, 空)` 未建 / `(true, 非空)` 剩余 k 条 / `(true, 空)` 已抽空。接缝默认关闭、只在测试设、测完归零（与 `FileSource::setOpenDelayForTest` 同款纪律）。以上 13 条与 ADR 0022 的决策 1–13 一一对应，判据与变异点由本图外执行票承接。
 
+### 4.3 按条时长查询（2026-12-10，地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)）
+
+本节新增一个**查询**，不新增命令、不改任何既有命令语义。
+
+- **方法**：`uint64_t Player::trackDuration(int index) const`，**非虚成员函数**，pimpl 转发。语义是「列表里第 `index` 条的**标称时长**」（毫秒）。
+- **ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**。`Player` 无虚成员、析构非虚、只有 `std::unique_ptr<Impl>` 一个数据成员 ⇒ 新增非虚成员函数不改对象布局、不改 vtable、不改任何既有符号的修饰名；`TrackInfo` / `PlayerCallbacks` **一字未动**（同批先例见 `doc/app-ui-spec.md` 关于 ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 的注记：加三个列表编辑方法仍保持 2）。
+- **取值来源是发布点快照，不是活读条目**：快照在 `onPlaylistChanged` 发布时一次性构建——该回调在 SDK 单一串行线程上同步发出，此刻列表结构稳定、时长已是探测期终值。**禁止**实现成「按 `index` 去 `m_musicListProperties` 活读」：该向量无锁、扫描期会 realloc，且 `durationMs` 是裸 `uint64_t`，跨线程活读是数据竞争（`trackUidForTest` / `trackRefForTest` 的同型无锁裸读**仅供测试**，纪律见 ADR [0011](../docs/adr/0011-device-double-and-injection-surface.md)，不可作生产先例）。
+- **可从回调内调用**：本方法不入队、不碰 `WorkQueue`、不持锁等待队列线程，属纯读取；§3.1「回调内禁止调用控制命令」约束的是控制命令，查询不在内。调用方仍不得在回调内调用任何**控制**命令。
+- **越界与未知**：`index < 0` 或 `index >= trackCount()` 返回 `0`；标称时长未知同样返回 `0`。`0` 的语义沿用 §7（SDK 不区分「未知时长」与「零长度素材」，UI 侧一律按「未知」呈现）。调用方必须以 `onPlaylistChanged` 为准判断快照是否过期——列表变化后旧下标无意义。
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。
