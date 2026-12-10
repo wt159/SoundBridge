@@ -207,6 +207,15 @@
 
 **注（2026-12-06，裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)：`name` 形态变更）**：本节**最初三条**中的第二、三条按此注收窄，第一条（条目文本 = `TrackInfo.name` 原样）不变。自 `parseFileName` 修复起，`name` 的形态规定为 **基名 + 最后一个扩展名，不含目录段，分隔符统一 `/`**（例：`48000_fltp_1.aac`、`小镇姑娘-陶喆.96.amr`、`像我这样的人-毛不易.128.mp3`）。原因：`recursiveFileSearch` 返回 native 分隔符（Windows 为 `\`）而 `parseFileName` 只认 `/`，`fileName` 因此吞进曲库根末段，形成零信息前缀。**UI 侧零改动**：仍原样显示、不解析路径、不取扩展名——扩展名由 SDK 写进 `name`，不是 UI 拼的。同时登记两项代价，均为本注接受而非忽略：① 跨目录同名条目从此不可由列表文本区分（当前单根单层素材不触发，记为残余风险，未解决；若日后需要，走「toolTip 带相对路径」的独立裁决）；② `UI-L1` 口径同步收窄（见 §3.6 同注）。
 
+**注（2026-12-10，地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)：列表行时长槽）**：上列三条与两条旧注不变，本条只**新增一条呈现通道**，不改条目文本：
+
+1. **时长槽**：列表每行在**行尾**有一个右对齐的时长槽，恒定宽度、次色；绘制归委托（`MusicItemDelegate`），**不进条目文本**。条目文本仍 = `TrackInfo.name` 原样，`UI-L1` 口径不动。
+2. **未知即占位**：`durationMs == 0` 渲染 `--:--`。`0` 是「标称时长未知」的单一信号（[`player-state-contract.md`](player-state-contract.md) §7；LIVE 直通 / VOD 未探测 / 探测失败三态在列表不可分），因此**不允许**渲染 `00:00`（会被读成零长度）、**也不允许留空槽**（空槽与绘制失败不可区分）。
+3. **时长口径单一**：槽文本 = `formatListDuration(ms) = (ms == 0) ? "--:--" : formatTime(ms)`。`formatTime` 是进度条右侧时长标签的既有口径（mm:ss 累加，75 分钟显示 `75:00`），本注**不引入 `h:mm:ss` 第二种时长方言**。
+4. **槽不承载行状态**：槽只用次色，hover / 选中 / 播放中三态的可区分性仍由 §3.2 的 `(背景, 竖条, 字重)` 三元组承担；槽的取色与行状态无关。
+
+**注（2026-12-10，同一执行票：`toolTip` 两行化）**：本节 #431 注把 `toolTip` 规定为「同一条目文本原文」；本条把它扩为**两行**——第一行仍是 `TrackInfo.name` 原文（一字不改写、不带路径），第二行是**时长**（`03:27` / `--:--`）。**不切扩展名**：格式已经在第一行原文里，另行切出会同时撞上本节第二条「不取扩展名」并制造第二个大小写口径，故不采纳；裁决票 [#444](https://github.com/wt159/SoundBridge/issues/444) 的 Q3 措辞按此收窄（更正见该票 comment）。
+
 ### 3.2 选中态与播放中
 
 - 两个标记**必须同时可区分**：选中（当前选择行）与播放中（`kRolePlaying = true` 的行）。
@@ -260,6 +269,16 @@
 | `UI-L7` | 锚点集合 | `mListWidget` 存在且唯一 | A |
 
 **注（2026-12-06，裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)）**：`UI-L1` 的判定口径随之收窄——「与文件名一致（含相对路径形态）」的**相对路径形态**半边作废，改为「与文件名一致（**基名 + 最后一个扩展名**，不含目录）」。条目数、编号、类别均不变（L 区仍 7 条，判据总数仍 84）。取证方式不变：仍是实机对照 `music/` 下的文件名逐行核对，只是期望文本少掉目录前缀、多出扩展名。
+
+### 3.7 行内布局（2026-12-10，地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)）
+
+本节只锁「名称与时长槽在同一行里怎么分区」，不改 §3 既有的单行、行高与 `setUniformItemSizes(true)` 口径。
+
+- **单行**：一行一条目，行高 = 字体高度 + 既有内边距，**不因新增槽而翻倍**；不新增第二行文本。`UI-L4` 的可见条数与 `UI-V2` 的 `960×540` 几何口径因此不变。
+- **分区**：名称区 = 行宽 − 槽宽 − 行内边距；`ElideRight` **只在名称区**生效，截断不得侵入槽区；槽右边界对齐行右边界。
+- **槽宽按字体量测，不写字面像素**：取 `"--:--"` 与最长口径（`formatTime` 的 `99:59` 形态）两者 `QFontMetrics::horizontalAdvance` 的较大值，加固定内边距。理由：`UI-P4` 的「无 CJK 字体环境」判据要求不得依赖字面像素，本文正文亦不写像素与色值（§7 首行）。
+- **恒定宽度**：槽宽与「本行有没有时长」无关（未知行同样占位，见 §3.1 注 2）。这样名称区宽度、`Elide` 边界与滚动位置都不随数据变化，列表重建前后也不会抖。
+- **代价（接受而非忽略）**：名称区比此前少一个槽宽（16 px 字号下约 40 px 量级），长名截断更早；#430 注记登记的「跨目录同名不可辨」残余风险因此**加剧**，仍未解决。
 
 ## 4. 传输控制与播放模式
 
@@ -586,6 +605,12 @@
 **注（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：上一条「不做」中的「增删」「清空」已被本图**部分解除**——删除单条与清空纳入，语义见 §8.9；**重排、搜索、拖放、多选仍属界外**。同时，「面板条目文本不显示序号、标记」与「点任意行 = `selectTrack(row)`」两条不变：编辑能力只通过键盘手势与底部操作条进入，**不给列表行增加任何控件或装饰**。
 
 **注（2026-11-22，地图 [#273](https://github.com/wt159/SoundBridge/issues/273)）**：本节「规模：千曲量级可接受，约数十毫秒」的**前置限制已解除**——入列的探测租约在 `getAudioSpec()` 之后即释放（[`streaming-playback-spec.md`](streaming-playback-spec.md) §4.5），列表条目不再每曲常驻一个打开的文件句柄，因此 [#270](https://github.com/wt159/SoundBridge/issues/270) 取证的「第 509 条起 `fopen` 失败」不再成立。面板填充本身仍是 UI 侧全量填充，既有数值与措辞一字不动；本注记只登记「千曲可入列」这一前提已由 SDK 侧满足。
+
+**注（2026-12-10，地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)：面板同步时长槽）**：本节「不显示序号、时长、收藏标记、失败标记」一句中的**「时长」按本注收窄**——面板显示与主列表**同一时长槽、同一口径**（§3.1 注、§3.7），其余三项（序号 / 收藏标记 / 失败标记）仍不显示。
+
+- **共用绘制单元，装饰各自不变**：面板与主列表共用同一「名称区 + 时长槽」的绘制单元，但行装饰不合并——主列表仍是 `(背景, 竖条, 字重)` 三元组（§3.2 注），面板仍是「播放中青色前景 + 加粗」（`UI-M2` 口径不动）。统一两套视觉语言仍属界外。
+- **§8.9 的「不给列表行增加任何控件或装饰」在此时读作「不给列表行增加编辑入口」**——时长槽是信息字段，不是控件，不承载任何手势，也不改变「编辑能力只通过键盘手势与底部操作条进入」这条约束。
+- 面板尺寸与 `setUniformItemSizes(true)` 不变；槽宽按面板行宽重新量测（§3.7 的同一算法），不锁定与主列表相同的像素值。
 
 ### 8.7 浮层底座
 
@@ -1018,8 +1043,11 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | S | `UI-S6`–`UI-S7` | 自动 | 对滑块做按下 / 移动 / 释放：按住期间断言位置标签不变；释放后 fake 口收到 `seekSeconds()` |
 | S | `UI-S9`–`UI-S10` | 自动 | 点击切歌按钮 → 真实 `QTimer` 两侧断言 `mNowPlayingSubtitle->text()`（60 ms 原文案 / 260 ms `SWITCHING`）；替身发 `trackSwitchSettled` / 清空帧 / `emitError` → 断言撤回目标文案（§2.7） |
 | S | `UI-S11` | 自动 | 身份不变的连续位置帧（1000 曲、`positionMs` 递增）→ 位置标签与滑块值跟随；标题 / subtitle / 列表条数 / 首项实例与自定义角色标记 / 选中与播放标记均不变（§2.4 注记） |
+| S | `UI-S12` | 自动 | 1000 曲 + 时长快照，连续推进 `positionMs` 1000 帧 → 每帧载荷的 `playlistDurationsMs` 与 `playlist` **逐元素**不变、列表未重建（首项实例 + 测试写入的自定义角色标记双证，沿用 `UI-S11` 的方法）；即「位置帧不读取时长」的证据 |
 | L | `UI-L1`–`UI-L5`、`UI-L7` | 自动 | 注入 `playlist` / `trackIds` → 断言行文本、选中与播放标记的 `QBrush`、`scrollToItem` 后目标行落在 `visualItemRect` 可见区、`findChild<QListWidget*>()` 计数为 1 |
 | L | `UI-L6` | 半自动 | 真实临时目录（存在 / 不存在两态）+ 日志捕获：空列表 + Warning，且无窗口弹出 |
+| L | `UI-L8` | 自动 | 纯函数：`formatListDuration(0) == "--:--"`、`(1000) == "00:01"`、`(215000) == "03:35"`、`(3600000) == "60:00"`（与 `formatTime` 同口径）；行布局纯函数在 310 px 下给出名称区与槽区**不重叠**、槽右边界 ≤ 行右边界、且槽宽与传入时长无关 |
+| L | `UI-L9` | 自动 | 注入 `playlist` + `playlistDurationsMs`（含 `0`、短于 `playlist`、为空三种）→ 行**文本**仍等于 `name` 原样（`UI-L1` 不受影响）、`toolTip` 第一行 = 原文且第二行为 `mm:ss` 或 `--:--`、快照缺项按 `0` 处理且不越界、不抛异常 |
 | T | `UI-T1`–`UI-T5`、`UI-T7` | 自动 | 点击控件 → fake 口调用序列与次数；`UI-T5` 断言 tooltip 文案循环；`UI-T7` 断言 `setAutoSkipOnError` 全程只被调用一次 |
 | T | `UI-T6` | 自动 | 临时 `QSettings` ini + 销毁重建 `MainWindow`，断言模式与勾选恢复 |
 | E | `UI-E1`、`UI-E3`、`UI-E5`、`UI-E7` | 自动 | 调 `handlePlayerError(...)` 的 `autoSkip=true` 分支 / 注入带错误 subtitle 的状态 → 断言 ` - SKIPPED`、` AT 00:03`、`N FILES CANNOT BE PLAYED` 形态，且未创建任何顶层窗口 |
@@ -1034,6 +1062,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | VOL | `UI-VOL1`–`UI-VOL2` | 自动 | 既有单测承担（`MusicPlayerVolume` 2 例、`PcmGain` 6 例），本目标不重复 |
 | VOL | `UI-VOL3`–`UI-VOL4` | 半自动 | 持久化值与 `volume` / `muted` 状态全自动；「输出音量一致」用 `PcmGain` 数学 + ring 采样取证，**不做人耳判断** |
 | M | `UI-M1`–`UI-M5` | 自动 | `btn_menu->isEnabled()` 两态、面板条目数与加粗字重、点第 3 行 → `selectTrack(2)` + 面板关闭 + 主列表同步、`next` 后高亮行在视口内 |
+| M | `UI-M6` | 自动 | 面板收到同一时长快照后与主列表**共用槽口径**（逐行槽文本一致，含 `--:--` 档）；面板行装饰与 `UI-M2` 的青色前景 + 加粗不变 |
 | D | `UI-D1`–`UI-D8` | 自动 | `keyClick(Key_Delete)` → `removeTrack(row)` 一次 / 零次；面板内删后 `isVisible()` 仍为真；`CLEAR` → 确认条可见且零命令；`CANCEL` → 复位且零命令；确认 → `clearPlaylist()` 一次且面板关闭；空列表 ⇒ `btn_menu` 禁用且面板不可停留；删后 `currentRow == min(p, n-1)` |
 | LIB | `UI-LIB1`–`UI-LIB11` | 自动 10 / 半自动 1 | `btn_add` 恒可用、三项菜单可见；选择器注入 → `FakeCommandPort` 记录 `addTrack` 顺序与次数；取消/空返回零命令；空列表首条 → `currentRow == 0` 且选中；选目录 → `clearPlaylist` 先于 `addMusicDirectory`（空帧后）且写键；列表空时选目录 → 无 `clearPlaylist`；合成 `QDropEvent` → 先 `addTrack` 后 `addMusicDirectory`；剔除档文案 `N FILES IGNORED - UNSUPPORTED FORMAT`；全剔除 → 零命令；启动根解析三级（真实临时目录两态 + 预置 ini + 日志）；显式失败 → 基础文案无后缀 |
 | LIB | `UI-LIB12`–`UI-LIB17` | 自动 6 | 菜单四项可见、点 `Open URL` → `mUrlPopup` 可见且 `mUrlEdit` 空并持焦点；`setText` + `OPEN` → `addTrack` 恰一次且参数逐字（含 query）、浮层关闭；预检表驱动（`https://` / `.MPD` / 空白）→ 零命令 + 对应文案或零变化；`CANCEL` / Esc（含 `mUrlEdit` 持焦点）→ 零命令；合成 `QDropEvent` 混合批 → 文件 → 目录 → URL；混入 `https://` 或 `.mpd` → `dragEnter` 拒且零命令 |
@@ -1067,6 +1096,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 7 条全部落在既有 `sdk_app_ui_tests`（第 15 个目标），**不新增 ctest 目标**、不改 `TIMEOUT`；新增锚点 1 个（`mLyricsView`，§1.3），`AppUiTests.cpp` 的 `kAnchors` 常量已同步追加。`UI-LYR2` / `UI-LYR5` / `UI-LYR6` 为半自动的理由与 `UI-L6`、`UI-LIB10` 同构：需真实临时目录/文件，判定值仍是机器可读。
 
 **注记（2026-12-06，裁决 [#439](https://github.com/wt159/SoundBridge/issues/439)）**：本节 `S` 区新增 `UI-S11` 一条（登记在 §9.7.2 首表末尾，紧邻 `UI-S9`–`UI-S10`），自动分级。在册总数 **91 → 92**，自动 **80 → 81**，半自动 8、人工 3 不变（合计行与标题计数保留时点原文）。判别式锁的是 §2.4 注记裁定「保持单帧」所依赖的那条不变量——**位置帧只推行位置、不重建列表、不改身份**；「列表未重建」以首项实例指针与测试写入的自定义角色标记共同观测（重建会丢两者，实例地址可能被分配器复用，故不单靠指针）。落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**、不新增锚点。
+
+**注记（2026-12-10，地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)）**：上表新增 4 条——`S` 区 `UI-S12`、`L` 区 `UI-L8`–`UI-L9`、`M` 区 `UI-M6`，全部为自动分级。在册总数 **92 → 96**，自动 **81 → 85**，半自动 8、人工 3 不变（合计行与标题计数保留时点原文）。四条落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）；**不新增锚点**——时长槽由既有委托绘制、面板仍用 `mPanelList`，`AppUiTests.cpp` 的 `kAnchors` 常量不变（§1.3 仍 34 个）。
 
 ### 9.7.3 环境与隔离
 
@@ -1205,3 +1236,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-06（裁决 [#430](https://github.com/wt159/SoundBridge/issues/430)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 第二个裁决）：`TrackInfo.name` 形态变更。§3.1 增注记（最初三条的第二、三条收窄：`name` = 基名 + 最后一个扩展名、不含目录、分隔符统一 `/`；UI 仍原样显示不解析；登记「跨目录同名不可辨」残余风险）；§3.6 增 `UI-L1` 口径注记（「含相对路径形态」半边作废，改为「基名 + 扩展名，不含目录」）。**`TrackInfo` 字段与 `SOUNDBRIDGE_ABI_VERSION` 保持 2，公开面零改动**；既有行一字未改，在册判据总数 84 不变，零代码，执行走图外票。
 - 2026-12-06（执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427)）：本地 `.lrc` 歌词显示。§1.3 增 1 个锚点（`mLyricsView`）；§1.4 增歌词文案（`NO LYRICS`，无曲目时不显示文案）；§7 增更正六（`UI-V1` 右栏首项由「封面」改为「歌词」，封面位既有几何与 `UI-V2` 口径不变）；新增 §8.12（数据来源 / 解析口径 / 呈现与状态 / 不做 / 判据）；§9.7.2 增 `LYR` 区 7 条与计数注记（84 → 91，自动 76 → 80，半自动 5 → 8）；§10 增定向解除注记。**零 SDK 改动**：`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段全部不动；不新增 ctest 目标、不改 `TIMEOUT`。取证快照归档进 `docs/research/lyrics-and-position-channel-facts.md`。
 - 2026-12-06（裁决 [#439](https://github.com/wt159/SoundBridge/issues/439)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 第三个裁决）：位置通道形态。§2.4 增注记（裁定**保持单帧**、不拆窄信号、不改 `playlist` / `trackIds` 为共享只读；附 4×2 实测成本表与三条依据；固定两条不变量；给出量化重开条件）；§8.12 增指针注记（本节「是否换窄信号」一问已由上注记结案）；§9.7.2 增 `S` 区 `UI-S11` 与计数注记（91 → 92，自动 80 → 81）。**零代码、零 SDK 改动**：`PlayerViewState` 字段与类型不变、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段、`SOUNDBRIDGE_ABI_VERSION` 保持 2；不新增 ctest 目标、不新增锚点。地图明示「仅在裁决为『必须新开通道』时才建 ADR」，故本次**不新建 ADR**（ADR [0012](../docs/adr/0012-app-ui-contract.md) 未修订）。
+- 2026-12-10（地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)，裁决 [#444](https://github.com/wt159/SoundBridge/issues/444)）：列表时长槽与按条时长查询。§3.1 增两条注记（时长槽：行尾右对齐、恒定宽度、`durationMs == 0` 渲染 `--:--`、时长口径复用 `formatTime`、槽不承载行状态；`toolTip` 两行化，第二行**只放时长、不切扩展名**）；新增 §3.7「行内布局」（单行 / 分区 / 槽宽按字体量测 / 恒定槽 / 名称区变窄的代价登记）；§8.6 增注（面板同步同一槽与同一口径、共用绘制单元但装饰各自不变、§8.9 的「不加控件或装饰」读作「不加编辑入口」）；§9.7.2 增 `UI-S12`、`UI-L8`–`UI-L9`、`UI-M6` 与计数注记（92 → 96，自动 81 → 85）；[`player-state-contract.md`](player-state-contract.md) 增 §4.3（按条时长查询 / 发布点快照 / 可在回调内调用）。**ABI 定向声明**：`Player` 新增**非虚** `uint64_t trackDuration(int index) const`，`TrackInfo` / `PlayerCallbacks` 一字未动，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段，**不新建 ADR**（先例 ADR 0018）。研究快照 `docs/research/list-info-density-facts.md` 随本批归档进 master；不新增 ctest 目标、不新增锚点。执行走图外票 [#445](https://github.com/wt159/SoundBridge/issues/445)。
