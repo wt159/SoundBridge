@@ -243,6 +243,13 @@ void clearPlaylist();
 - **可从回调内调用**：本方法不入队、不碰 `WorkQueue`、不持锁等待队列线程，属纯读取；§3.1「回调内禁止调用控制命令」约束的是控制命令，查询不在内。调用方仍不得在回调内调用任何**控制**命令。
 - **越界与未知**：`index < 0` 或 `index >= trackCount()` 返回 `0`；标称时长未知同样返回 `0`。`0` 的语义沿用 §7（SDK 不区分「未知时长」与「零长度素材」，UI 侧一律按「未知」呈现）。调用方必须以 `onPlaylistChanged` 为准判断快照是否过期——列表变化后旧下标无意义。
 
+**注（2026-12-10，地图 [#448](https://github.com/wt159/SoundBridge/issues/448)，裁决 [#450](https://github.com/wt159/SoundBridge/issues/450)：不存在后到值）**：本节上列各条不变，本条只**登记机制事实与未来前置**：
+
+1. **时长只有探测期一个写点**：`signalProperties.durationMs = signalProperties.spec.durationMs`（`sdk/MusicPlayList.cpp:1011`），全仓生产侧仅此一处；解码器内部的 `m_spec.durationMs`（`sdk/audio/decode/AudioDecodeProcess.cpp`）是解码期重算的 spec，**不回写**列表条目。
+2. **通知与快照同源同值**：`onMusicPlayerDurationChanged(property->signalProperties.durationMs)`（`sdk/MusicPlayer.cpp:1100`）与发布点快照 `index.durationMs`（`:1121`）读同一字段 ⇒ **播放期不存在「后到值」**，「列表时长回填」在现架构下不成立；列表快照在 `onPlaylistChanged` 发布后冻结，播放期不重取（app 侧由 `UI-S12` 判定）。
+3. **未来若要引入后到值，三条前置须齐备**（缺一不得开图）：① 修订 §3.1「`onDurationChanged` 每曲恰好一次」与 §5「一个曲目会话内 `duration()` 不变」；② 提供**不重建列表**的窄通知通道——若走 `PlayerCallbacks` 加虚函数，属**真 ABI 变更**（vtable；[#442](https://github.com/wt159/SoundBridge/issues/442) 确立的「加非虚成员不破 ABI」不适用），须定向声明；③ 迁移清单至少含 `test_playback_position.cpp:216-226` 与 §5 对应断言。
+4. **三条替代路径已被否决**（勿重复提议）：重发 `onPlaylistChanged`（app 侧是全量重建，播放期闪动并丢滚动/选中）；`PlayerCallbacks` 加虚函数（ABI 代价，收益仅覆盖「渐进流 + 用户停留在已播完条目」）；SDK 静默回写 + 下次列表带出（时点不可知，UI 只能轮询，撞 `UI-S12`）。
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。
