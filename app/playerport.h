@@ -21,6 +21,7 @@
 #include <QMetaType>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 #include <functional>
 
@@ -35,6 +36,9 @@ struct PlayerViewState {
     qulonglong durationMs = 0;
     qulonglong positionMs = 0;
     QStringList playlist;
+    /* 与 playlist 同序的行内时长（毫秒），来自 SDK 的发布点快照（§3.1 注记 / 契约 §4.3）。
+       只在 onPlaylistChanged 一次性填充；位置帧不写不读（`UI-S12`）。缺项按 0 = 未知。 */
+    QVector<qulonglong> playlistDurationsMs;
     // 与 playlist 同序的派生身份键（ADR 0014），来自 TrackInfo::id，可为空串。
     QStringList trackIds;
     QString title = "—";

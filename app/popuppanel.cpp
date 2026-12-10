@@ -1,5 +1,7 @@
 #include "popuppanel.h"
 
+#include "listrow.h"
+
 #include <QAbstractItemView>
 #include <QColor>
 #include <QGuiApplication>
@@ -214,6 +216,10 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setTextElideMode(Qt::ElideRight);
+    /* 与主列表共用同一绘制单元（§8.6 注记）：只画「名称区 + 时长槽」，
+       面板不给行装饰——播放中仍是条目前景色 + 加粗（`UI-M2` 口径不变）。
+       内边距取 qss `QListWidget#mPanelList::item { padding: 2px 6px }` 的 6。 */
+    m_list->setItemDelegate(new listrow::RowDelegate(nullptr, 6, m_list));
     layout->addWidget(m_list);
 
     /* 常态入口（§8.9）：单条删除没有确认，清空必须过确认条。 */
@@ -330,14 +336,17 @@ void PlaylistPopup::showEvent(QShowEvent *event)
     }
 }
 
-void PlaylistPopup::setTracks(const QStringList &names, int currentIndex, int preferredRow)
+void PlaylistPopup::setTracks(const QStringList &names, const QVector<qulonglong> &durations,
+                              int currentIndex, int preferredRow)
 {
     if (m_list == nullptr) {
         return;
     }
     m_list->clear();
-    for (const QString &name : names) {
-        m_list->addItem(name);
+    for (int i = 0; i < names.size(); ++i) {
+        QListWidgetItem *item = new QListWidgetItem(names.at(i), m_list);
+        /* 与主列表同一份快照：面板也走同一时长槽（§8.6 注记），缺项按 0 = 未知。 */
+        item->setData(listrow::kRoleDuration, durations.value(i, 0));
     }
     updateCurrentIndex(currentIndex);
     if (preferredRow >= 0 && m_list->count() > 0) {

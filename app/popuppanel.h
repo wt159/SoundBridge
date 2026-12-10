@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QStringList>
+#include <QVector>
 #include <QWidget>
 
 class QLabel;
@@ -75,8 +76,11 @@ public:
     explicit PlaylistPopup(QWidget *anchor);
 
     /* preferredRow ≥ 0 时把面板选中行放到 min(preferredRow, n-1)：列表编辑命令之后的
-       第一次全量重建用（§8.9 选中落点），其余刷新传 -1 = 跟播放行。 */
-    void setTracks(const QStringList &names, int currentIndex, int preferredRow);
+       第一次全量重建用（§8.9 选中落点），其余刷新传 -1 = 跟播放行。
+       `durations` 与 `names` 同序（主列表同一份发布点快照），缺项按 0 = 未知
+       （§3.1 / §8.6 注记：两处显示同一时长槽、同一口径）。 */
+    void setTracks(const QStringList &names, const QVector<qulonglong> &durations,
+                   int currentIndex, int preferredRow);
     void updateCurrentIndex(int index);
 
 signals:
