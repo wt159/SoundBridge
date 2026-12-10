@@ -878,6 +878,10 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 > **注记（2026-12-06，裁决 [#439](https://github.com/wt159/SoundBridge/issues/439)）**：上一行「高频刷新是否换窄信号」已裁定为**不换**——依据、实测表与重开条件见 §2.4 注记。本节的取用口径（`positionMs` 只读、不新增通道、位置帧不读盘）不变。
 
+> **注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 裁决 [#460](https://github.com/wt159/SoundBridge/issues/460)）**：上表 `Lines` 档「超宽 `ElideRight`」的**全文可及通道**——**被截断的行**在悬停时以浮层显示该行原文；**未截断的行**（`elidedText(原文) == 原文`）不产生浮层。浮层只补全文本：不改行状态（不加粗、不改色）、不参与「当前行」判定、不改变布局与可见行数。单行呈现与 `ElideRight` 截断本身不变。选 **逐行**而非整块（整块弹全词会遮挡歌词且无法定位到所指行）、选**仅截断时**提示（一屏约 11 行，无条件弹会持续遮挡；列表 `toolTip` 之所以无条件，是因为它承载「时长 / 目录」这类屏上永不可见的信息，而歌词未截断时原文已完整在屏）——两条取舍的完整理由见该裁决。
+
+> **注记（2026-12-10，同上）**：上一段「不可选中、**不响应鼠标**——只读单向」读作「不接受点击 / 选中 / 滚动 / 键盘」；**悬停提示不构成交互**——它不改变任何状态，只把已被截断的文本补全。该控件因此不再声明 `WA_TransparentForMouseEvents`，鼠标事件由本控件接收。这不改变既有可达性：按 Qt 的拖放目标解析（`QWidgetWindow::findDnDTarget` 从鼠标下控件起沿 `parentWidget()` 上溯，直到 `acceptDrops()` 为真），歌词区未声明 `acceptDrops` ⇒ 落在该区域的拖入仍由主窗口处理（§8.10）；`MainWindow` 无任何鼠标事件重写，窗口内也没有命令依赖该区域的点击。
+
 #### 不做
 
 内嵌 tag（`USLT` / `LYRICS` / `©lyr` / `APEv2 Lyrics`，五类容器各需新增读取代码）、网络歌词（§11 界外 HTTPS）、逐字 karaoke 对齐、歌词编辑与偏移快捷键、多语言 `tr()`、封面加载（原封面位已让出，`:/images/cd.png` 保留但不再显示）。
@@ -885,6 +889,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 #### 判据
 
 `UI-LYR1`–`UI-LYR7`（§9.7.2）。人工冒烟：真实曲库放一首带 `.lrc` 的曲目，目视当前行随时间推进、长句右端省略、切歌整块换词。
+
+> **注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 裁决 [#461](https://github.com/wt159/SoundBridge/issues/461)）**：本节判据区扩为 `UI-LYR1`–`UI-LYR9`（`UI-LYR8` 自动、`UI-LYR9` 半自动，见 §9.7.2）；上一句的人工冒烟**追加一步**：悬停被截断的长句应读出全文，未截断的行悬停不弹浮层。「布局 / 命中几何」一律由同一份纯函数结果给出（绘制与命中不得各写一套算式）——两套算式漂移时浮层会指向错行，属目视最难发现的缺陷。
 
 ## 9. 判据与验收
 
@@ -972,6 +978,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注记（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：步骤 12 随 `UI-H1` / `UI-H2` 退役作废，三控件改由步骤 13–17 覆盖；本表行保留时点原文。
 
 **注记（2026-11-21，[#228](https://github.com/wt159/SoundBridge/issues/228) 落地）**：步骤 11 的期望「`960×540` 记录裁切现状（已知缺口 #228，不计入通过）」在缺口关闭后改为「`960×540` 与 `1200×720` 两档均无裁切」。行内文字保留时点原样，实际执行按本注记。
+
+**注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)）**：步骤 28 的人工半边**追加一步**——把鼠标移到被 `ElideRight` 截断的歌词行上，浮层应显示该行**原文**；移到未被截断的行或行间空白处不弹浮层。行内文字保留时点原样。
 
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：步骤 22–25 为本图新增。步骤 23 的「重启后自动扫该目录」是人工半边，自动半边（根解析三级）由 `UI-LIB10` 承担。
 
@@ -1112,8 +1120,12 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | LYR | `UI-LYR5` | 半自动 | 真实临时目录两曲（A 有 `.lrc`、B 无）→ 切 A/B/A 与清空四帧：`Lines` / `NoLyrics` / `Lines`（重载）/ `Empty`，且旧词在切走那一帧即消失 |
 | LYR | `UI-LYR6` | 半自动 | 真实临时目录：`locateLrcFile()` 忽略大小写命中、`<基名>.<lang>.lrc` 变体命中且精确匹配优先、基名不同的 `.lrc` 不采、`http://` 与无目录段 id 恒空 |
 | LYR | `UI-LYR7` | 自动 | 布局：`mLyricsView` 存在且占原封面位（在 `mDurationSlider` 之上、宽度 ≥ 320），960×540 下落在窗口内；全窗口仍只有一个 `QListWidget` |
+| LYR | `UI-LYR8` | 自动 | 命中与截断判定（纯函数表驱动）：`lineIndexAt` 对首行上沿 / 末行下沿 / 上下越界 / 行间空白区的返回值（未命中 `-1`）；`isLineElided` 两态；`toolTipFor` 返回被悬停行的**原文逐字**，未截断行返回空串 |
+| LYR | `UI-LYR9` | 半自动 | 向 `mLyricsView` 投递悬停事件后 `QToolTip::text()` 等于被悬停行的原文；未截断行与空白区两态为空串（offscreen 宿主下若 `QToolTip` 不可断言，降为人工并登记） |
 
 7 条全部落在既有 `sdk_app_ui_tests`（第 15 个目标），**不新增 ctest 目标**、不改 `TIMEOUT`；新增锚点 1 个（`mLyricsView`，§1.3），`AppUiTests.cpp` 的 `kAnchors` 常量已同步追加。`UI-LYR2` / `UI-LYR5` / `UI-LYR6` 为半自动的理由与 `UI-L6`、`UI-LIB10` 同构：需真实临时目录/文件，判定值仍是机器可读。
+
+**注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)）**：`LYR` 区新增 2 条（`UI-LYR8` 自动、`UI-LYR9` 半自动）。在册总数 **97 → 99**，自动 **86 → 87**，半自动 **8 → 9**，人工 3 不变（合计行与标题计数保留时点原文）。两条落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、**不新增锚点**（第 1124 行「新增锚点 1 个」是 2026-12-06 的时点记录；本批沿用 `mLyricsView`，§1.3 仍 34 个，`kAnchors` 不变）。`UI-LYR9` 的半自动理由与前 6 条不同：不是需要真实临时目录，而是需要**浮层真的抬头**——`QToolTip` 在 offscreen 宿主下的可断言性须实测，不可断言则降为人工（人工 3 → 4、半自动 8 → 7），判定对象不变。
 
 **注记（2026-12-06，裁决 [#439](https://github.com/wt159/SoundBridge/issues/439)）**：本节 `S` 区新增 `UI-S11` 一条（登记在 §9.7.2 首表末尾，紧邻 `UI-S9`–`UI-S10`），自动分级。在册总数 **91 → 92**，自动 **80 → 81**，半自动 8、人工 3 不变（合计行与标题计数保留时点原文）。判别式锁的是 §2.4 注记裁定「保持单帧」所依赖的那条不变量——**位置帧只推行位置、不重建列表、不改身份**；「列表未重建」以首项实例指针与测试写入的自定义角色标记共同观测（重建会丢两者，实例地址可能被分配器复用，故不单靠指针）。落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**、不新增锚点。
 
@@ -1260,3 +1272,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-06（裁决 [#439](https://github.com/wt159/SoundBridge/issues/439)，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) 第三个裁决）：位置通道形态。§2.4 增注记（裁定**保持单帧**、不拆窄信号、不改 `playlist` / `trackIds` 为共享只读；附 4×2 实测成本表与三条依据；固定两条不变量；给出量化重开条件）；§8.12 增指针注记（本节「是否换窄信号」一问已由上注记结案）；§9.7.2 增 `S` 区 `UI-S11` 与计数注记（91 → 92，自动 80 → 81）。**零代码、零 SDK 改动**：`PlayerViewState` 字段与类型不变、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段、`SOUNDBRIDGE_ABI_VERSION` 保持 2；不新增 ctest 目标、不新增锚点。地图明示「仅在裁决为『必须新开通道』时才建 ADR」，故本次**不新建 ADR**（ADR [0012](../docs/adr/0012-app-ui-contract.md) 未修订）。
 - 2026-12-10（地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)，裁决 [#444](https://github.com/wt159/SoundBridge/issues/444)）：列表时长槽与按条时长查询。§3.1 增两条注记（时长槽：行尾右对齐、恒定宽度、`durationMs == 0` 渲染 `--:--`、时长口径复用 `formatTime`、槽不承载行状态；`toolTip` 两行化，第二行**只放时长、不切扩展名**）；新增 §3.7「行内布局」（单行 / 分区 / 槽宽按字体量测 / 恒定槽 / 名称区变窄的代价登记）；§8.6 增注（面板同步同一槽与同一口径、共用绘制单元但装饰各自不变、§8.9 的「不加控件或装饰」读作「不加编辑入口」）；§9.7.2 增 `UI-S12`、`UI-L8`–`UI-L9`、`UI-M6` 与计数注记（92 → 96，自动 81 → 85）；[`player-state-contract.md`](player-state-contract.md) 增 §4.3（按条时长查询 / 发布点快照 / 可在回调内调用）。**ABI 定向声明**：`Player` 新增**非虚** `uint64_t trackDuration(int index) const`，`TrackInfo` / `PlayerCallbacks` 一字未动，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段，**不新建 ADR**（先例 ADR 0018）。研究快照 `docs/research/list-info-density-facts.md` 随本批归档进 master；不新增 ctest 目标、不新增锚点。执行走图外票 [#445](https://github.com/wt159/SoundBridge/issues/445)。
 - 2026-12-10（地图 [#453](https://github.com/wt159/SoundBridge/issues/453) / 执行票 [#456](https://github.com/wt159/SoundBridge/issues/456)，裁决 [#454](https://github.com/wt159/SoundBridge/issues/454) / [#455](https://github.com/wt159/SoundBridge/issues/455)）：跨目录同名曲目的可辨性。§3.1 增一条注记（`toolTip` 三行化：第三行 = 相对曲库根的全相对目录、含末尾 `/`；目录置于**第三行**以保前两行逐字不变；空目录退回两行；剥根失败回落绝对目录；面板同步且共用组装函数；登记「目录默认不可见」为接受的取舍与再开条件）；§8.6 增注（`toolTip` 属共用的一半，面板由此新开 `toolTip` 通道）；§9.7.2 增 `UI-L10`、为 `UI-L9` 追加第三行半边、为 `UI-M6` 追加 `toolTip` 逐字一致半边，与计数注记（96 → 97，自动 85 → 86）；[`player-state-contract.md`](player-state-contract.md) 增 §4.4（按条目录查询 / 发布点快照 / 空串边界）。**ABI 定向声明**：`Player` 新增**非虚** `std::string trackDirectory(int index) const`，`TrackInfo` / `PlayerCallbacks` 一字未动，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`PlayerCommandPort` 保持 20 个方法、`AppUiPorts` 四字段，**不新建 ADR**（先例 ADR 0018）。不新增 ctest 目标、不新增锚点。
+- 2026-12-10（地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)，裁决 [#460](https://github.com/wt159/SoundBridge/issues/460) / [#461](https://github.com/wt159/SoundBridge/issues/461)）：歌词长行的截断与全文可及。§8.12 呈现与状态增两条注记（`Lines` 档的全文可及通道：`ElideRight` 截断的行悬停以浮层显示该行原文、未截断的行不弹、浮层不改行状态与布局；「不响应鼠标」读作「不接受点击 / 选中 / 滚动 / 键盘」、悬停提示不构成交互、控件不再声明 `WA_TransparentForMouseEvents`，而拖放按 `findDnDTarget` 的父链上溯仍由主窗口处理）；§8.12 判据段增注（区扩为 `UI-LYR1`–`UI-LYR9`、人工冒烟追加悬停一步、绘制与命中几何须共用同一份纯函数结果）；§9.3 步骤 28 增人工半边注记；§9.7.2 增 `UI-LYR8` / `UI-LYR9` 与计数注记（97 → 99，自动 86 → 87，半自动 8 → 9）。**零 SDK 改动**（`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段）、不新增锚点（§1.3 仍 34）、不新增 ctest 目标、不新建 ADR（可逆的注记收窄，且列表侧已有两次同构先例）。
