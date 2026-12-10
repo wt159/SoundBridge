@@ -275,6 +275,25 @@ void PlaylistPopup::listItemClicked(QListWidgetItem *item)
 
 void PlaylistPopup::keyPressEvent(QKeyEvent *event)
 {
+    /* 方向键在本层显式处理，不依赖「焦点是否真的落进了列表」这条管道：
+       实测 offscreen 下 `QApplication::focusWidget()` 是浮层自身而不是列表
+       （窗口未激活时 `m_list->setFocus` 不生效），靠焦点的写法在两种宿主上行为不同。
+       上下移动的是 `currentRow`——正是 `Delete` 会读的那个量（§8.6 注记 / 裁决 #468），
+       所以这里必须与它同源，不能另立一个「光标下标」。 */
+    if (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) {
+        if (m_list != nullptr && m_list->count() > 0) {
+            const int row    = m_list->currentRow();
+            const int delta  = (event->key() == Qt::Key_Down) ? 1 : -1;
+            const int target = qBound(0, (row < 0 ? 0 : row) + delta, m_list->count() - 1);
+            if (target != row) {
+                m_list->setCurrentRow(target);
+                m_list->scrollToItem(m_list->item(target), QAbstractItemView::EnsureVisible);
+            }
+        }
+        event->accept();
+        return;
+    }
+
     /* 面板内 Delete 必须在 Esc 分支之前拦下（§8.9）：删完面板不关，可接着连删。
        无选中时同样 accept——否则事件会冒泡到 MainWindow，删掉的是主列表那一行。 */
     if (event->key() == Qt::Key_Delete) {

@@ -2101,23 +2101,29 @@ void AppUiTests::m8_panel_arrow_keys_move_current_row()
     QCOMPARE(panel->count(), 3);
     QCOMPARE(panel->currentRow(), 0);
 
-    QTest::keyClick(panel, Qt::Key_Down);
+    /* 方向键在面板层显式处理（`PlaylistPopup::keyPressEvent`），不依赖焦点是否
+       真的落进列表——实测 offscreen 下 `QApplication::focusWidget()` 是浮层自身，
+       靠焦点的写法在两种宿主上行为不同。这里按键投给浮层，锁的是它的契约。 */
+    PlaylistPopup *popup = w->findChild<PlaylistPopup *>("mPlaylistPopup");
+    QVERIFY(popup != nullptr && popup->isVisible());
+
+    QTest::keyClick(popup, Qt::Key_Down);
     QCOMPARE(panel->currentRow(), 1);
-    QTest::keyClick(panel, Qt::Key_Down);
+    QTest::keyClick(popup, Qt::Key_Down);
     QCOMPARE(panel->currentRow(), 2);
 
     /* 末行按下：停在原行，不越界（越界会让 `Delete` 删到别的行或什么都不删）。 */
-    QTest::keyClick(panel, Qt::Key_Down);
+    QTest::keyClick(popup, Qt::Key_Down);
     QCOMPARE(panel->currentRow(), 2);
 
-    QTest::keyClick(panel, Qt::Key_Up);
+    QTest::keyClick(popup, Qt::Key_Up);
     QCOMPARE(panel->currentRow(), 1);
-    QTest::keyClick(panel, Qt::Key_Up);
-    QTest::keyClick(panel, Qt::Key_Up);
+    QTest::keyClick(popup, Qt::Key_Up);
+    QTest::keyClick(popup, Qt::Key_Up);
     QCOMPARE(panel->currentRow(), 0);
 
     /* `Enter` 没有动作（§8.6 注记）：面板内不构成第二条选曲入口。 */
-    QTest::keyClick(panel, Qt::Key_Return);
+    QTest::keyClick(popup, Qt::Key_Return);
     QCOMPARE(fake.countOf("selectTrack"), 0);
 }
 
