@@ -777,6 +777,7 @@ void MainWindow::btn_playList_clicked()
         return;
     }
     mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs,
+                              viewState.playlistDirectories, mMusicDirectory,
                               viewState.currentTrackIndex, -1);
     mPlaylistPopup->popup();
     LogPrintf(LogLevel::Debug, kTag, "panel popup visible=%d size=%dx%d pos=%d,%d",
@@ -1270,7 +1271,8 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         mPlaylistPopup->hide();
     }
 
-    const bool playlistChanged = (mRenderedPlaylist != viewState.playlist);
+    const bool playlistChanged = (mRenderedPlaylist != viewState.playlist)
+                                 || (mRenderedDirectories != viewState.playlistDirectories);
     const bool trackChanged    = (mRenderedTrackIndex != index);
     /* 本帧的列表编辑落点（两个视图共用，§8.9）：-1 = 本帧不是「删完那一帧」。
        值是未钳制的删除行，各视图按自己的条数取 min(p, n-1)。 */
@@ -1285,14 +1287,15 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
                委托据此渲染 `--:--`；位置帧不重写本角色（`UI-S12`）。 */
             playlistItem->setData(listrow::kRoleDuration,
                                   viewState.playlistDurationsMs.value(i, 0));
-            /* 长名出口（§3.1 注记）：第一行是条目文本原文——不改写、不带路径；
-               第二行是时长（`--:--` 表示未知），格式不再单列，扩展名留在原文里。 */
-            playlistItem->setToolTip(name + "\n"
-                                     + listrow::formatListDuration(
-                                           viewState.playlistDurationsMs.value(i, 0)));
+            /* 长名与同名出口（§3.1 注记）：组装收敛到 listrow::composeToolTip——
+               第一行条目文本原文、第二行时长、第三行相对曲库根的目录（空则两行）。 */
+            playlistItem->setToolTip(listrow::composeToolTip(
+                name, viewState.playlistDurationsMs.value(i, 0),
+                listrow::relativeDirectory(viewState.playlistDirectories.value(i), mMusicDirectory)));
             LogPrintf(LogLevel::Debug, kTag, "onPlaylist: %d %s", i, name.toUtf8().constData());
         }
         mRenderedPlaylist = viewState.playlist;
+        mRenderedDirectories = viewState.playlistDirectories;
     }
 
     if (playlistChanged || trackChanged) {
@@ -1352,8 +1355,9 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
        删完那一帧把同一个落点交给面板，连删才删的是邻居而不是播放行（§8.9）。 */
     if (mPlaylistPopup != nullptr && mPlaylistPopup->isVisible()) {
         if (playlistChanged) {
-            mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs, index,
-                              editAnchorRow);
+            mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs,
+                                      viewState.playlistDirectories, mMusicDirectory, index,
+                                      editAnchorRow);
         } else if (trackChanged) {
             mPlaylistPopup->updateCurrentIndex(index);
         }

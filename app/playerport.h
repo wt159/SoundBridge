@@ -39,6 +39,10 @@ struct PlayerViewState {
     /* 与 playlist 同序的行内时长（毫秒），来自 SDK 的发布点快照（§3.1 注记 / 契约 §4.3）。
        只在 onPlaylistChanged 一次性填充；位置帧不写不读（`UI-S12`）。缺项按 0 = 未知。 */
     QVector<qulonglong> playlistDurationsMs;
+    /* 与 playlist 同序的目录（SDK 归一化的绝对目录，含末尾 '/'），来自
+       Player::trackDirectory()（§3.1 注记 / 契约 §4.4）。同样只在 onPlaylistChanged
+       填充；URL 来源与越界为空串。相对化（剥曲库根）在呈现层做。 */
+    QStringList playlistDirectories;
     // 与 playlist 同序的派生身份键（ADR 0014），来自 TrackInfo::id，可为空串。
     QStringList trackIds;
     QString title = "—";

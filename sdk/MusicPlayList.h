@@ -39,6 +39,10 @@ struct FileProperties {
     std::string fileName;
     std::string extensionName;
     std::string fileDir;
+    // 来源是 http(s) URL（契约 §4.4）：此时 fileDir 是 URL 前缀而非文件系统目录，
+    // 因此 `Player::trackDirectory()` 对它一律返回空串。判定与 parseFileName 内的
+    // 扩展名剥离共用同一处前缀检查，不另开分类点。
+    bool urlSource = false;
 
     // 三个字段的口径（2026-12-06，裁决 #430 / 规格 app-ui-spec.md §3.1 注记）：
     //   fileDir       = 目录部分，分隔符统一 '/'，含末尾 '/'
@@ -71,6 +75,7 @@ struct FileProperties {
         // 因此只在 http:// / https:// 前缀时才剥离。
         const bool isUrl = fullPath.compare(0, 7, "http://") == 0
                         || fullPath.compare(0, 8, "https://") == 0;
+        urlSource = isUrl;
         if (isUrl) {
             const size_t queryOrFragment = fileName.find_first_of("?#");
             if (queryOrFragment != std::string::npos) {

@@ -33,6 +33,17 @@ QString formatTime(qulonglong timeMs);
 /* 列表槽口径：0 = 标称时长未知 ⇒ `--:--`；其余同 formatTime。 */
 QString formatListDuration(qulonglong durationMs);
 
+/* 剥出「相对曲库根」的目录（规格 §3.1 注记；契约 §4.4 把相对化归呈现层）。
+   absoluteDir 来自 Player::trackDirectory()：分隔符已是 '/'、含末尾 '/'。
+   规则：分隔符统一、补末尾 '/'、Windows 大小写不敏感；**剥根失败返回原值**
+   （根外瞬态条目 ⇒ 呈现层显示绝对目录，属可见降级而非丢弃）。 */
+QString relativeDirectory(const QString &absoluteDir, const QString &musicRoot);
+
+/* 列表行 tooltip 的**唯一**组装点（规格 §3.1 注记第 1/3 条、§8.6 注记）。
+   两行：`name` 原文 ⏎ 时长；目录非空时追加第三行。主列表与面板都调它，
+   避免同一曲目在两处信息量不同。 */
+QString composeToolTip(const QString &name, qulonglong durationMs, const QString &directory);
+
 /* 槽宽按字体量测，不写字面像素（规格 §3.7；`UI-P4` 的无 CJK 字体环境）。 */
 int gutterWidth(const QFontMetrics &metrics, int padding);
 

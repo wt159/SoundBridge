@@ -32,6 +32,50 @@ QString formatListDuration(qulonglong durationMs)
     return formatTime(durationMs);
 }
 
+QString relativeDirectory(const QString &absoluteDir, const QString &musicRoot)
+{
+    if (absoluteDir.isEmpty()) {
+        return QString();
+    }
+    /* 归一化：分隔符统一 '/'、根补末尾 '/'（absoluteDir 已带末尾 '/'）。 */
+    QString dir = absoluteDir;
+    dir.replace('\\', '/');
+
+    QString root = musicRoot;
+    root.replace('\\', '/');
+    if (root.isEmpty()) {
+        return dir;
+    }
+    if (!root.endsWith('/')) {
+        root += '/';
+    }
+
+    /* Windows 下大小写不敏感（与 id 的折叠方向一致，但**用途不同**——这里只做
+       前缀剥离，不承担身份语义）。 */
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+
+    if (!dir.startsWith(root, cs)) {
+        return dir; // 根外瞬态条目：无「相对曲库根」的定义，回落绝对目录。
+    }
+    const QString relative = dir.mid(root.size());
+    return relative.isEmpty() ? QString() : relative;
+}
+
+QString composeToolTip(const QString &name, qulonglong durationMs, const QString &directory)
+{
+    /* 两行基线：第一行 name 原文（不解析、不改写）、第二行时长；
+       目录非空才追加第三行——空目录退回两行，不构造空行、不写占位。 */
+    QString tip = name + "\n" + formatListDuration(durationMs);
+    if (!directory.isEmpty()) {
+        tip += "\n" + directory;
+    }
+    return tip;
+}
+
 int gutterWidth(const QFontMetrics &metrics, int padding)
 {
     const int placeholder = metrics.horizontalAdvance(QStringLiteral("--:--"));

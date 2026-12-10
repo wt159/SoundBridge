@@ -94,6 +94,14 @@ public:
     //   SDK 不区分「未知时长」与「零长度素材」）。
     // - 列表变化后旧下标即失效；调用方以 onPlaylistChanged 为准刷新快照。
     uint64_t trackDuration(int index) const;
+    // 列表里第 index 条所在的**目录**。**非虚成员函数**，ABI 不变
+    // （契约见 doc/player-state-contract.md §4.4）：
+    // - 返回 SDK 归一化的绝对目录（分隔符 '/'、含末尾 '/'），与内部 fileDir 同形；
+    //   SDK 不返回相对路径——它不保存扫描根，相对化归调用方。
+    // - 读的是 onPlaylistChanged 发布点建的同一批快照；不入队、可从回调内调用。
+    // - index 越界、来源是 http(s) URL（fileDir 此时只是 URL 前缀）、
+    //   或无路径来源，均返回**空串**。
+    std::string trackDirectory(int index) const;
 
     // Settings
     void setPlaybackMode(PlaybackMode mode);

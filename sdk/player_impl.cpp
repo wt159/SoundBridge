@@ -83,10 +83,13 @@ public:
             std::lock_guard<std::mutex> lock(m_mutex);
             m_trackNames.clear();
             m_durations.clear();
+            m_directories.clear();
             for (const auto &item : list) {
                 m_trackNames[item.index] = item.name;
                 /* 与 m_trackNames 同批写入：快照只在发布点更新，之后只读（契约 §4.3）。 */
                 m_durations[item.index]  = item.durationMs;
+                /* 目录快照同批（契约 §4.4）。 */
+                m_directories[item.index] = item.directory;
             }
             auto iter          = m_trackNames.find(m_currentIndex);
             m_currentTrackName = (iter != m_trackNames.end()) ? iter->second : std::string();
@@ -131,11 +134,19 @@ public:
         return (iter != m_durations.end()) ? iter->second : 0;
     }
 
+    std::string trackDirectory(int index) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto iter = m_directories.find(index);
+        return (iter != m_directories.end()) ? iter->second : std::string();
+    }
+
 private:
     PlayerCallbacks *m_callbacks;
     mutable std::mutex m_mutex;
     std::map<int, std::string> m_trackNames;
     std::map<int, uint64_t> m_durations;
+    std::map<int, std::string> m_directories;
     std::string m_currentTrackName;
     uint64_t m_duration = 0;
     uint64_t m_position = 0;
@@ -201,6 +212,8 @@ public:
     uint64_t position() const { return m_adapter.position(); }
 
     uint64_t trackDuration(int index) const { return m_adapter.trackDuration(index); }
+
+    std::string trackDirectory(int index) const { return m_adapter.trackDirectory(index); }
 
     std::string currentTrackName() const { return m_adapter.currentTrackName(); }
 
@@ -345,6 +358,11 @@ uint64_t Player::position() const
 uint64_t Player::trackDuration(int index) const
 {
     return m_impl->trackDuration(index);
+}
+
+std::string Player::trackDirectory(int index) const
+{
+    return m_impl->trackDirectory(index);
 }
 
 std::string Player::currentTrackName() const

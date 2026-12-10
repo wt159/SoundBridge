@@ -36,6 +36,9 @@ struct MusicIndex {
     // 该条的标称时长（毫秒），探测期已确定；未知 / LIVE / 探测失败均为 0。
     // 供 soundbridge::Player::trackDuration() 在发布点建快照（契约 §4.3）。
     uint64_t durationMs;
+    // 该条所在目录（分隔符 '/'、含末尾 '/'），发布点原样取自 FileProperties::fileDir；
+    // URL 来源置空（fileDir 此时是 URL 前缀，不是目录，契约 §4.4）。
+    std::string directory;
 };
 
 class MusicPlayerListener {

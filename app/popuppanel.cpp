@@ -337,6 +337,7 @@ void PlaylistPopup::showEvent(QShowEvent *event)
 }
 
 void PlaylistPopup::setTracks(const QStringList &names, const QVector<qulonglong> &durations,
+                              const QStringList &directories, const QString &musicRoot,
                               int currentIndex, int preferredRow)
 {
     if (m_list == nullptr) {
@@ -347,6 +348,10 @@ void PlaylistPopup::setTracks(const QStringList &names, const QVector<qulonglong
         QListWidgetItem *item = new QListWidgetItem(names.at(i), m_list);
         /* 与主列表同一份快照：面板也走同一时长槽（§8.6 注记），缺项按 0 = 未知。 */
         item->setData(listrow::kRoleDuration, durations.value(i, 0));
+        /* 与主列表逐字一致的 toolTip（§8.6 注记）：共用一个组装点，不各写一份。 */
+        item->setToolTip(listrow::composeToolTip(
+            names.at(i), durations.value(i, 0),
+            listrow::relativeDirectory(directories.value(i), musicRoot)));
     }
     updateCurrentIndex(currentIndex);
     if (preferredRow >= 0 && m_list->count() > 0) {

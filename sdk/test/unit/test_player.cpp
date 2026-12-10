@@ -2,6 +2,7 @@
 #include "../fixtures/TempMediaDir.hpp"
 #include "../mocks/PlayerMocks.hpp"
 #include <AudioCommon.hpp>
+#include <MusicPlayList.h>
 #include <doctest/doctest.h>
 #include <future>
 #include <thread>
@@ -214,6 +215,70 @@ TEST_SUITE("PublicPlayer")
         CHECK(player.trackDuration(1) > 0);
         CHECK(player.trackDuration(0) + player.trackDuration(1) >= 4000);
         CHECK(player.trackDuration(2) == 0);
+    }
+
+    /* 契约 §4.4：按条目录读的是同一批发布点快照；端到端覆盖
+       「FileProperties::fileDir → updateMusicList → 适配器快照 → Player::trackDirectory」。 */
+    TEST_CASE("Track directory snapshot is readable per index")
+    {
+        TempMediaDir temp("playerdir");
+        const std::string first  = temp.write("first.wav", makeToneWavBytes(2));
+        const std::string second = temp.write("second.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!first.empty(), "cannot synthesize first.wav");
+        REQUIRE_MESSAGE(!second.empty(), "cannot synthesize second.wav");
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        /* 越界一律空串：列表还是空的时候就已经成立。 */
+        CHECK(player.trackDirectory(-1).empty());
+        CHECK(player.trackDirectory(0).empty());
+
+        player.addMusicDirectory(temp.dir());
+        auto start = std::chrono::steady_clock::now();
+        while (player.trackCount() < 2) {
+            auto elapsed = std::chrono::steady_clock::now() - start;
+            if (elapsed > std::chrono::milliseconds(5000)) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        REQUIRE_MESSAGE(player.trackCount() == 2, "扫到 " << player.trackCount() << " 个");
+
+        /* 两条在同一目录：目录逐字相同、非空、分隔符已归一为 '/'、含末尾 '/'。 */
+        std::string expected = temp.dir();
+        for (size_t i = 0; i < expected.size(); ++i) {
+            if (expected[i] == '\\') {
+                expected[i] = '/';
+            }
+        }
+        if (expected.empty() || expected[expected.size() - 1] != '/') {
+            expected += '/';
+        }
+        CHECK(player.trackDirectory(0) == expected);
+        CHECK(player.trackDirectory(1) == expected);
+        CHECK(player.trackDirectory(2).empty());
+        CHECK(player.trackDirectory(-1).empty());
+    }
+
+    /* 契约 §4.4 的空串第一条：URL 来源的 fileDir 是 URL 前缀而非目录。
+       判定点是 FileProperties::parseFileName（与扩展名剥离共用同一处前缀检查）。 */
+    TEST_CASE("URL sources are marked so the directory channel stays empty")
+    {
+        sdk::FileProperties http;
+        http.fullPath = "http://host/a/x.mp3?token=1";
+        http.parseFileName();
+        CHECK(http.urlSource);
+        CHECK(http.fileDir == "http://host/a/");
+        CHECK(http.fileName == "x.mp3");
+
+        sdk::FileProperties local;
+        local.fullPath = "D:/music/a/x.mp3";
+        local.parseFileName();
+        CHECK_FALSE(local.urlSource);
+        CHECK(local.fileDir == "D:/music/a/");
     }
 
     TEST_CASE("Position starts at zero")
