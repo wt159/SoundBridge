@@ -248,19 +248,24 @@ void PlayerController::onPlaylistChanged(const std::list<soundbridge::TrackInfo>
 {
     QStringList names;
     QStringList ids;
+    QStringList directories;
     QVector<qulonglong> durations;
     names.reserve(static_cast<int>(tracks.size()));
     ids.reserve(static_cast<int>(tracks.size()));
+    directories.reserve(static_cast<int>(tracks.size()));
     durations.reserve(static_cast<int>(tracks.size()));
     for (const auto &track : tracks) {
         names.push_back(QString::fromUtf8(track.name.c_str()));
         ids.push_back(QString::fromUtf8(track.id.c_str()));
         /* 发布点快照（契约 §4.3）：只在此处取值，位置帧不重取（`UI-S12`）。 */
         durations.push_back(static_cast<qulonglong>(m_player->trackDuration(track.index)));
+        /* 目录快照同批（契约 §4.4）：URL 来源与越界为空串，相对化归呈现层。 */
+        directories.push_back(QString::fromUtf8(m_player->trackDirectory(track.index).c_str()));
     }
-    m_viewState.playlist = names;
-    m_viewState.trackIds = ids;
+    m_viewState.playlist            = names;
+    m_viewState.trackIds            = ids;
     m_viewState.playlistDurationsMs = durations;
+    m_viewState.playlistDirectories = directories;
     publishViewState();
 }
 

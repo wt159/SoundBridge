@@ -1,6 +1,6 @@
 // AppUiTests —— app 层 UI 判据自动化（地图 #248 / 执行票 #257）。
 //
-// 判据真源：doc/app-ui-spec.md §9.7.2（在册 96 条：自动 85 / 半自动 8 / 人工 3）。
+// 判据真源：doc/app-ui-spec.md §9.7.2（在册 97 条：自动 86 / 半自动 8 / 人工 3）。
 // 本文件按判据编号命名用例；`UI-VOL1` / `UI-VOL2` 由既有 MusicPlayerVolume +
 // PcmGain 单测承担，本目标不重复（§9.7.2）；永久人工三条（UI-E2 呈现半边 /
 // UI-V3 / UI-P4）不写用例（§9.7.5）。
@@ -297,6 +297,7 @@ private slots:
     void l7_main_list_anchor_unique();
     void l8_duration_slot_format_and_layout();
     void l9_duration_snapshot_drives_slot_and_tooltip();
+    void l10_same_name_rows_differ_by_tooltip_directory();
 
     // ---- T 区（传输，7 条）----
     void t1_play_click_sends_playpause();
@@ -950,13 +951,58 @@ void AppUiTests::l9_duration_snapshot_drives_slot_and_tooltip()
     QCOMPARE(list->item(2)->toolTip(), QString("c.wav\n01:05"));
     QCOMPARE(list->item(3)->toolTip(), QString("d.ogg\n--:--"));
 
+    /* 目录快照同批注入 ⇒ 追加第三行；空目录仍为两行（§3.1 注记第 3 条）。 */
+    fake.state.playlistDirectories = QStringList()
+                                     << (g_musicDir + "/A/") << QString() << (g_musicDir + "/B/")
+                                     << QString();
+    inject(w.get(), &fake);
+    QCOMPARE(list->item(0)->toolTip(), QString("a.flac\n03:35\nA/"));
+    QCOMPARE(list->item(1)->toolTip(), QString("b.mp3\n--:--"));
+    QCOMPARE(list->item(2)->toolTip(), QString("c.wav\n01:05\nB/"));
+
     /* 空快照：整表按未知渲染，不越界、不抛异常。 */
     fake.state.playlist            = (QStringList() << "e.mp3" << "f.mp3");
     fake.state.playlistDurationsMs = QVector<qulonglong>();
+    fake.state.playlistDirectories  = QStringList();
     inject(w.get(), &fake);
     QCOMPARE(list->count(), 2);
     QCOMPARE(list->item(0)->data(listrow::kRoleDuration).toULongLong(), qulonglong(0));
     QCOMPARE(list->item(0)->toolTip(), QString("e.mp3\n--:--"));
+}
+
+void AppUiTests::l10_same_name_rows_differ_by_tooltip_directory()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+
+    /* UI-L10：同名不同目录 ⇒ 文本相同、toolTip 第三行不同（§3.1 注记第 1/2 条）。
+       与 UI-L9 共用同一注入夹具，差异只在目录快照。 */
+    fake.state.playlist            = (QStringList() << "same.mp3" << "same.mp3");
+    fake.state.playlistDurationsMs = QVector<qulonglong>() << 120000 << 120000;
+    fake.state.playlistDirectories = QStringList() << (g_musicDir + "/A/") << (g_musicDir + "/B/");
+    inject(w.get(), &fake);
+
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->count(), 2);
+    /* 文本半边：两行逐字相同——行内不引入目录，UI-L1 口径不动。 */
+    QCOMPARE(list->item(0)->text(), list->item(1)->text());
+    QCOMPARE(list->item(0)->text(), QString("same.mp3"));
+    /* toolTip 半边：第三行把两者区分开。 */
+    QCOMPARE(list->item(0)->toolTip(), QString("same.mp3\n02:00\nA/"));
+    QCOMPARE(list->item(1)->toolTip(), QString("same.mp3\n02:00\nB/"));
+    QVERIFY(list->item(0)->toolTip() != list->item(1)->toolTip());
+
+    /* 相对化的三条边界（纯函数，§3.1 注记第 2/4 条）。 */
+    QCOMPARE(listrow::relativeDirectory(g_musicDir + "/A/", g_musicDir), QString("A/"));
+    /* 根外条目剥根失败 ⇒ 回落绝对目录，不丢信息。 */
+    const QString outside = QDir::tempPath() + "/app_ui_tests_outside/";
+    QCOMPARE(listrow::relativeDirectory(outside, g_musicDir), outside);
+    /* 空目录（URL 来源 / 越界）⇒ 空串，toolTip 退回两行。 */
+    QCOMPARE(listrow::relativeDirectory(QString(), g_musicDir), QString());
+    QCOMPARE(listrow::composeToolTip("x.mp3", 0, QString()), QString("x.mp3\n--:--"));
+    QCOMPARE(listrow::composeToolTip("x.mp3", 0, "A/"), QString("x.mp3\n--:--\nA/"));
 }
 
 // ============ T 区 ============
@@ -1921,6 +1967,8 @@ void AppUiTests::m6_panel_shares_duration_slot()
 
     fake.state.playlist            = (QStringList() << "A.flac" << "B.mp3" << "C.wav");
     fake.state.playlistDurationsMs = QVector<qulonglong>() << 215000 << 0 << 65000;
+    fake.state.playlistDirectories = QStringList()
+                                     << (g_musicDir + "/x/") << QString() << (g_musicDir + "/y/");
     fake.state.currentTrackIndex   = 1;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -1936,6 +1984,10 @@ void AppUiTests::m6_panel_shares_duration_slot()
         const qulonglong mainMs  = mainList->item(i)->data(listrow::kRoleDuration).toULongLong();
         QCOMPARE(panelMs, mainMs);
         QCOMPARE(listrow::formatListDuration(panelMs), listrow::formatListDuration(mainMs));
+    }
+    /* UI-M6 追加半边：面板 toolTip 与主列表逐字一致（§8.6 注记）。 */
+    for (int i = 0; i < panel->count(); ++i) {
+        QCOMPARE(panel->item(i)->toolTip(), mainList->item(i)->toolTip());
     }
     /* 行装饰不变（UI-M2 口径）：播放行青色前景 + 加粗，其余不加粗。 */
     QVERIFY(panel->item(1)->font().bold());

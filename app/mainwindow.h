@@ -73,6 +73,9 @@ private:
     QObject *m_signalSource = nullptr;
     QString mMusicDirectory;
     QStringList mRenderedPlaylist;
+    /* 上次渲染的目录快照：`playlist` 只带名称，换根后可能出现「同名不同目录」的
+       列表——只比名称会漏掉重建，tooltip 的第三行会停在旧值（契约 §4.4 / §3.1 注记）。 */
+    QStringList mRenderedDirectories;
     int mRenderedTrackIndex = -1;
     /* 列表编辑命令之后的选中落点（§8.9）：第一次全量重建把 currentRow 放到
        min(删掉的行号, n-1)，用后清零；其余刷新仍取播放行。
