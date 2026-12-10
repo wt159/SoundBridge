@@ -1,6 +1,7 @@
 ﻿#include "mainwindow.h"
 #include "ExtractorFactory.h"
 #include "UrlSource.h"
+#include "listrow.h"
 #include "lyrics.h"
 #include "lyricsview.h"
 #include "runtimeshape.h"
@@ -24,7 +25,8 @@
 
 namespace {
 constexpr const char *kTag = "MainWindow";
-constexpr int kRolePlaying = Qt::UserRole + 1;
+/* 播放中标记与行时长两个角色的值真源在 app/listrow.h（主列表与面板共用绘制单元）。 */
+constexpr int kRolePlaying = listrow::kRolePlaying;
 
 /* musicLayout 里有十七处间隔器，参数只有「宽 / 高 / 水平策略 / 垂直策略」四元组之差。
    收成一个工厂函数后，调用点只剩数字与策略，排布意图比一串裸构造调用好读。 */
@@ -47,42 +49,23 @@ PlaybackMode sanitizePlaybackMode(int rawMode)
     return PlaybackMode::Sequential;
 }
 
-class MusicItemDelegate : public QStyledItemDelegate {
+class MusicItemDelegate : public listrow::RowDelegate {
 public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option,
-               const QModelIndex &index) const override
+    MusicItemDelegate(QObject *parent)
+        : listrow::RowDelegate(
+              [](bool hovered, bool selected, bool playing) {
+                  const MainWindow::ListRowStyle row
+                      = MainWindow::listRowStyle(hovered, selected, playing);
+                  listrow::RowVisual visual;
+                  visual.paintBackground = row.paintBackground;
+                  visual.background      = row.background;
+                  visual.paintBar        = row.paintBar;
+                  visual.bar             = MainWindow::kRowPlayingBar;
+                  visual.boldText        = row.boldText;
+                  return visual;
+              },
+              8, parent)
     {
-        QStyleOptionViewItem opt(option);
-        initStyleOption(&opt, index);
-
-        const MainWindow::ListRowStyle row = MainWindow::listRowStyle(
-            (opt.state & QStyle::State_MouseOver) != 0, (opt.state & QStyle::State_Selected) != 0,
-            index.data(kRolePlaying).toBool());
-
-        painter->save();
-
-        if (row.paintBackground) {
-            painter->fillRect(opt.rect, row.background);
-        }
-        if (row.paintBar) {
-            QRect bar(opt.rect.left(), opt.rect.top(), 3, opt.rect.height());
-            painter->fillRect(bar, MainWindow::kRowPlayingBar);
-        }
-        if (row.boldText) {
-            opt.font.setBold(true);
-        }
-
-        /* 文本色不承载行状态（规格 §3.2 注记）：清掉 Selected 后，qss 的
-           ::item:selected 不再参与取色——它此前从未生效，现在连语义一起去掉。 */
-        opt.state           &= ~QStyle::State_Selected;
-        opt.backgroundBrush  = Qt::NoBrush;
-
-        QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
-        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
-
-        painter->restore();
     }
 };
 
@@ -793,7 +776,8 @@ void MainWindow::btn_playList_clicked()
         mPlaylistPopup->hide();
         return;
     }
-    mPlaylistPopup->setTracks(viewState.playlist, viewState.currentTrackIndex, -1);
+    mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs,
+                              viewState.currentTrackIndex, -1);
     mPlaylistPopup->popup();
     LogPrintf(LogLevel::Debug, kTag, "panel popup visible=%d size=%dx%d pos=%d,%d",
               mPlaylistPopup->isVisible() ? 1 : 0, mPlaylistPopup->width(),
@@ -1297,9 +1281,15 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         for (int i = 0; i < viewState.playlist.size(); ++i) {
             const QString &name = viewState.playlist.at(i);
             QListWidgetItem *playlistItem = new QListWidgetItem(name, mListWidget);
-            /* 长名出口（规格 §3.1 注记）：310 px 下 ElideRight 会截断，提示文本取
-               同一条目文本原文——不改写、不带路径，不引入第二个数据来源。 */
-            playlistItem->setToolTip(name);
+            /* 行内时长（§3.1 注记 / §3.7）：与 playlist 同序的快照，缺项按 0 = 未知，
+               委托据此渲染 `--:--`；位置帧不重写本角色（`UI-S12`）。 */
+            playlistItem->setData(listrow::kRoleDuration,
+                                  viewState.playlistDurationsMs.value(i, 0));
+            /* 长名出口（§3.1 注记）：第一行是条目文本原文——不改写、不带路径；
+               第二行是时长（`--:--` 表示未知），格式不再单列，扩展名留在原文里。 */
+            playlistItem->setToolTip(name + "\n"
+                                     + listrow::formatListDuration(
+                                           viewState.playlistDurationsMs.value(i, 0)));
             LogPrintf(LogLevel::Debug, kTag, "onPlaylist: %d %s", i, name.toUtf8().constData());
         }
         mRenderedPlaylist = viewState.playlist;
@@ -1362,7 +1352,8 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
        删完那一帧把同一个落点交给面板，连删才删的是邻居而不是播放行（§8.9）。 */
     if (mPlaylistPopup != nullptr && mPlaylistPopup->isVisible()) {
         if (playlistChanged) {
-            mPlaylistPopup->setTracks(viewState.playlist, index, editAnchorRow);
+            mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs, index,
+                              editAnchorRow);
         } else if (trackChanged) {
             mPlaylistPopup->updateCurrentIndex(index);
         }

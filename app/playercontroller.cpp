@@ -1,17 +1,9 @@
 #include "playercontroller.h"
 
-namespace {
-QString formatTime(qulonglong timeMs)
-{
-    int second  = static_cast<int>(timeMs / 1000);
-    int minute  = second / 60;
-    second     %= 60;
+#include "listrow.h"
 
-    QString formatted
-        = (minute >= 10 ? QString::number(minute, 10) : "0" + QString::number(minute, 10));
-    formatted += (second >= 10 ? ":" : ":0") + QString::number(second, 10);
-    return formatted;
-}
+namespace {
+using listrow::formatTime;
 } // namespace
 
 // 文件级错误的原因文案：措辞归 app 层（规格 8.3 只规定「必须分档、必须不同」）。
@@ -256,12 +248,19 @@ void PlayerController::onPlaylistChanged(const std::list<soundbridge::TrackInfo>
 {
     QStringList names;
     QStringList ids;
+    QVector<qulonglong> durations;
+    names.reserve(static_cast<int>(tracks.size()));
+    ids.reserve(static_cast<int>(tracks.size()));
+    durations.reserve(static_cast<int>(tracks.size()));
     for (const auto &track : tracks) {
         names.push_back(QString::fromUtf8(track.name.c_str()));
         ids.push_back(QString::fromUtf8(track.id.c_str()));
+        /* 发布点快照（契约 §4.3）：只在此处取值，位置帧不重取（`UI-S12`）。 */
+        durations.push_back(static_cast<qulonglong>(m_player->trackDuration(track.index)));
     }
     m_viewState.playlist = names;
     m_viewState.trackIds = ids;
+    m_viewState.playlistDurationsMs = durations;
     publishViewState();
 }
 

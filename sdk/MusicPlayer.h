@@ -33,6 +33,9 @@ struct MusicIndex {
     std::string name;
     // 派生身份键（ADR 0014）：与 soundbridge::TrackInfo::id 同源，允许为空。
     std::string id;
+    // 该条的标称时长（毫秒），探测期已确定；未知 / LIVE / 探测失败均为 0。
+    // 供 soundbridge::Player::trackDuration() 在发布点建快照（契约 §4.3）。
+    uint64_t durationMs;
 };
 
 class MusicPlayerListener {

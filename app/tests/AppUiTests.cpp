@@ -1,6 +1,6 @@
 // AppUiTests —— app 层 UI 判据自动化（地图 #248 / 执行票 #257）。
 //
-// 判据真源：doc/app-ui-spec.md §9.7.2（在册 92 条：自动 81 / 半自动 8 / 人工 3）。
+// 判据真源：doc/app-ui-spec.md §9.7.2（在册 96 条：自动 85 / 半自动 8 / 人工 3）。
 // 本文件按判据编号命名用例；`UI-VOL1` / `UI-VOL2` 由既有 MusicPlayerVolume +
 // PcmGain 单测承担，本目标不重复（§9.7.2）；永久人工三条（UI-E2 呈现半边 /
 // UI-V3 / UI-P4）不写用例（§9.7.5）。
@@ -13,6 +13,7 @@
 //   错误呈现走纯函数 buildErrorMessageBoxText 断言（UI-E2 文案半边）。
 
 #include "FakeCommandPort.hpp"
+#include "listrow.h"
 #include "lyrics.h"
 #include "lyricsview.h"
 #include "mainwindow.h"
@@ -284,6 +285,7 @@ private slots:
     void s9_switching_subtitle_hysteresis_and_settle();
     void s10_switching_subtitle_cleared_by_empty_and_error();
     void s11_position_frames_only_advance_position();
+    void s12_position_frames_keep_duration_snapshot();
 
     // ---- L 区（列表，7 条，含半自动 UI-L6）----
     void l1_list_rows_match_injected_playlist();
@@ -293,6 +295,8 @@ private slots:
     void l5_far_row_scrolled_into_view();
     void l6_missing_music_dir_no_scan_no_modal();
     void l7_main_list_anchor_unique();
+    void l8_duration_slot_format_and_layout();
+    void l9_duration_snapshot_drives_slot_and_tooltip();
 
     // ---- T 区（传输，7 条）----
     void t1_play_click_sends_playpause();
@@ -345,6 +349,7 @@ private slots:
     void m3_panel_row_click_selects_and_closes();
     void m4_panel_highlight_follows_next();
     void m5_both_popups_are_qt_popup_and_esc_closes();
+    void m6_panel_shares_duration_slot();
 
     /* D 区：列表编辑（规格 §8.9 / §9.7.2）。 */
     void d1_main_list_delete_removes_current_row();
@@ -733,6 +738,47 @@ void AppUiTests::s11_position_frames_only_advance_position()
     QCOMPARE(list->item(0)->data(kPlayingRole).toBool(), true);
 }
 
+void AppUiTests::s12_position_frames_keep_duration_snapshot()
+{
+    FakeCommandPort fake;
+    for (int i = 0; i < 1000; ++i) {
+        fake.state.playlist << QString("Track %1").arg(i);
+        fake.state.playlistDurationsMs << qulonglong(i + 1) * 1000;
+    }
+    fake.state.currentTrackIndex = 0;
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
+    fake.state.subtitle          = "NOW PLAYING";
+
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    inject(w.get(), &fake);
+
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->count(), 1000);
+    QListWidgetItem *firstItem = list->item(0);
+    QVERIFY(firstItem != nullptr);
+    const int kProbeRole = Qt::UserRole + 600;
+    firstItem->setData(kProbeRole, QStringLiteral("probe"));
+
+    /* UI-S12：位置帧不得重取时长、不得重建列表。观测面与 UI-S11 同构
+       （首项实例 + 测试写入的自定义角色标记双证），另把载荷本身纳进断言。 */
+    const QVector<qulonglong> durationsBefore = fake.state.playlistDurationsMs;
+    bool payloadStable                        = true;
+    for (int second = 1; second <= 1000; ++second) {
+        fake.state.positionMs        = qulonglong(second) * 1000;
+        fake.state.formattedPosition = QString("00:%1").arg(second % 60, 2, 10, QChar('0'));
+        inject(w.get(), &fake);
+        payloadStable = payloadStable && (fake.state.playlistDurationsMs == durationsBefore)
+                        && (list->item(0) == firstItem) && (list->count() == 1000);
+    }
+    QVERIFY(payloadStable);
+
+    QCOMPARE(list->item(0)->data(kProbeRole).toString(), QStringLiteral("probe"));
+    QCOMPARE(list->item(0)->data(listrow::kRoleDuration).toULongLong(), qulonglong(1000));
+    QCOMPARE(list->item(999)->data(listrow::kRoleDuration).toULongLong(), qulonglong(1000000));
+}
+
 // ============ L 区 ============
 
 void AppUiTests::l1_list_rows_match_injected_playlist()
@@ -850,6 +896,67 @@ void AppUiTests::l7_main_list_anchor_unique()
 
     QCOMPARE(w->findChildren<QListWidget *>("mListWidget").size(), 1);
     QVERIFY(w->findChild<QListWidget *>("mListWidget") != nullptr);
+}
+
+void AppUiTests::l8_duration_slot_format_and_layout()
+{
+    /* 口径（§3.1 注 3）：0 = 未知 ⇒ `--:--`，其余与 formatTime 同一方言。 */
+    QCOMPARE(listrow::formatListDuration(0), QString("--:--"));
+    QCOMPARE(listrow::formatListDuration(1000), QString("00:01"));
+    QCOMPARE(listrow::formatListDuration(215000), QString("03:35"));
+    QCOMPARE(listrow::formatListDuration(3600000), QString("60:00"));
+
+    /* 布局（§3.7）：槽宽按字体量测、与时长无关；名称区不侵入槽区。 */
+    const QFontMetrics metrics(QApplication::font());
+    const int gutter         = listrow::gutterWidth(metrics, 8);
+    QVERIFY(gutter > metrics.horizontalAdvance(QStringLiteral("--:--")));
+    QCOMPARE(listrow::gutterWidth(metrics, 8), gutter);
+
+    const QRect row(0, 0, 288, 30);
+    const QRect nameArea = listrow::nameRect(row, gutter, 8);
+    const QRect slotArea = listrow::gutterRect(row, gutter, 8);
+    QVERIFY(nameArea.width() > 0 && slotArea.width() > 0);
+    QCOMPARE(slotArea.right(), row.right() - 8);
+    QVERIFY(nameArea.right() < slotArea.left());
+    /* 名称区宽度只由「行宽 − 槽宽 − 内边距」决定，不含数据项。 */
+    QCOMPARE(nameArea.width(), row.width() - gutter - 8);
+}
+
+void AppUiTests::l9_duration_snapshot_drives_slot_and_tooltip()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+
+    fake.state.playlist = (QStringList() << "a.flac" << "b.mp3" << "c.wav" << "d.ogg");
+    /* 三态：正常值 / 0 = 未知 / 快照短于列表（缺项按 0）。 */
+    fake.state.playlistDurationsMs = QVector<qulonglong>() << 215000 << 0 << 65000;
+    inject(w.get(), &fake);
+
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->count(), 4);
+    /* 文本半边：条目文本仍 = name 原样（UI-L1 口径不受影响）。 */
+    QCOMPARE(list->item(0)->text(), QString("a.flac"));
+    QCOMPARE(list->item(1)->text(), QString("b.mp3"));
+    /* 行内角色：与快照同序，缺项按 0。 */
+    QCOMPARE(list->item(0)->data(listrow::kRoleDuration).toULongLong(), qulonglong(215000));
+    QCOMPARE(list->item(1)->data(listrow::kRoleDuration).toULongLong(), qulonglong(0));
+    QCOMPARE(list->item(2)->data(listrow::kRoleDuration).toULongLong(), qulonglong(65000));
+    QCOMPARE(list->item(3)->data(listrow::kRoleDuration).toULongLong(), qulonglong(0));
+    /* tooltip 两行（§3.1 注记二）：第一行原文、第二行时长或占位。 */
+    QCOMPARE(list->item(0)->toolTip(), QString("a.flac\n03:35"));
+    QCOMPARE(list->item(1)->toolTip(), QString("b.mp3\n--:--"));
+    QCOMPARE(list->item(2)->toolTip(), QString("c.wav\n01:05"));
+    QCOMPARE(list->item(3)->toolTip(), QString("d.ogg\n--:--"));
+
+    /* 空快照：整表按未知渲染，不越界、不抛异常。 */
+    fake.state.playlist            = (QStringList() << "e.mp3" << "f.mp3");
+    fake.state.playlistDurationsMs = QVector<qulonglong>();
+    inject(w.get(), &fake);
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(list->item(0)->data(listrow::kRoleDuration).toULongLong(), qulonglong(0));
+    QCOMPARE(list->item(0)->toolTip(), QString("e.mp3\n--:--"));
 }
 
 // ============ T 区 ============
@@ -1802,6 +1909,42 @@ void AppUiTests::m5_both_popups_are_qt_popup_and_esc_closes()
     QTest::keyClick(panel, Qt::Key_Escape);
     QTest::qWait(20);
     QVERIFY(!panel->isVisible());
+}
+
+void AppUiTests::m6_panel_shares_duration_slot()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist            = (QStringList() << "A.flac" << "B.mp3" << "C.wav");
+    fake.state.playlistDurationsMs = QVector<qulonglong>() << 215000 << 0 << 65000;
+    fake.state.currentTrackIndex   = 1;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    QListWidget *panel    = w->findChild<QListWidget *>("mPanelList");
+    QListWidget *mainList = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(panel != nullptr && panel->isVisible());
+    QCOMPARE(panel->count(), mainList->count());
+
+    /* 同一份快照、同一时长口径：逐行槽文本一致（含占位档）。 */
+    for (int i = 0; i < panel->count(); ++i) {
+        const qulonglong panelMs = panel->item(i)->data(listrow::kRoleDuration).toULongLong();
+        const qulonglong mainMs  = mainList->item(i)->data(listrow::kRoleDuration).toULongLong();
+        QCOMPARE(panelMs, mainMs);
+        QCOMPARE(listrow::formatListDuration(panelMs), listrow::formatListDuration(mainMs));
+    }
+    /* 行装饰不变（UI-M2 口径）：播放行青色前景 + 加粗，其余不加粗。 */
+    QVERIFY(panel->item(1)->font().bold());
+    QCOMPARE(panel->item(1)->foreground().color(), QColor(94, 220, 243));
+    QVERIFY(!panel->item(0)->font().bold());
+
+    /* 共用绘制单元：两边都是同一委托类型，不是各写一份。 */
+    QVERIFY(dynamic_cast<listrow::RowDelegate *>(panel->itemDelegate()) != nullptr);
+    QVERIFY(dynamic_cast<listrow::RowDelegate *>(mainList->itemDelegate()) != nullptr);
 }
 
 // ============ D 区（列表编辑，规格 §8.9） ============

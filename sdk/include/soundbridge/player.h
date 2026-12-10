@@ -86,6 +86,14 @@ public:
     uint64_t duration() const;
     uint64_t position() const;
     std::string currentTrackName() const;
+    // 列表里第 index 条的**标称时长**（毫秒）。**非虚成员函数**，ABI 不变
+    // （契约见 doc/player-state-contract.md §4.3）：
+    // - 读的是 onPlaylistChanged 发布点建的快照，**不**活读内部条目；不入队、
+    //   不碰 WorkQueue，属纯读取，可从回调内调用。
+    // - index 越界、或该条标称时长未知，均返回 0（0 的语义见同文档 §7：
+    //   SDK 不区分「未知时长」与「零长度素材」）。
+    // - 列表变化后旧下标即失效；调用方以 onPlaylistChanged 为准刷新快照。
+    uint64_t trackDuration(int index) const;
 
     // Settings
     void setPlaybackMode(PlaybackMode mode);

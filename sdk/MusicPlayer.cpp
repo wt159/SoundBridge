@@ -1113,9 +1113,12 @@ void MusicPlayer::Impl::updateMusicList(std::vector<MusicPropertiesPtr> &list)
     m_musicListIndex.clear();
     for (auto &property : list) {
         MusicIndex index;
-        index.index = property->index;
-        index.name  = property->fileProperties.fileName;
-        index.id    = property->fileProperties.musicId;
+        index.index      = property->index;
+        index.name       = property->fileProperties.fileName;
+        index.id         = property->fileProperties.musicId;
+        /* 发布点快照（契约 §4.3）：此刻仍在串行线程上、列表结构稳定，时长已是探测期
+           终值；下游 PlayerCallbacksAdapter 原样收下，供 Player::trackDuration() 读。 */
+        index.durationMs = property->signalProperties.durationMs;
         m_musicListIndex.push_back(index);
     }
     m_listener->onMusicPlayerMusicListChanged(m_musicListIndex);

@@ -179,6 +179,43 @@ TEST_SUITE("PublicPlayer")
                       "目录里放了 2 个 wav，扫到 " << player.trackCount() << " 个");
     }
 
+    /* 契约 §4.3：按条时长读的是 onPlaylistChanged 发布点建的快照。
+       端到端覆盖「探测期时长 → updateMusicList → 适配器快照 → Player::trackDuration」。 */
+    TEST_CASE("Track duration snapshot is readable per index")
+    {
+        TempMediaDir temp("playerduration");
+        const std::string first  = temp.write("first.wav", makeToneWavBytes(2));
+        const std::string second = temp.write("second.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!first.empty(), "cannot synthesize first.wav");
+        REQUIRE_MESSAGE(!second.empty(), "cannot synthesize second.wav");
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        /* 越界一律 0：列表还是空的时候就已经成立，无需等待扫描。 */
+        CHECK(player.trackDuration(-1) == 0);
+        CHECK(player.trackDuration(0) == 0);
+
+        player.addMusicDirectory(temp.dir());
+        auto start = std::chrono::steady_clock::now();
+        while (player.trackCount() < 2) {
+            auto elapsed = std::chrono::steady_clock::now() - start;
+            if (elapsed > std::chrono::milliseconds(5000)) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        REQUIRE_MESSAGE(player.trackCount() == 2, "扫到 " << player.trackCount() << " 个");
+
+        /* 2 s / 3 s 素材：两条都有非零标称时长，合计至少 4 s（不假设扫描顺序）。 */
+        CHECK(player.trackDuration(0) > 0);
+        CHECK(player.trackDuration(1) > 0);
+        CHECK(player.trackDuration(0) + player.trackDuration(1) >= 4000);
+        CHECK(player.trackDuration(2) == 0);
+    }
+
     TEST_CASE("Position starts at zero")
     {
         MockPlayerCallbacks callback;
