@@ -34,8 +34,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHelpEvent>
 #include <QMimeData>
 #include <QPainter>
+#include <QToolTip>
 #include <QUrl>
 #include <QLabel>
 #include <QLineEdit>
@@ -389,6 +391,9 @@ private slots:
     void lyr5_track_switch_clears_and_reloads();
     void lyr6_locate_is_case_insensitive_and_variant_aware();
     void lyr7_lyrics_view_takes_cover_slot();
+    /* LYR 区：长行全文可及（规格 §8.12 注记 / §9.7.2，地图 #459 / 执行票 #462）。 */
+    void lyr8_line_hit_test_and_elide_rule();
+    void lyr9_tooltip_follows_elided_line();
 
     /* 形态区：运行期形态（便携 / 安装）的 app 侧前提（地图 #390 / 执行票 #406）。
        不是新的 UI 判据，落的是 `PKG-M7` 的自动化半边：安装态不扫进程工作目录。 */
@@ -3193,6 +3198,131 @@ void AppUiTests::lyr7_lyrics_view_takes_cover_slot()
        而不引入新的选择模型。祖先链上出现 QListWidget 即判不过。 */
     QVERIFY(qobject_cast<QListWidget *>(view) == nullptr);
     QVERIFY(view->findChildren<QListWidget *>().isEmpty());
+}
+
+void AppUiTests::lyr8_line_hit_test_and_elide_rule()
+{
+    /* 纯几何与判定（§9.7.2 `UI-LYR8`）：布局、命中、截断、文案四件事都由同一份
+       纯函数结果给出——绘制与命中共用 `lineLayout()`，这里断的就是那份契约。 */
+    LyricsView emptyView;
+    emptyView.resize(320, 320);
+    /* 无词时没有行几何：命中恒落空、提示恒为空串。 */
+    QCOMPARE(emptyView.lineLayout().count, 0);
+    QCOMPARE(emptyView.lineIndexAt(10), -1);
+    QVERIFY(emptyView.toolTipFor(0).isEmpty());
+
+    const QString shortLine = QStringLiteral("short");
+    const QString longLine(200, QChar('a'));
+
+    LyricsView view;
+    view.resize(320, 320);
+    view.setLyrics(parseLrc("[00:01.00]" + shortLine + "\n[00:02.00]" + longLine));
+
+    const LyricsView::LineLayout layout = view.lineLayout();
+    QVERIFY(layout.lineHeight > 0);
+    QCOMPARE(layout.count, 2);
+    QCOMPARE(layout.first, 0);
+
+    /* ① 命中映射：逐行验证可见带内的首尾像素都落在本行；完全被裁掉的行不参与。 */
+    for (int row = 0; row < layout.count; ++row) {
+        const int top    = layout.originY + row * layout.lineHeight;
+        const int bottom = top + layout.lineHeight - 1;
+        if (bottom < 0 || top >= view.height()) {
+            continue;
+        }
+        QCOMPARE(view.lineIndexAt(qMax(top, 0)), layout.first + row);
+        QCOMPARE(view.lineIndexAt(qMin(bottom, view.height() - 1)), layout.first + row);
+    }
+
+    /* ② 空白区与越界一律 `-1`：末行之下、首行之上（若有留白）、控件外。 */
+    const int belowLast = layout.originY + layout.count * layout.lineHeight;
+    if (belowLast < view.height()) {
+        QCOMPARE(view.lineIndexAt(belowLast), -1);
+    }
+    if (layout.originY > 0) {
+        QCOMPARE(view.lineIndexAt(0), -1);
+    }
+    QCOMPARE(view.lineIndexAt(-1), -1);
+    QCOMPARE(view.lineIndexAt(view.height()), -1);
+
+    /* ③ 截断判定：短行不截、200 字的长行必截；越界下标一律「不截」。 */
+    QVERIFY(!view.isLineElided(0));
+    QVERIFY(view.isLineElided(1));
+    QVERIFY(!view.isLineElided(-1));
+    QVERIFY(!view.isLineElided(2));
+
+    /* ④ 文案：只在被截断时给原文（`B1` 口径）——未截断行返回空串而非原文。 */
+    QVERIFY(view.toolTipFor(0).isEmpty());
+    QCOMPARE(view.toolTipFor(1), longLine);
+    QVERIFY(view.toolTipFor(-1).isEmpty());
+    QVERIFY(view.toolTipFor(2).isEmpty());
+
+    /* ⑤ 多行滚动下命中跟随布局：当前行居中后 `first` 前移，同一 y 指向不同行。 */
+    QString source;
+    for (int line = 0; line < 30; ++line) {
+        source += QString("[%1:%2]line%3\n")
+                      .arg(line / 60, 2, 10, QChar('0'))
+                      .arg(line % 60, 2, 10, QChar('0'))
+                      .arg(line);
+    }
+    view.setLyrics(parseLrc(source));
+    view.setPositionMs(15000);
+    const LyricsView::LineLayout scrolled = view.lineLayout();
+    QVERIFY(scrolled.first > 0);
+    QCOMPARE(scrolled.first + scrolled.count <= 30, true);
+    for (int row = 0; row < scrolled.count; ++row) {
+        const int top    = scrolled.originY + row * scrolled.lineHeight;
+        const int bottom = top + scrolled.lineHeight - 1;
+        if (bottom < 0 || top >= view.height()) {
+            continue;
+        }
+        QCOMPARE(view.lineIndexAt(qMax(top, 0)), scrolled.first + row);
+        QCOMPARE(view.lineIndexAt(qMin(bottom, view.height() - 1)), scrolled.first + row);
+    }
+}
+
+void AppUiTests::lyr9_tooltip_follows_elided_line()
+{
+    /* 呈现半边（§9.7.2 `UI-LYR9`，半自动）：真的把 `QEvent::ToolTip` 投给控件，
+       断言**接管与否**与**文案**两件事。半自动的理由与真实文件无关：offscreen 宿主下
+       `QToolTip` 的浮层窗口既不能可靠显示、`hideText()` 也不生效（实测直接调用
+       `hideText()` 后 `isVisible()` 仍为真），故「抬头 / 收回」的目视半边留在
+       §9.3 步骤 28 的人工冒烟，这里只锁能机器判定的那一半。 */
+    const QString longLine(200, QChar('a'));
+
+    LyricsView view;
+    view.resize(320, 320);
+    view.setLyrics(parseLrc("[00:01.00]short\n[00:02.00]" + longLine));
+    view.show();
+    QTest::qWait(30);
+
+    const LyricsView::LineLayout layout = view.lineLayout();
+    QCOMPARE(layout.count, 2);
+    const int belowLast = layout.originY + layout.count * layout.lineHeight;
+    QVERIFY(belowLast < view.height());
+
+    /* 返回「是否接管」：接管 = 本控件决定出提示；不接管 = 交回 Qt（等同无提示）。 */
+    auto sendToolTip = [&view](const QPoint &point) {
+        QHelpEvent help(QEvent::ToolTip, point, view.mapToGlobal(point));
+        QCoreApplication::sendEvent(&view, &help);
+        return help.isAccepted();
+    };
+
+    /* 短行（未截断）：不接管——这是 `B1` 与「无条件弹」的分界。 */
+    QVERIFY2(!sendToolTip(QPoint(10, layout.originY + layout.lineHeight / 2)),
+             "unelided line must not take over the tooltip event");
+
+    /* 长行（截断）：接管，且浮层文本 = 该行原文逐字。 */
+    QVERIFY2(sendToolTip(QPoint(10, layout.originY + layout.lineHeight + layout.lineHeight / 2)),
+             "elided line must take over the tooltip event");
+    QCOMPARE(QToolTip::text(), longLine);
+
+    /* 末行之下的空白区：不接管，不残留上一次的文案指代。 */
+    QVERIFY2(!sendToolTip(QPoint(10, belowLast)),
+             "blank area must not take over the tooltip event");
+
+    QToolTip::hideText();
+    view.hide();
 }
 
 void AppUiTests::shape1_install_state_skips_default_probe()
