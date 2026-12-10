@@ -647,7 +647,7 @@
 5. **hover 不再双层叠加**：由委托的 `kRowHoverBg` 统一承担，`#mPanelList::item:hover` 的 `background` 改为 `transparent`，**规则本身保留**——删掉它会让 viewport 失去 hover 追踪、委托拿不到 `State_MouseOver`（与 `#mListWidget::item:hover` 保留空规则同一理由）。
 6. **不构成视觉语言收敛**：本注只补面板缺的一个状态，不改配色体系、不给面板加竖条、不碰主列表——[#444](https://github.com/wt159/SoundBridge/issues/444) 对「统一两套视觉语言」的界外裁定不变。
 
-**注（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 裁决 [#468](https://github.com/wt159/SoundBridge/issues/468)：面板内的键盘只服务删除）**：面板打开时把焦点给 `mPanelList`（`showEvent`），目的是让 `§8.9` 的 `Delete` 连删有作用对象。方向键因此会移动 `currentRow`，本注把语义定死：**方向键只用于定位删除目标，`Enter` 无动作**——不加第二条选曲入口，`§8.6` 的「点任意行 = `selectTrack(row)`，随后面板关闭」仍是唯一入口。这也是上一条注记「当前行必须可见」的直接理由：`Delete` 作用的对象就是它。
+**注（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 裁决 [#468](https://github.com/wt159/SoundBridge/issues/468)：面板内的键盘只服务删除）**：`Delete` 与方向键都由 `PlaylistPopup::keyPressEvent` **同层拦截**，不依赖焦点是否真的落进列表——`showEvent` 里的 `m_list->setFocus` 只是尽力而为，offscreen 实测 `QApplication::focusWidget()` 是浮层自身，靠焦点的写法行为随宿主而变。方向键移动的是 `mPanelList` 的 `currentRow`，正是 `Delete` 会读的那个量（不另立「光标下标」）。语义定死为：**方向键只用于定位删除目标，`Enter` 无动作**——不加第二条选曲入口，`§8.6` 的「点任意行 = `selectTrack(row)`，随后面板关闭」仍是唯一入口。这也是上一条注记「当前行必须可见」的直接理由：`Delete` 作用的对象就是它。
 
 ### 8.7 浮层底座
 
