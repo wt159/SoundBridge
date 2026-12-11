@@ -3,7 +3,6 @@
 #include "listrow.h"
 
 #include <QAbstractItemView>
-#include <QColor>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
@@ -216,9 +215,10 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setTextElideMode(Qt::ElideRight);
-    /* 与主列表共用同一绘制单元与同一三态映射（§8.6 注记 / 裁决 #467）：
-       映射只有一份实现（`listrow::rowVisual`），面板转调它而不是复制。
-       与主列表的唯一差别是**没有竖条**——竖条由 `MainWindow::listRowStyle` 追加。
+    /* 与主列表共用同一绘制单元与同一三态映射（§8.6 注记 / §7 更正八）：
+       映射只有一份实现（`listrow::rowVisual`），面板**直接**转调它。
+       两处装饰逐项同构——播放行都有背景 + 竖条 + 加粗，面板不再另立「青色前景」
+       这条文本色通道（§3.2 注记：文本色不承载任何行状态）。
        此前这里传 `nullptr`，叠加「委托清掉 State_Selected」与「qss 无
        `#mPanelList::item:selected`」两条，面板的当前行在两条绘制路径上都没人画。
        内边距取 qss `QListWidget#mPanelList::item { padding: 2px 6px }` 的 6。 */
@@ -466,16 +466,17 @@ void PlaylistPopup::updateCurrentIndex(int index)
     if (m_list == nullptr) {
         return;
     }
+    /* 播放态的唯一载体是 `listrow::kRolePlaying`（§8.6 注记 / 裁决 #479 Q0）。
+       逐项写入：先全量置假，再把播放项置真——不全量写会在列表缩短后留下陈旧位。
+       此前这里用 `setFont` / `setForeground` 写字重与青色前景：那两条是 item 级
+       装饰写入，既绕过委托（同一状态两处呈现），又让文本色承载行状态（违反 §3.2
+       注记）。两项已删除（§7 更正八）。 */
     for (int i = 0; i < m_list->count(); ++i) {
         QListWidgetItem *item = m_list->item(i);
         if (item == nullptr) {
             continue;
         }
-        const bool playing = (i == index);
-        QFont font         = item->font();
-        font.setBold(playing);
-        item->setFont(font);
-        item->setForeground(playing ? listrow::kAccent : QColor(Qt::white));
+        item->setData(listrow::kRolePlaying, i == index);
     }
     if (index >= 0 && index < m_list->count()) {
         m_list->setCurrentRow(index);

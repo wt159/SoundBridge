@@ -98,8 +98,8 @@ QRect gutterRect(const QRect &rowRect, int gutter, int padding)
     return QRect(left, rowRect.top(), qMax(0, right - left + 1), rowRect.height());
 }
 
-/* 强调色相的 C++ 唯一字面量（规格 §3.2 注记 / §8.6 注记）：选中底、播放竖条与
-   面板播放行前景都由它派生。注意派生值因此是**动态初始化**——`MainWindow::kRow*`
+/* 强调色相的 C++ 唯一字面量（规格 §3.2 注记 / §8.6 注记）：选中底与播放竖条
+   都由它派生。注意派生值因此是**动态初始化**——`MainWindow::kRow*`
    必须是引用绑定而不是值拷贝，否则会踩跨 TU 的初始化顺序（2026-12-11 实测）。 */
 const QColor kAccent(94, 220, 243);
 
@@ -110,10 +110,14 @@ const QColor kPlayingBar(kAccent.red(), kAccent.green(), kAccent.blue(), 200);
 RowVisual rowVisual(bool hovered, bool selected, bool playing)
 {
     /* 两档背景：选中与播放共用强调档，hover 用弱档（与 §3.2 注记一致）。
-       播放语义由竖条（仅主列表）与字重承担，背景不靠 alpha 微差区分三态。 */
+       播放语义由竖条与字重承担，背景不靠 alpha 微差区分三态。
+       竖条是本函数的返回值而不是调用方的追加项（§7 更正八）：两处列表的
+       三态通道必须逐项同构，否则「同一状态两种呈现」会重新长出来。 */
     RowVisual visual;
     visual.paintBackground = playing || selected || hovered;
     visual.background      = (playing || selected) ? kSelectedBg : kHoverBg;
+    visual.paintBar        = playing;
+    visual.bar             = kPlayingBar;
     visual.boldText        = playing;
     return visual;
 }
@@ -135,7 +139,8 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
         painter->fillRect(opt.rect, visual.background);
     }
     if (visual.paintBar) {
-        QRect bar(opt.rect.left(), opt.rect.top(), 3, opt.rect.height());
+        /* 宽度取 kBarWidth（全仓唯一字面量）；从行左边界起、满行高，不内缩。 */
+        QRect bar(opt.rect.left(), opt.rect.top(), kBarWidth, opt.rect.height());
         painter->fillRect(bar, visual.bar);
     }
     if (visual.boldText) {
