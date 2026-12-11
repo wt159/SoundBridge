@@ -417,6 +417,7 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | `sdk/test/AGENTS.md:31-46` | 仍在教 `if (fixture.exists(...))` 写法，是裸 return 的温床 | E-B1 改成 `skipCase` 模板 |
 | `sdk/test/AGENTS.md:32` | 「所有测试必须使用 `RealMediaFixture`」与合成素材先例（`SyntheticWav` / `TempMediaDir`）冲突 | E-B1 改为「真实素材用 `RealMediaFixture`；合成素材用 `TempMediaDir` / `SyntheticWav`」 |
 | `doc/test_coverage_design.md:47-56` | 66.3 → 75.5% 表口径不明，与同文件 33.17% 表互斥 | E-F1 标「勿引用」 |
+| 本文件 §11 第 8 条 | 「7 个测试函数」把 group 数与函数数混用：`TestSdkSuite.cpp` 现有 **9** 个 `test_*` 定义（其中 `test_extractor_single(ext, filename)` 是按格式调用的助手、不计入口）、**8** 个被 `run_group` 调度的入口函数、**7** 个 group（`core` 组内含 2 个）。`check()` 的 130 / 131 口径与源码一致 | 否决结论不变（迁移是计数口径重构、非判据补齐）；数字以本行为准，§1.1 的「9 个 `test_*` 函数」按定义数读。核对方式：`grep -c '^bool test_' sdk/test/TestSdkSuite.cpp` = 9，调度点在 `run_group`，`grep -c 'check('` = 132（含定义行 1 处） |
 
 ## 13. 落地索引
 
