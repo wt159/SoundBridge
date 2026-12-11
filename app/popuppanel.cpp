@@ -468,7 +468,7 @@ void PlaylistPopup::updateCurrentIndex(int index)
     }
     /* 播放态的唯一载体是 `listrow::kRolePlaying`（§8.6 注记 / 裁决 #479 Q0）。
        逐项写入：先全量置假，再把播放项置真——不全量写会在列表缩短后留下陈旧位。
-       此前这里用 `setFont` / `setForeground` 写字重与青龙胆前景：那两条是 item 级
+       此前这里用 `setFont` / `setForeground` 写字重与青色前景：那两条是 item 级
        装饰写入，既绕过委托（同一状态两处呈现），又让文本色承载行状态（违反 §3.2
        注记）。两项已删除（§7 更正八）。 */
     for (int i = 0; i < m_list->count(); ++i) {

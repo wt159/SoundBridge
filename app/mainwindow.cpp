@@ -60,7 +60,7 @@ public:
                   visual.paintBackground = row.paintBackground;
                   visual.background      = row.background;
                   visual.paintBar        = row.paintBar;
-                  visual.bar             = MainWindow::kRowPlayingBar;
+                  visual.bar             = row.bar;   /* 竖条色也逐项复制，不在此另派生 */
                   visual.boldText        = row.boldText;
                   return visual;
               },
@@ -194,6 +194,7 @@ MainWindow::ListRowStyle MainWindow::listRowStyle(bool hovered, bool selected, b
     row.paintBackground = shared.paintBackground;
     row.background      = shared.background;
     row.paintBar        = shared.paintBar;
+    row.bar             = shared.bar;
     row.boldText        = shared.boldText;
     return row;
 }

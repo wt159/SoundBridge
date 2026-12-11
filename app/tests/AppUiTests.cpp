@@ -1908,8 +1908,17 @@ void AppUiTests::m2_panel_rows_and_bold_current()
     QCOMPARE(panelPlaying.paintBackground, mainPlaying.paintBackground);
     QCOMPARE(panelPlaying.background, mainPlaying.background);
     QCOMPARE(panelPlaying.paintBar, mainPlaying.paintBar);
+    QCOMPARE(panelPlaying.bar, mainPlaying.bar);
     QCOMPARE(panelPlaying.boldText, mainPlaying.boldText);
     QVERIFY2(panelPlaying.paintBar && panelPlaying.boldText, "播放行缺竖条或加粗");
+
+    /* ② 的实刀一半：两边**各自的委托**必须给出同一组值。只比映射函数会漏掉
+       「委托转换时另派生一项」这类漂移（主列表委托把 bar 重新贴一个色值）。 */
+    const listrow::RowDelegate *mainDelegate = dynamic_cast<const listrow::RowDelegate *>(
+        w->findChild<QListWidget *>("mListWidget")->itemDelegate());
+    QVERIFY(mainDelegate != nullptr);
+    QVERIFY2(sameRowVisual(mainDelegate->visualFor(false, false, true), panelPlaying),
+             "主列表委托与面板委托的播放行装饰不同");
 
     /* 非播放行三项皆无（同一映射的另一端）。 */
     const listrow::RowVisual panelPlain = panelDelegate->visualFor(false, false, false);
@@ -1935,17 +1944,19 @@ void AppUiTests::m2_panel_rows_and_bold_current()
     };
 
     const QPair<QImage, QRect> playingRow = paintRow(1);
+    /* 右边界 −2 px 落在 `padding: 2px 6px` 的右留白里，不会压到时长槽字形
+       （−8 会压到 `--:--`，字体或 DPI 一变就假红）。 */
     const QPoint barPoint(playingRow.second.left() + 1, playingRow.second.center().y());
-    const QPoint bgPoint(playingRow.second.right() - 8, playingRow.second.center().y());
+    const QPoint bgPoint(playingRow.second.right() - 2, playingRow.second.center().y());
     QVERIFY2(playingRow.first.pixelColor(barPoint) != playingRow.first.pixelColor(bgPoint),
              "面板播放行没有竖条（左边界 +1 px 与同行背景同色）");
 
-    /* 非播放行同一采样点必须与背景同色——否则竖条判据对「到处都画」失效。 */
+    /* 非播放行同一采样点必须等于画布底色（不复用「右侧背景」做参照——
+       那一点可能是字形，判据会跟着字体变）。 */
     const QPair<QImage, QRect> plainRow = paintRow(0);
     const QPoint plainBarPoint(plainRow.second.left() + 1, plainRow.second.center().y());
-    const QPoint plainBgPoint(plainRow.second.right() - 8, plainRow.second.center().y());
-    QVERIFY2(plainRow.first.pixelColor(plainBarPoint) == plainRow.first.pixelColor(plainBgPoint),
-             "非播放行出现了竖条");
+    QVERIFY2(plainRow.first.pixelColor(plainBarPoint) == QColor(30, 29, 35),
+             "非播放行出现了竖条或背景");
 
     /* 否证二：item 级前景写入已退出——`foreground()` 回到未设置态（NoBrush）。 */
     for (int i = 0; i < panelList->count(); ++i) {
@@ -2141,6 +2152,7 @@ void AppUiTests::m7_panel_row_visual_matches_main_list()
         QCOMPARE(m.paintBackground, shared.paintBackground);
         QCOMPARE(m.background, shared.background);
         QCOMPARE(m.paintBar, shared.paintBar);
+        QCOMPARE(m.bar, shared.bar);
         QCOMPARE(m.boldText, shared.boldText);
     }
 

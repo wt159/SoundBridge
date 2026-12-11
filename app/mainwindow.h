@@ -46,6 +46,7 @@ public:
         bool paintBackground;
         QColor background;
         bool paintBar;
+        QColor bar;
         bool boldText;
     };
     static ListRowStyle listRowStyle(bool hovered, bool selected, bool playing);
