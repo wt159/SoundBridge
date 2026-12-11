@@ -475,7 +475,7 @@ void PlaylistPopup::updateCurrentIndex(int index)
         QFont font         = item->font();
         font.setBold(playing);
         item->setFont(font);
-        item->setForeground(playing ? QColor(94, 220, 243) : QColor(Qt::white));
+        item->setForeground(playing ? listrow::kAccent : QColor(Qt::white));
     }
     if (index >= 0 && index < m_list->count()) {
         m_list->setCurrentRow(index);

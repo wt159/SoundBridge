@@ -50,9 +50,14 @@ public:
     };
     static ListRowStyle listRowStyle(bool hovered, bool selected, bool playing);
 
-    static const QColor kRowHoverBg;
-    static const QColor kRowSelectedBg;
-    static const QColor kRowPlayingBar;
+    /* 三态用色的别名：**引用绑定**而非值拷贝。`QColor` 只有在构造实参是字面量、
+       且编译器能做常量初始化时才没有跨 TU 的初始化顺序问题；一旦某档色值改由
+       运行时派生（如从 `listrow::kAccent` 取 RGB），值拷贝就可能先于源对象初始化
+       而拿到无效色（2026-12-11 实测：播放竖条消失）。引用绑定是常量初始化，
+       不受顺序影响。 */
+    static const QColor &kRowHoverBg;
+    static const QColor &kRowSelectedBg;
+    static const QColor &kRowPlayingBar;
 
 public slots:
     /* 渲染入口（ADR 0016 双缝之二）：由 private slots 提升为 public slots，

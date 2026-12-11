@@ -7,10 +7,12 @@ background: "#25242a"
    此处禁止声明 color：文本色不承载任何行状态；::item:selected 的 color 在委托
    清除 State_Selected 后从未生效，属死规则，已随之删除。
    ::item:hover 保留空规则——它同时让 viewport 具备 hover 追踪，委托靠
-   State_MouseOver 取 hover，删掉这条规则 hover 背景会整个消失。 */
+   State_MouseOver 取 hover，删掉这条规则 hover 背景会整个消失。
+   字号不在此声明：唯一来源是 mainwindow.cpp 的 setFont（16 px），行高
+   gridSize 也按它量测；此处再写 font-size 会形成第二副本并覆盖掉那个值
+   （2026-12-11 审计，issue #474）。 */
 QListWidget#mListWidget {
 color: white;
-font-size: 15px;
 border: 1px solid rgba(255,255,255,32);
 background: transparent;
 }

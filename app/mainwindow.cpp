@@ -183,9 +183,9 @@ void MainWindow::updatePlaybackModeButton(PlaybackMode mode)
    播放语义由竖条与字重承担，背景不再靠 alpha 微差区分三态。
    色值与映射的唯一来源在 `listrow`（§8.6 注记 / 裁决 #467）：面板转调同一份，
    主列表额外追加竖条——竖条是主列表独有的装饰。 */
-const QColor MainWindow::kRowHoverBg    = listrow::kHoverBg;
-const QColor MainWindow::kRowSelectedBg = listrow::kSelectedBg;
-const QColor MainWindow::kRowPlayingBar = listrow::kPlayingBar;
+const QColor &MainWindow::kRowHoverBg    = listrow::kHoverBg;
+const QColor &MainWindow::kRowSelectedBg = listrow::kSelectedBg;
+const QColor &MainWindow::kRowPlayingBar = listrow::kPlayingBar;
 
 MainWindow::ListRowStyle MainWindow::listRowStyle(bool hovered, bool selected, bool playing)
 {
