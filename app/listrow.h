@@ -66,7 +66,11 @@ struct RowVisual {
    两处各写一份映射时，「同一状态两种呈现」会重新长出来，故禁止复制。 */
 RowVisual rowVisual(bool hovered, bool selected, bool playing);
 
-/* 三态用色：全仓唯一的色值来源，`MainWindow::kRow*` 是它们的别名。 */
+/* 三态用色：全仓唯一的色值来源，`MainWindow::kRow*` 是它们的别名。
+   `kAccent` 是强调色相在 C++ 侧的唯一字面量——选中底、播放竖条与面板播放行
+   前景都由它派生，避免同一 RGB 在多处复制后各自漂移（qss 侧的 `#5edcf3`
+   属样式声明，另计）。 */
+extern const QColor kAccent;
 extern const QColor kHoverBg;
 extern const QColor kSelectedBg;
 extern const QColor kPlayingBar;

@@ -23,6 +23,8 @@
 - 不要在 `MainWindow` 里直接维护播放状态真相源；以 `PlayerViewState` 为准。
 - 不要把打包、DLL/so 路径、toolchain 细节写回 `app/README.md`；这些归根文档管理。
 - 不要假设任意系统都有中文字体；`main.cpp` 已有字体回退逻辑，相关修改要保留跨平台兜底。
+- **不要给同一个控件在 qss 与代码里各写一份字号 / 尺寸**：qss 会覆盖 `setFont`，而 `gridSize` 之类是按代码那一份量测的，两处取值不同就会出现「量测用 A、渲染用 B」（`#mListWidget` 踩过：qss `15px` 压掉代码 16 px，2026-12-11 审计 #474）。字号只在 `mainwindow.cpp` 一处声明。
+- **跨 TU 共享 `QColor` 一律用 `extern const` + 引用绑定，不要值拷贝**：`QColor(int,int,int,int)` 只有在实参是字面量时才被常量初始化；一旦色值改由另一常量的 `red()/green()/blue()` 派生，它就是动态初始化，值拷贝可能先跑而拿到无效色（实测：播放竖条静默消失、`UI-V4` 稳定红。先例 `listrow::kAccent` → `MainWindow::kRow*` 引用绑定）。
 
 ## LOCAL CHECKS
 ```bash
