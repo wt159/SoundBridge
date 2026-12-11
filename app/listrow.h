@@ -4,8 +4,9 @@
 //
 // 主列表与播放列表面板**共用**同一「名称区 + 时长槽」绘制，避免同一曲目在两处
 // 信息量不同（#427 收口登记的「两套 delegate 未收敛」只收敛这一个绘制单元）。
-// 行装饰（背景 / 左侧竖条 / 字重）不在此处决定：由调用方以 RowVisual 回调给出，
-// 主列表仍走 MainWindow::listRowStyle（§3.2 三态通道），面板不装饰。
+// 行装饰（背景 / 左侧竖条 / 字重）由 rowVisual() 单点决定，调用方只负责把三态
+// 喂进去（§3.2 注记 / §7 更正八，地图 #476）：主列表走 MainWindow::listRowStyle
+// 转调，面板直接转调。两处装饰**同构**——竖条不再是主列表独有。
 //
 // 时长槽口径（§3.1 注记）：恒定宽度、右对齐、次色；`durationMs == 0` 渲染 `--:--`
 // （LIVE / 未探测 / 探测失败三态在列表不可分，故一律占位，不留空槽）。
@@ -51,7 +52,7 @@ int gutterWidth(const QFontMetrics &metrics, int padding);
 QRect nameRect(const QRect &rowRect, int gutter, int padding);
 QRect gutterRect(const QRect &rowRect, int gutter, int padding);
 
-/* 行装饰（§3.2 三态通道）：主列表由 listRowStyle 填，面板给默认（不装饰）。 */
+/* 行装饰（§3.2 三态通道）：主列表与面板都转调 rowVisual() 取值，形状相同。 */
 struct RowVisual {
     bool paintBackground = false;
     QColor background;
@@ -60,16 +61,21 @@ struct RowVisual {
     bool boldText = false;
 };
 
-/* 三态映射的**唯一**实现（规格 §8.6 注记 / 裁决 #467）：主列表与播放列表面板都转调它。
-   返回的 `RowVisual` 只含「背景 + 字重」，**不含竖条**——竖条是主列表独有的装饰，
-   由 `MainWindow::listRowStyle` 转调后自行追加，面板永不加。
-   两处各写一份映射时，「同一状态两种呈现」会重新长出来，故禁止复制。 */
+/* 播放竖条宽度（逻辑像素，§7 更正八第 6 条）：全仓唯一字面量。
+   不按行高比例——比例化会让面板（行距 25）与主列表（行距 31）各得一个宽度，
+   等于按宿主再造第二套；也不内缩，自行左边界起满高。物理换算归 painter 的
+   设备变换，故不设物理宽度判据（DPI 会造假红）。 */
+constexpr int kBarWidth = 3;
+
+/* 三态映射的**唯一**实现（§3.2 注记 / §8.6 注记 / §7 更正八）：主列表与播放列表
+   面板都转调它，返回的 `RowVisual` 含**三项全部**（背景 / 竖条 / 字重）。
+   两处各写一份映射时「同一状态两种呈现」会重新长出来，故禁止复制。 */
 RowVisual rowVisual(bool hovered, bool selected, bool playing);
 
 /* 三态用色：全仓唯一的色值来源，`MainWindow::kRow*` 是它们的别名。
-   `kAccent` 是强调色相在 C++ 侧的唯一字面量——选中底、播放竖条与面板播放行
-   前景都由它派生，避免同一 RGB 在多处复制后各自漂移（qss 侧的 `#5edcf3`
-   属样式声明，另计）。 */
+   `kAccent` 是强调色相在 C++ 侧的唯一字面量——选中底与播放竖条都由它派生，
+   避免同一 RGB 在多处复制后各自漂移（qss 侧的 `#5edcf3` 属样式声明，另计）。
+   文本色**不承载**任何行状态（§3.2 注记）：面板播放行不再借用强调色当前景。 */
 extern const QColor kAccent;
 extern const QColor kHoverBg;
 extern const QColor kSelectedBg;

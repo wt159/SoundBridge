@@ -60,6 +60,14 @@ namespace {
 // mainwindow.cpp 匿名命名空间 kRolePlaying 的对齐值（Qt::UserRole + 1）。
 constexpr int kPlayingRole = Qt::UserRole + 1;
 
+/* 行装饰三元组的逐项相等（§7 更正八的 `UI-M2` ② 与 `UI-M7`）。菜单式比对：
+   漏一项就等于给「两处呈现不同」留一条缝，故不用字段子集。 */
+bool sameRowVisual(const listrow::RowVisual &a, const listrow::RowVisual &b)
+{
+    return a.paintBackground == b.paintBackground && a.background == b.background
+           && a.paintBar == b.paintBar && a.bar == b.bar && a.boldText == b.boldText;
+}
+
 // 规格 §1.3 锚点集（mListMask 随死代码删除作废，§7 更正四，不入集）。
 const QStringList kAnchors = {
     "mListWidget",     "mDurationSlider", "mAutoSkipCheck",     "btn_previous",
@@ -355,7 +363,7 @@ private slots:
     void m4_panel_highlight_follows_next();
     void m5_both_popups_are_qt_popup_and_esc_closes();
     void m6_panel_shares_duration_slot();
-    void m7_panel_row_visual_has_no_bar();
+    void m7_panel_row_visual_matches_main_list();
     void m8_panel_arrow_keys_move_current_row();
 
     /* D 区：列表编辑（规格 §8.9 / §9.7.2）。 */
@@ -1862,6 +1870,14 @@ void AppUiTests::m1_menu_enabled_follows_playlist()
 
 void AppUiTests::m2_panel_rows_and_bold_current()
 {
+    /* `UI-M2`（§9.7.2 / §7 更正八第 1 条）：播放行的行装饰三元组（背景 / 竖条 /
+       加粗）与主列表**同一行逐项相同**，非播放行三项皆无。三层断言 + 两条否证：
+       ① 数据层：角色位与播放下标一致；
+       ② 映射层：面板委托 `visualFor` 与主列表 `listRowStyle` 逐项相等；
+       ③ 像素层：把面板委托 `paint()` 渲进 `QImage`，采样行左边界 +1 px。
+       否证一（角色位逐行）：全量置假后再置真，列表缩短后不得留陈旧位；
+       否证二（前景默认）：`foreground()` 必须是样式默认值——没有这条，
+       「恢复 `setForeground`」这一变异不会变红。 */
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
@@ -1876,9 +1892,66 @@ void AppUiTests::m2_panel_rows_and_bold_current()
     QListWidget *panelList = w->findChild<QListWidget *>("mPanelList");
     QVERIFY(panelList != nullptr && panelList->isVisible());
     QCOMPARE(panelList->count(), w->findChild<QListWidget *>("mListWidget")->count());
-    QVERIFY(panelList->item(1)->font().bold());
-    QCOMPARE(panelList->item(1)->foreground().color(), QColor(94, 220, 243));
-    QVERIFY(!panelList->item(0)->font().bold());
+
+    /* ① 数据层：只有播放行带角色位。 */
+    for (int i = 0; i < panelList->count(); ++i) {
+        QCOMPARE(panelList->item(i)->data(listrow::kRolePlaying).toBool(), i == 1);
+    }
+
+    /* ② 映射层：面板委托给播放行的三元组与主列表同一行逐项相等。 */
+    const listrow::RowDelegate *panelDelegate
+        = dynamic_cast<const listrow::RowDelegate *>(panelList->itemDelegate());
+    QVERIFY(panelDelegate != nullptr);
+    const listrow::RowVisual panelPlaying = panelDelegate->visualFor(false, false, true);
+    QVERIFY(sameRowVisual(panelPlaying, listrow::rowVisual(false, false, true)));
+    const MainWindow::ListRowStyle mainPlaying = MainWindow::listRowStyle(false, false, true);
+    QCOMPARE(panelPlaying.paintBackground, mainPlaying.paintBackground);
+    QCOMPARE(panelPlaying.background, mainPlaying.background);
+    QCOMPARE(panelPlaying.paintBar, mainPlaying.paintBar);
+    QCOMPARE(panelPlaying.boldText, mainPlaying.boldText);
+    QVERIFY2(panelPlaying.paintBar && panelPlaying.boldText, "播放行缺竖条或加粗");
+
+    /* 非播放行三项皆无（同一映射的另一端）。 */
+    const listrow::RowVisual panelPlain = panelDelegate->visualFor(false, false, false);
+    QVERIFY(!panelPlain.paintBackground);
+    QVERIFY(!panelPlain.paintBar);
+    QVERIFY(!panelPlain.boldText);
+
+    /* ③ 像素层：委托 `paint()` 直接渲进 `QImage`——不经 `viewport()->grab()`，
+       故不受 §8.6 注记第 5 条「offscreen 取不到 qss 背景」的限制（`UI-V4` 同一手法）。 */
+    auto paintRow = [&](int rowIndex) {
+        const QRect rect = panelList->visualItemRect(panelList->item(rowIndex));
+        QImage canvas(panelList->viewport()->size(), QImage::Format_ARGB32);
+        canvas.fill(QColor(30, 29, 35)); /* qss 的 `#1e1d23` 浮层底色 */
+        QPainter painter(&canvas);
+        QStyleOptionViewItem opt;
+        opt.initFrom(panelList);
+        opt.rect  = rect;
+        opt.font  = panelList->font();
+        opt.state = QStyle::State_Enabled;
+        panelDelegate->paint(&painter, opt, panelList->model()->index(rowIndex, 0));
+        painter.end();
+        return qMakePair(canvas, rect);
+    };
+
+    const QPair<QImage, QRect> playingRow = paintRow(1);
+    const QPoint barPoint(playingRow.second.left() + 1, playingRow.second.center().y());
+    const QPoint bgPoint(playingRow.second.right() - 8, playingRow.second.center().y());
+    QVERIFY2(playingRow.first.pixelColor(barPoint) != playingRow.first.pixelColor(bgPoint),
+             "面板播放行没有竖条（左边界 +1 px 与同行背景同色）");
+
+    /* 非播放行同一采样点必须与背景同色——否则竖条判据对「到处都画」失效。 */
+    const QPair<QImage, QRect> plainRow = paintRow(0);
+    const QPoint plainBarPoint(plainRow.second.left() + 1, plainRow.second.center().y());
+    const QPoint plainBgPoint(plainRow.second.right() - 8, plainRow.second.center().y());
+    QVERIFY2(plainRow.first.pixelColor(plainBarPoint) == plainRow.first.pixelColor(plainBgPoint),
+             "非播放行出现了竖条");
+
+    /* 否证二：item 级前景写入已退出——`foreground()` 回到未设置态（NoBrush）。 */
+    for (int i = 0; i < panelList->count(); ++i) {
+        QVERIFY2(panelList->item(i)->foreground().style() == Qt::NoBrush,
+                 "panel item foreground must stay unset (text color carries no row state)");
+    }
 }
 
 void AppUiTests::m3_panel_row_click_selects_and_closes()
@@ -1931,8 +2004,10 @@ void AppUiTests::m4_panel_highlight_follows_next()
 
     fake.state.currentTrackIndex = 30;
     inject(w.get(), &fake); /* 面板可见时跟随（§8.6）：updateCurrentIndex */
-    QVERIFY(panelList->item(30)->font().bold());
-    QVERIFY(!panelList->item(0)->font().bold());
+    /* 高亮的载体是角色位（§8.6 注记 / §7 更正八）：item 级字重与前景已退出，
+       读 `font().bold()` 等于读常量，判不出跟随。 */
+    QVERIFY(panelList->item(30)->data(listrow::kRolePlaying).toBool());
+    QVERIFY(!panelList->item(0)->data(listrow::kRolePlaying).toBool());
     QVERIFY(panelList->visualItemRect(panelList->item(30)).intersects(panelList->viewport()->rect()));
 }
 
@@ -1998,25 +2073,22 @@ void AppUiTests::m6_panel_shares_duration_slot()
     for (int i = 0; i < panel->count(); ++i) {
         QCOMPARE(panel->item(i)->toolTip(), mainList->item(i)->toolTip());
     }
-    /* 行装饰不变（UI-M2 口径）：播放行青色前景 + 加粗，其余不加粗。 */
-    QVERIFY(panel->item(1)->font().bold());
-    QCOMPARE(panel->item(1)->foreground().color(), QColor(94, 220, 243));
-    QVERIFY(!panel->item(0)->font().bold());
+    /* 行装饰**不在此判**（§7 更正八第 2 条）：装饰归 `UI-M2`/`UI-M7`。
+       同一件事在两条判据里各写一份，正是 #474 查出的双副本缺陷形态。 */
 
     /* 共用绘制单元：两边都是同一委托类型，不是各写一份。 */
     QVERIFY(dynamic_cast<listrow::RowDelegate *>(panel->itemDelegate()) != nullptr);
     QVERIFY(dynamic_cast<listrow::RowDelegate *>(mainList->itemDelegate()) != nullptr);
 }
 
-void AppUiTests::m7_panel_row_visual_has_no_bar()
+void AppUiTests::m7_panel_row_visual_matches_main_list()
 {
-    /* 面板档三态映射表（§9.7.2 `UI-M7`，裁决 [#467]）。锁的是**确定取值**而不是像素：
-       offscreen 下 `viewport()->grab()` 取不到 QSS 绘制的背景（实测选中行与未选中行
-       的采样点全等、基色为白），像素断言会假绿；「看得见」的目视半边走 §9.3 冒烟。 */
-    auto sameVisual = [](const listrow::RowVisual &a, const listrow::RowVisual &b) {
-        return a.paintBackground == b.paintBackground && a.background == b.background
-               && a.paintBar == b.paintBar && a.boldText == b.boldText;
-    };
+    /* 面板档三态映射表（§9.7.2 `UI-M7`，§7 更正八第 3 条**整条反转**）。锁的是
+       **确定取值**而不是像素：offscreen 下 `viewport()->grab()` 取不到 QSS 绘制的
+       背景（实测选中行与未选中行的采样点全等、基色为白），像素断言会假绿；
+       「看得见」的目视半边走 §9.3 冒烟（步骤 29）。
+       反转口径：竖条不再是主列表独有——8 组合 `paintBar == playing`，且面板委托
+       与 `listrow::rowVisual` **8 组逐项全等**。 */
 
     const listrow::RowVisual none    = listrow::rowVisual(false, false, false);
     const listrow::RowVisual hover   = listrow::rowVisual(true, false, false);
@@ -2024,41 +2096,53 @@ void AppUiTests::m7_panel_row_visual_has_no_bar()
     const listrow::RowVisual playing = listrow::rowVisual(false, false, true);
     const listrow::RowVisual both    = listrow::rowVisual(false, true, true);
 
-    /* 静默行：不画背景、不加粗。 */
+    /* 静默行：不画背景、不加粗、不画竖条。 */
     QVERIFY(!none.paintBackground);
     QVERIFY(!none.boldText);
+    QVERIFY(!none.paintBar);
 
     /* hover 弱档、当前行与播放行共用强调档。 */
     QVERIFY(hover.paintBackground);
     QCOMPARE(hover.background, QColor(255, 255, 255, 10));
     QVERIFY(!hover.boldText);
+    QVERIFY(!hover.paintBar);
     QVERIFY(cursor.paintBackground);
     QCOMPARE(cursor.background, QColor(94, 220, 243, 56));
     QVERIFY(!cursor.boldText);
+    QVERIFY(!cursor.paintBar);
     QVERIFY(playing.paintBackground);
     QCOMPARE(playing.background, QColor(94, 220, 243, 56));
     QVERIFY(playing.boldText);
+    QVERIFY(playing.paintBar);
+    QCOMPARE(playing.bar, QColor(94, 220, 243, 200));
 
-    /* 叠加态：背景来自「当前行」，字重来自「播放」，两个语义各占一个通道。 */
-    QVERIFY(sameVisual(both, cursor) == false);   /* bold 不同 */
+    /* 叠加态：背景来自「当前行」，字重与竖条来自「播放」，语义各占一个通道。 */
+    QVERIFY(sameRowVisual(both, cursor) == false);   /* bold 与 bar 不同 */
     QCOMPARE(both.background, cursor.background);
     QVERIFY(both.boldText);
+    QVERIFY(both.paintBar);
 
-    /* 面板档没有竖条——竖条是主列表独有的装饰。八种组合一律为假。 */
+    /* 竖条不再属于某一个宿主：8 组合一律 `paintBar == playing`（更正八第 3 条）。 */
     for (int mask = 0; mask < 8; ++mask) {
         const bool h = (mask & 1) != 0;
         const bool s = (mask & 2) != 0;
         const bool p = (mask & 4) != 0;
-        QVERIFY2(!listrow::rowVisual(h, s, p).paintBar,
-                 "panel row visual must never paint the playing bar");
+        QVERIFY2(listrow::rowVisual(h, s, p).paintBar == p,
+                 "row visual must paint the bar exactly when playing");
     }
 
-    /* 主列表转调同一份映射后**只多一条竖条**，其余与面板逐项相同（唯一实现的证据）。 */
-    const MainWindow::ListRowStyle mainBoth = MainWindow::listRowStyle(false, true, true);
-    QVERIFY(mainBoth.paintBar);
-    QCOMPARE(mainBoth.background, both.background);
-    QCOMPARE(mainBoth.boldText, both.boldText);
-    QCOMPARE(mainBoth.paintBackground, both.paintBackground);
+    /* 主列表转调后与共享映射**逐项同一**（不再是「只多一条竖条」）。 */
+    for (int mask = 0; mask < 8; ++mask) {
+        const bool h = (mask & 1) != 0;
+        const bool s = (mask & 2) != 0;
+        const bool p = (mask & 4) != 0;
+        const listrow::RowVisual shared  = listrow::rowVisual(h, s, p);
+        const MainWindow::ListRowStyle m = MainWindow::listRowStyle(h, s, p);
+        QCOMPARE(m.paintBackground, shared.paintBackground);
+        QCOMPARE(m.background, shared.background);
+        QCOMPARE(m.paintBar, shared.paintBar);
+        QCOMPARE(m.boldText, shared.boldText);
+    }
 
     /* 面板**真的**转调了这份映射：曾经的缺陷形态是给委托传 `nullptr`，
        此时 `visualFor` 返回全默认——映射表本身断言不出这一条，故必须查实活对象。 */
@@ -2077,10 +2161,16 @@ void AppUiTests::m7_panel_row_visual_has_no_bar()
     const listrow::RowDelegate *panelDelegate
         = dynamic_cast<const listrow::RowDelegate *>(panel->itemDelegate());
     QVERIFY(panelDelegate != nullptr);
-    QVERIFY2(sameVisual(panelDelegate->visualFor(false, true, false), cursor),
-             "panel delegate must be fed the shared tri-state mapping (not nullptr)");
-    QVERIFY2(!panelDelegate->visualFor(false, true, false).paintBar,
-             "panel row must stay bar-free");
+    /* 8 组逐项全等：面板喂进去的必须**就是**这份共享映射，不是各写一份。 */
+    for (int mask = 0; mask < 8; ++mask) {
+        const bool h = (mask & 1) != 0;
+        const bool s = (mask & 2) != 0;
+        const bool p = (mask & 4) != 0;
+        QVERIFY2(sameRowVisual(panelDelegate->visualFor(h, s, p), listrow::rowVisual(h, s, p)),
+                 "panel delegate must be fed the shared tri-state mapping (not nullptr)");
+    }
+    QVERIFY2(panelDelegate->visualFor(false, false, true).paintBar,
+             "panel playing row must paint the bar (same channel as the main list)");
 }
 
 void AppUiTests::m8_panel_arrow_keys_move_current_row()
@@ -2217,7 +2307,7 @@ void AppUiTests::d3_panel_delete_keeps_panel_visible()
     fake.state.playlist = (QStringList() << "A" << "B");
     inject(w.get(), &fake);
     QCOMPARE(panelList->currentRow(), 1);
-    QVERIFY(panelList->item(0)->font().bold());
+    QVERIFY(panelList->item(0)->data(listrow::kRolePlaying).toBool());
     QVERIFY(panel->isVisible());
 }
 

@@ -179,10 +179,10 @@ void MainWindow::updatePlaybackModeButton(PlaybackMode mode)
     }
 }
 
-/* 两档背景 + 一条竖条（规格 §3.2 注记 / 裁决 #431）。选中与播放中共用强调档：
-   播放语义由竖条与字重承担，背景不再靠 alpha 微差区分三态。
-   色值与映射的唯一来源在 `listrow`（§8.6 注记 / 裁决 #467）：面板转调同一份，
-   主列表额外追加竖条——竖条是主列表独有的装饰。 */
+/* 两档背景 + 一条竖条（规格 §3.2 注记 / §7 更正八 / 裁决 #431）。
+   选中与播放中共用强调档：播放语义由竖条与字重承担，背景不再靠 alpha 微差
+   区分三态。色值与映射的唯一来源在 `listrow`（§8.6 注记）：面板转调同一份，
+   本函数只做**逐项复制**——不自行追加竖条，两处三态通道逐字同构（更正八）。 */
 const QColor &MainWindow::kRowHoverBg    = listrow::kHoverBg;
 const QColor &MainWindow::kRowSelectedBg = listrow::kSelectedBg;
 const QColor &MainWindow::kRowPlayingBar = listrow::kPlayingBar;
@@ -193,7 +193,7 @@ MainWindow::ListRowStyle MainWindow::listRowStyle(bool hovered, bool selected, b
     ListRowStyle row;
     row.paintBackground = shared.paintBackground;
     row.background      = shared.background;
-    row.paintBar        = playing;   /* 竖条只属于主列表（面板无竖条，§8.6） */
+    row.paintBar        = shared.paintBar;
     row.boldText        = shared.boldText;
     return row;
 }
