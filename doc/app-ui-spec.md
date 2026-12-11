@@ -253,6 +253,15 @@
 - **文本色不承载任何行状态**：`::item:hover` 与 `::item:selected` 一律不得声明 `color`。此前两者共用同一强调色、截图无法归因，根因即此；且自绘委托在绘制文本前清除 `State_Selected`，`::item:selected` 的 `color` 从未生效，属死规则。
 - 背景三档（选中 / 播放 / 播放且选中）随之压缩为**两档**：hover 一档、选中与播放中共用一档。删除 `kPlayBg` / `kPlayBgSelected`，只留 `kRowHoverBg` / `kRowSelectedBg` / `kRowPlayingBar`。
 
+**注（2026-12-11，地图 [#476](https://github.com/wt159/SoundBridge/issues/476) / 裁决 [#478](https://github.com/wt159/SoundBridge/issues/478)）：三态通道的适用范围扩到两处列表，竖条不再由宿主追加**。上两张表的判定对 `#mListWidget` 与 `#mPanelList` **同时成立、逐字同构**；上条注记「文本色不承载任何行状态」因此对面板亦成立——面板播放行的前景写入（`item->setForeground(kAccent)`）撤销，前景回到样式默认值。
+
+1. **竖条归属上移**：竖条由 `listrow::rowVisual` 返回，宿主不再追加（`MainWindow::listRowStyle` 由「转调后自行追加」改为复制 `shared.paintBar`）。宽度提为单一常量 `listrow::kBarWidth = 3`（逻辑像素）；位置为行左边界起、满行高、**不内缩**；色值 `kPlayingBar`；**仅 `playing == true` 时出现**——当前行与 hover 都不画。
+2. **不按行高比例**：竖条不改行高、不参与 `nameRect` / `gutterRect` 的分区计算，是纯装饰。比例化会让面板（行距 25）与主列表（行距 31）按各自行距得到两个宽度，等于按宿主再造第二套。宽度换算与取整由 painter 的设备变换负责（`AA_EnableHighDpiScaling`），代码里不出现 `devicePixelRatio` 分支，**不设物理宽度判据**。
+3. **叠加态逐字同构**：「当前行 + 播放」与「选中 + 播放」输出同一个 `RowVisual`（背景 + 竖条 + 加粗），**不得按宿主分叉**——一旦给 `rowVisual` 加宿主入参或给面板包一层回调，「同一状态两种呈现」就会重新长出来。
+4. **hover 同值**：两处都用 `kHoverBg`，面板不设 override。观感需要调整时改**全局单值**，不写面板局部值。
+5. **不引入焦点态**：方向键与 `Delete` 已由 `PlaylistPopup::keyPressEvent` 同层拦截（§8.6 注记），焦点环会与「当前行」重复表达同一件事；且主列表需要成对引入，属另一议题。
+6. **同视觉不同语义可接受**：主列表「选中」= 播放曲目，面板「当前行」= `Delete` 的目标；差异只允许体现在**后果**，不允许用视觉加码区分。面板当前行**不得引入任何第三装饰**（虚线框、箭头、前缀符号）。再开条件：若面板内出现「当前行与播放行同背景、删除目标不可辨」，允许把面板当前行降到 hover 档——但必须一次性写进 §8.6 成为正式条文，不得就地改代码。
+
 ### 3.3 点击语义
 
 - 点击任意行 = `selectTrack(row)`：`stop()` → `setCurrentTrack(row)` → `play()`。
@@ -555,6 +564,15 @@
 2. **允许引用的两类位置**：① 描述性段落（§3.2 的「3 px 强调竖条」、§3.7 的「16 px 字号」「约 40 px 量级」）；② 映射表判据（`UI-M7` 的 `#5edcf3`）。后者断言的是**代码常量的映射关系**（`listrow::kAccent` 与三态三元组），落点是纯函数返回值，不是对 `grab()` 结果的像素采样——与 `UI-V4` 同性质，故不构成「以字面色值为判据」。
 3. **判据不因本条增减**：条数与分级以 §9.7.2 的计数注记为唯一真源，本条不复制数字；锚点集合（§1.3）不变。
 
+**更正八（2026-12-11，地图 [#476](https://github.com/wt159/SoundBridge/issues/476) / 裁决 [#478](https://github.com/wt159/SoundBridge/issues/478) / [#480](https://github.com/wt159/SoundBridge/issues/480) / 执行票 [#481](https://github.com/wt159/SoundBridge/issues/481)）**：§8.8 与 §9.7.2 的 `UI-M2` / `UI-M6` / `UI-M7` 与 `UI-L4` / `UI-L5` 的**判定口径**按本条执行；上表单元格与判据行的原文一律保留。
+
+1. **`UI-M2` 改判三元组**：「打开面板后，播放行的行装饰三元组与主列表同一行**逐项相同**（背景 `kRowSelectedBg`、竖条有、加粗有），非播放行三项皆无」。断言三层：① `item->data(listrow::kRolePlaying)` 与播放下标一致；② 面板委托 `visualFor(false,false,true)` 与 `listrow::rowVisual(false,false,true)` 逐项相等；③ 把面板委托 `paint()` 渲进 `QImage` 后采样行左边界 +1 px，与同行右侧背景不同。**追加两条否证**：角色位与下标一致、`item->foreground()` 为样式默认值——没有第二条，「恢复 `setForeground`」这一变异不会变红。分级仍**自动**。
+2. **`UI-M6` 只判「共用」**：保留「逐行槽文本一致（含 `--:--` 档）」与「`toolTip` 逐字一致」两半；删除「面板行装饰与 `UI-M2` 的青色前景 + 加粗不变」整句——装饰归 `UI-M2`，同一件事不在两条判据里各写一份（双副本正是 #474 查出的缺陷形态）。分级仍**自动**。
+3. **`UI-M7` 整条反转**：8 组合 `paintBar == playing`（仅播放项为真）；面板委托 `visualFor(h,s,p)` 与 `listrow::rowVisual(h,s,p)` **8 组逐项全等**（替代原「只多一条竖条」的弱表述）；hover 背景仍为 `kHoverBg`、当前行与播放行背景仍为 `kSelectedBg`；叠加态字重仍取自播放。保留「面板委托回调不是 `nullptr`」的活对象检查——该缺陷形态不因本图消失。分级仍**自动**。
+4. **`UI-L4` 与 `UI-L5` 的归属纠正**：`UI-L4`（点滚动区外 / 越界）只判「无可见变化」，**不判可见条数**；可见条数（`scrollToItem` 后目标行落在 `visualItemRect` 可见区）归 `UI-L5`。§9.7.2 `L` 区合并判别式行里两者的措辞以本条为准。
+5. **计数**：在册总数 **101 不变**，自动 89 / 半自动 9 / 人工 3 均不变。本更正为**等量替换**（改判 + 删半句 + 反转 + 追加半边），不新增条目；新增须在 §9.7.2 计数注记显式登记。
+6. **三件不在判据里的事**（已知弱判据，接受并写明兜底）：① 竖条宽度只由 `kBarWidth` 的唯一字面量保证（文本核对，不设像素判据——物理宽度随 DPI 变，设了会给高 DPI 造假红）；② 「面板当前行不得加第三装饰」靠本节条文 + §9.3 步骤 29 目视；③ `rowVisual` 与 `listRowStyle` 双源同值时断言不出，靠周期性审计复查。
+
 ## 8. 占位控件与转正控件
 
 > **读法（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：本节原题「占位控件」。三个占位控件转正后，§8.1–§8.3 只对**将来**新增的占位控件有效（`UI-H1..H3` 已退役，保留时点原文），§8.4–§8.8 是转正后的可见语义与判据。当前占位清单为空。
@@ -654,6 +672,21 @@
 6. **不构成视觉语言收敛**：本注只补面板缺的一个状态，不改配色体系、不给面板加竖条、不碰主列表——[#444](https://github.com/wt159/SoundBridge/issues/444) 对「统一两套视觉语言」的界外裁定不变。
 
 **注（2026-12-10，地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 裁决 [#468](https://github.com/wt159/SoundBridge/issues/468)：面板内的键盘只服务删除）**：`Delete` 与方向键都由 `PlaylistPopup::keyPressEvent` **同层拦截**，不依赖焦点是否真的落进列表——`showEvent` 里的 `m_list->setFocus` 只是尽力而为，offscreen 实测 `QApplication::focusWidget()` 是浮层自身，靠焦点的写法行为随宿主而变。方向键移动的是 `mPanelList` 的 `currentRow`，正是 `Delete` 会读的那个量（不另立「光标下标」）。语义定死为：**方向键只用于定位删除目标，`Enter` 无动作**——不加第二条选曲入口，`§8.6` 的「点任意行 = `selectTrack(row)`，随后面板关闭」仍是唯一入口。这也是上一条注记「当前行必须可见」的直接理由：`Delete` 作用的对象就是它。
+
+**注（2026-12-11，地图 [#476](https://github.com/wt159/SoundBridge/issues/476) / 裁决 [#478](https://github.com/wt159/SoundBridge/issues/478)）：面板的行装饰改由竖条承担，正文与 [#442](https://github.com/wt159/SoundBridge/issues/442) 注记的「青色前景」口径作废**。正文「播放中的行用青色前景（`#5edcf3`）+ 加粗标识」与 [#442](https://github.com/wt159/SoundBridge/issues/442) 注记末句「面板仍是『播放中青色前景 + 加粗』（`UI-M2` 口径不动）」的**外观口径**按下表执行，两处原文保留：
+
+| 状态 | 背景 | 竖条 | 字重 | 前景 |
+|---|---|---|---|---|
+| 仅当前行 | `kRowSelectedBg` | 无 | 常规 | 默认 |
+| 仅播放 | `kRowSelectedBg` | 3 px `kPlayingBar` | 加粗 | 默认 |
+| 当前行 + 播放 | `kRowSelectedBg` | 3 px `kPlayingBar` | 加粗 | 默认 |
+
+1. **播放态的数据通道**：`listrow::kRolePlaying` 是唯一载体，面板在 `PlaylistPopup::updateCurrentIndex` 逐项写入（先全量 `false`，再把播放项置 `true`）；`item->setFont` / `item->setForeground` 两处 item 级装饰写入删除，视觉由行委托按角色位取值。item 级 `setForeground` / `setBackground` / `setFont` 一律不得用于表达行状态，qss 的 `::item` 背景只允许 `transparent`（装饰来源白名单见 §3.2 注记第 1 条与 §7 更正八）。
+2. **推翻两处界外表述**：[#466](https://github.com/wt159/SoundBridge/issues/466) 注记第 1 条「播放行仍只靠前景与字重，面板**仍无竖条**」与同注第 6 条「不给面板加竖条」**作废**；第 6 条后半句「不改配色体系、不碰主列表」仍成立。上文「装饰各自不变」一句同时作废，各处原文保留。
+3. **为什么现在能推翻（三条）**：① §3.2 注记「文本色不承载任何行状态」早已把前景通道判死，面板用前景表达播放是同一不变量在一处被违反，不是第二种风格；② 三态映射已下沉为 `listrow::rowVisual` 单点（[#466](https://github.com/wt159/SoundBridge/issues/466)），两处只剩「竖条」与「前景」两个通道差异；③ 行装饰写入不再散落在 item 上，来源收敛后才谈得上「同一状态同一呈现」。
+4. **本次刻意不统一的部分**（登记为允许差异，后续审计**不得**再当缺陷报）：字号 16 vs 13 px、内边距 `4px 8px` vs `2px 6px`、行分隔线（面板无）、滚动条 8 vs 6 px。理由：这些是信息密度选择，不是通道分歧；且每一处的量测与渲染同源，不存在 [#474](https://github.com/wt159/SoundBridge/issues/474) 那种「同一元素双来源」的形态。
+5. **hover 与焦点**：hover 由委托统一承担、两处同值 `kHoverBg`（沿用 [#467](https://github.com/wt159/SoundBridge/issues/467) 注记与 `::item:hover` 空规则保留的做法）；面板内**不引入焦点环**，理由见 §3.2 注记第 5 条。
+6. **代码状态（时点）**：本注记定的是**口径**——`app/popuppanel.cpp` 的 `updateCurrentIndex` 此时仍有 `setFont` / `setForeground` 各一处，`listrow::rowVisual` 仍未返回竖条。实现走图外执行票（与 §9.7.2 一致），本规格不声明落地。
 
 ### 8.7 浮层底座
 
@@ -994,6 +1027,9 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 26 | 点 `Add music` → `Open URL`，粘贴 `https://example.com/a.mp3` 后 `OPEN` | 浮层关闭；subtitle 为 `ONLY HTTP:// URLS ARE SUPPORTED`；列表不变 | `UI-LIB14` |
 | 27 | 粘贴一个可播的 `http://` 直链后 `OPEN` | 列表 +1（行文本为 URL 尾段名）；可播放；LIVE 源时进度条不可拖、时长为 `00:00` | `UI-LIB13`（自动半边）+ 人工 |
 | 28 | 给一首素材配同目录 `<基名>.lrc`（含 `[offset:]` 与一行多标签各一处），播放并观察右栏原封面位 | 歌词按时间推进、当前行加粗高亮并垂直居中、长句右端省略；切到无 `.lrc` 的曲目立刻变 `NO LYRICS`，再切回歌词重新出现；列表为空时歌词区空白 | `UI-LYR5`（自动半边）+ 人工 |
+| 29 | 打开播放列表面板，按方向键把当前行移到非播放行，再对比两处列表 | 面板播放行与主列表播放行**同形**（左侧竖条 + 加粗 + 背景）；面板当前行与主列表选中行**同背景、无竖条、常规字重**；两处竖条宽度目视一致 | `UI-M2`（人工半边）、`UI-M7` |
+
+**注（2026-12-11，地图 [#476](https://github.com/wt159/SoundBridge/issues/476) / 执行票 [#481](https://github.com/wt159/SoundBridge/issues/481)）**：步骤 29 为本图新增，判的是**两处同构**——[#466](https://github.com/wt159/SoundBridge/issues/466) 那一步判的是「当前行可见」，两件事不合并，否则失败归因不清。取证命令 `python scripts/ui.py shot --all`；浮层是独立顶层窗，须**先打开面板再截图**；面板会盖住主列表下半部分，故只能比较未被遮挡的播放行，必要时先把播放行滚出遮挡区。
 
 **注（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285)）**：步骤 21 为本图新增，是「切换中」呈现的人工观察项（自动判据已覆盖迟滞与撤回逻辑，本步骤只观察常态路径不闪烁）。慢盘路径（`SWITCHING` 实际出现）不在本机可验，属「待验证」，验证环境 = 真机网盘 / 机械盘（见 #290 的判据落点）。
 
@@ -1165,6 +1201,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注记（2026-12-10，地图 [#453](https://github.com/wt159/SoundBridge/issues/453) / 执行票 [#456](https://github.com/wt159/SoundBridge/issues/456)）**：上表新增 1 条 `L` 区 `UI-L10`（自动），并对两条既有判据**追加半边**（不新增条目、不新增锚点）：① `UI-L9` 在既有「第一行 = 原文、第二行 = 时长」之外**追加第三行 = 相对目录**的断言，前两行逐字不变；`trackDirectory` 为空时必须**仍是两行**。② `UI-M6` 由「共用槽口径」扩为「共用槽口径 **+ `toolTip` 逐字一致**」。在册总数 **96 → 97**，自动 **85 → 86**，半自动 8、人工 3 不变（合计行与标题计数保留时点原文）。落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）；**不新增锚点**（`toolTip` 走既有 `mListWidget` / `mPanelList`，`AppUiTests.cpp` 的 `kAnchors` 常量不变，§1.3 仍 34 个）。`UI-L10` 与 `UI-L9` 共用**快照注入**夹具（注入 `playlist` + `playlistDirectories`，**不落盘、不建目录树**）；相对化本身（剥根成功 / 根外回落绝对 / 空串）由 `listrow::relativeDirectory` 的**纯函数断言**覆盖，不为判据引入文件系统依赖。
 
+**注记（2026-12-11，地图 [#476](https://github.com/wt159/SoundBridge/issues/476) / 执行票 [#481](https://github.com/wt159/SoundBridge/issues/481)，裁决 [#478](https://github.com/wt159/SoundBridge/issues/478) / [#480](https://github.com/wt159/SoundBridge/issues/480)）**：本批**不新增判据**——`UI-M2` 等价改判、`UI-M6` 删「装饰」半句、`UI-M7` 整条反转并追加竖条像素半边、`UI-L4` / `UI-L5` 只改归属口径，四条均以 §7 更正八为准。在册总数 **101 不变**，自动 **89 不变**、半自动 9、人工 3 不变（合计行与标题计数保留时点原文）。**本条是计数注记里唯一一条「数字不变」的记录**，登记理由必须留在注记里：本图是**口径收敛**，不是能力扩张，没有一个新行为需要新判据；后续读者发现数字未变时**不得**据此认为漏改。判据落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、**不新增锚点**（§1.3 仍 34，`AppUiTests.cpp` 的 `kAnchors` 不变）。自动化实现在图外执行票，本条只登记口径。
+
 ### 9.7.3 环境与隔离
 
 1. **offscreen 插件必须随测试 exe 部署**。2026-11-22 实测：把 `platforms/qoffscreen.dll` 拷到 exe 同目录后，`SoundBridge.exe` 才能在 `QT_QPA_PLATFORM=offscreen` 下建窗并写出 `render state=` 日志；缺它时进程停在 `Could not find the Qt platform plugin "offscreen"` 的致命对话框上，不返回、不写日志，`timeout` 只能看到退出码 `124`。`windeployqt` 的默认部署不含 offscreen，必须显式拷。
@@ -1307,3 +1345,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-10（地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 执行票 [#462](https://github.com/wt159/SoundBridge/issues/462)，裁决 [#460](https://github.com/wt159/SoundBridge/issues/460) / [#461](https://github.com/wt159/SoundBridge/issues/461)）：歌词长行的截断与全文可及。§8.12 呈现与状态增两条注记（`Lines` 档的全文可及通道：`ElideRight` 截断的行悬停以浮层显示该行原文、未截断的行不弹、浮层不改行状态与布局；「不响应鼠标」读作「不接受点击 / 选中 / 滚动 / 键盘」、悬停提示不构成交互、控件不再声明 `WA_TransparentForMouseEvents`，而拖放按 `findDnDTarget` 的父链上溯仍由主窗口处理）；§8.12 判据段增注（区扩为 `UI-LYR1`–`UI-LYR9`、人工冒烟追加悬停一步、绘制与命中几何须共用同一份纯函数结果）；§9.3 步骤 28 增人工半边注记；§9.7.2 增 `UI-LYR8` / `UI-LYR9` 与计数注记（97 → 99，自动 86 → 87，半自动 8 → 9）。**零 SDK 改动**（`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段）、不新增锚点（§1.3 仍 34）、不新增 ctest 目标、不新建 ADR（可逆的注记收窄，且列表侧已有两次同构先例）。
 - 2026-12-10（地图 [#466](https://github.com/wt159/SoundBridge/issues/466) / 执行票 [#469](https://github.com/wt159/SoundBridge/issues/469)，裁决 [#467](https://github.com/wt159/SoundBridge/issues/467) / [#468](https://github.com/wt159/SoundBridge/issues/468)）：播放列表面板的当前行可见呈现与键盘语义。§8.6 增两条注记（①「无行背景」读作「**播放行**不用背景表达」，当前行由与主列表同一个 `kRowSelectedBg` 表达、面板仍无竖条、三态表与叠加态取值、三态映射只有一份实现、hover 统一由委托承担且 `#mPanelList::item:hover` 的 `background` 改 `transparent` 但规则保留、不构成视觉语言收敛；② 面板内方向键只用于定位删除目标、`Enter` 无动作，焦点给列表是为 `§8.9` 的 `Delete` 连删服务）；§9.3 面板目视冒烟追加一步（方向键移动光标应见底色变化、随后 `Delete` 删掉的正是该行）；§9.7.2 增 `UI-M7` / `UI-M8` 与计数注记（99 → 101，自动 87 → 89；不断言像素，理由为 offscreen 下 `viewport()->grab()` 取不到 QSS 背景）。**零 SDK 改动**（`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段）、不新增锚点（§1.3 仍 34）、不新增 ctest 目标、不新建 ADR。
 - 2026-12-11（收口审计，[#474](https://github.com/wt159/SoundBridge/issues/474)）：常量值的单一来源。§7 增更正七（本节首行「本文不写像素与色值」收窄为「**判据**不以字面色值 / 像素为通过条件」，描述性段落与映射表判据可引用实现常量）。代码侧消除两处重复副本：① `#mListWidget` 的 `font-size` 原文在 `style.qss` 与 `mainwindow.cpp` 各写一份且取值不同（`15px` 胜出、`gridSize` 按 16 px 量测），删除 qss 副本，生效字号回到代码与 §3.7 的 16 px；② 强调色相在 C++ 侧原有两份字面量（`kSelectedBg` / `kPlayingBar` 与面板前景），改为唯一来源 `listrow::kAccent` 派生，并把 `MainWindow::kRow*` 由值拷贝改为引用绑定——派生值属动态初始化，值拷贝会踩跨 TU 初始化顺序（实测播放竖条消失，`UI-V4` 稳定红，改引用后复绿）。判据数量与分级不变（真源见 §9.7.2 计数注记）、锚点 34、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；既有行一字未改，不新增用例。
+- 2026-12-11（地图 [#476](https://github.com/wt159/SoundBridge/issues/476) / 执行票 [#481](https://github.com/wt159/SoundBridge/issues/481)，裁决 [#478](https://github.com/wt159/SoundBridge/issues/478) / [#480](https://github.com/wt159/SoundBridge/issues/480)）：两套列表视觉语言的收敛。§3.2 增注记（三态通道适用范围扩到 `#mListWidget` 与 `#mPanelList` 两处、竖条归 `rowVisual` 且宽度提为 `kBarWidth` 逻辑像素、叠加态逐字同构、hover 同值、不引入焦点态、「同视觉不同语义」的三条边界）；§7 增更正八（`UI-M2` / `UI-M6` / `UI-M7` 的判定口径改判、`UI-L4` / `UI-L5` 的归属纠正、计数 101 不变、三条已知弱判据）；§8.6 增注记（面板外观改为「背景 + 3 px 竖条 + 加粗」、前景退出状态通道、作废 [#466](https://github.com/wt159/SoundBridge/issues/466) 注记第 1 条与第 6 条的「无竖条」表述、登记刻意不统一的密度参数、记录代码时点）；§9.3 增步骤 29（两处同构的目视对比）；§9.7.2 增计数注记（101 不变，等量替换）。**零代码**——`app/` 与 `sdk/` diff 归零，实现走图外执行票；不新建 ADR（适用范围扩张，不构成新的架构取舍）；`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、锚点 34、ctest 15 目标均不变。
