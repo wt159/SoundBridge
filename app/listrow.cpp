@@ -98,6 +98,15 @@ QRect gutterRect(const QRect &rowRect, int gutter, int padding)
     return QRect(left, rowRect.top(), qMax(0, right - left + 1), rowRect.height());
 }
 
+QString elidedName(const QFontMetrics &metrics, const QString &name, int width)
+{
+    /* 全仓唯一的省略点：`paint()` 与 `UI-L8` 都调这里，两处不可能给出不同的串。
+       `ElideMiddle` 而非 `ElideRight`：尾部预算 ≈ `(width − adv("…")) / 2`，与名称
+       总长无关，故格式段在任意长度下都可读（§3.1 注第 3 条）；`ElideRight` 恰好把
+       格式段所在的尾部先吃掉，这正是本图要修的那件事。 */
+    return metrics.elidedText(name, Qt::ElideMiddle, width);
+}
+
 /* 强调色相的 C++ 唯一字面量（规格 §3.2 注记 / §8.6 注记）：选中底与播放竖条
    都由它派生。注意派生值因此是**动态初始化**——`MainWindow::kRow*`
    必须是引用绑定而不是值拷贝，否则会踩跨 TU 的初始化顺序（2026-12-11 实测）。 */
@@ -177,7 +186,7 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
     painter->setFont(opt.font);
     painter->setPen(textColor);
     painter->drawText(nameArea, Qt::AlignLeft | Qt::AlignVCenter,
-                      metrics.elidedText(name, Qt::ElideRight, nameArea.width()));
+                      elidedName(metrics, name, nameArea.width()));
 
     /* 槽用次色：只降不透明度，不改色相 —— 不构成第二个行状态通道。 */
     QColor dim = textColor;

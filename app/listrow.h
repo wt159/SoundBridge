@@ -52,6 +52,17 @@ int gutterWidth(const QFontMetrics &metrics, int padding);
 QRect nameRect(const QRect &rowRect, int gutter, int padding);
 QRect gutterRect(const QRect &rowRect, int gutter, int padding);
 
+/* 行内名称的**唯一**省略点（规格 §3.1 注第 7 条 / §3.7 注）：`paint()` 与判据
+   共用，`app/` 内除 `lyricsview.cpp`（歌词口径，§8.12 另属契约）之外，列表行的
+   `QFontMetrics::elidedText` 只允许在此调用一次。
+   截断方式为 `Qt::ElideMiddle`——尾部预算 ≈ `(width − adv("…")) / 2`，只由行宽与
+   省略号宽度决定，**与名称总长无关**，故格式段（`name` 最后一个 `.` 之后那一段）
+   在任意名称长度下都可读；`Qt::ElideRight` 会把格式段吃掉。
+   退化：`width < adv("…")` 时返回空串（连省略号都没有）——生产不可达，两个锁宽点
+   见 §3.1 注第 5 条。视图级 `setTextElideMode` 不得再写：委托先 `opt.text.clear()`
+   再进 `CE_ItemViewItem`，视图那一路对文本不生效（声明值 ≠ 生效值，#474 形态）。 */
+QString elidedName(const QFontMetrics &metrics, const QString &name, int width);
+
 /* 行装饰（§3.2 三态通道）：主列表与面板都转调 rowVisual() 取值，形状相同。 */
 struct RowVisual {
     bool paintBackground = false;
@@ -102,6 +113,10 @@ public:
     {
         return m_visual ? m_visual(hovered, selected, playing) : RowVisual();
     }
+
+    /* 行内边距（只读访问器，供判据按**生产内边距**算名称区，§9.7.2 的 `UI-L8`
+       注记）。判据若在用例里再写一次 8 / 6，就会变成同一常量的第二副本。 */
+    int padding() const { return m_padding; }
 
 private:
     VisualFn m_visual;
