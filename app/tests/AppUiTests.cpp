@@ -312,6 +312,7 @@ private slots:
     void l8_duration_slot_format_and_layout();
     void l9_duration_snapshot_drives_slot_and_tooltip();
     void l10_same_name_rows_differ_by_tooltip_directory();
+    void l11_panel_scrollbar_narrower_than_main();
 
     // ---- T 区（传输，7 条）----
     void t1_play_click_sends_playpause();
@@ -1104,6 +1105,67 @@ void AppUiTests::l10_same_name_rows_differ_by_tooltip_directory()
     QCOMPARE(listrow::relativeDirectory(QString(), g_musicDir), QString());
     QCOMPARE(listrow::composeToolTip("x.mp3", 0, QString()), QString("x.mp3\n--:--"));
     QCOMPARE(listrow::composeToolTip("x.mp3", 0, "A/"), QString("x.mp3\n--:--\nA/"));
+}
+
+void AppUiTests::l11_panel_scrollbar_narrower_than_main()
+{
+    /* 口径（§8.6 的 [#476](https://github.com/wt159/SoundBridge/issues/476) 注记第 4 条 /
+       §7 更正九第 6–7 条 / 执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)）：
+       判的是两处**生产控件之间**的相对关系——面板滚动条比主列表窄，这就是 §8.6 登记的
+       「有意密度差异」。不判 `6` / `8` 这两个字面值：滚动条宽度是样式偏好不是契约
+       （§7 更正九第 3 条），钉死字面值会让「密度调一次、判据改一次」成为常态。 */
+
+    /* **样式表必须包住构造**，不能只包住断言。本套件默认不装 `style.qss`
+       （见 `StyleSheetScope` 的注释）；而运行期**重新** `setStyleSheet` 会对既有控件
+       重新 polish，把「构造时有没有父」这个缺陷一起抹平——#492 的探针 E 阶段实测：
+       有父构造的面板在重装样式表后也变成 6 px。作用域若只包断言，缺陷态 `17 vs 8`
+       会变成 `6 vs 8` 而恒绿，这条判据就白写了。 */
+    StyleSheetScope styled(qssText());
+    /* 顺序断言（不是注释）：样式表必须在窗口**构造之前**已装载。作用域一旦下移到
+       断言处，运行期重装样式表会重新 polish 并把缺陷抹平——那时这条判据恒绿。
+       用一条断言钉住作用域位置，改法一错就红，而不是悄悄失效。 */
+    QVERIFY2(!qApp->styleSheet().isEmpty(),
+             "style sheet must already be loaded before the window is constructed");
+
+    FakeCommandPort fake;
+    QStringList rows;
+    for (int i = 0; i < 40; ++i) {
+        rows.append(QString("Track %1").arg(i, 3, 10, QLatin1Char('0')));
+    }
+    fake.state.playlist          = rows;
+    fake.state.currentTrackIndex = 0;
+
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+    QTest::qWait(30);
+
+    QListWidget *const mainList  = w->findChild<QListWidget *>("mListWidget");
+    QListWidget *const panelList = w->findChild<QListWidget *>("mPanelList");
+    QVERIFY(mainList != nullptr);
+    QVERIFY2(panelList != nullptr && panelList->isVisible(),
+             "playlist panel must be open: the criterion compares two live scrollbars");
+
+    QScrollBar *const mainSb  = mainList->verticalScrollBar();
+    QScrollBar *const panelSb = panelList->verticalScrollBar();
+    /* 两条都得真的在滚：都压着 40 行，滚动条不可见时它的宽度不是生产取值。 */
+    QVERIFY2(mainSb->isVisible() && panelSb->isVisible(),
+             qPrintable(QString("both lists must scroll (main %1 / panel %2)")
+                            .arg(mainSb->isVisible())
+                            .arg(panelSb->isVisible())));
+
+    /* 关系式对字体、DPI 与密度微调都不敏感，只在「面板不再比主列表窄」时红——
+       即面板的 qss 规则没匹配上、退回原生 extent。 */
+    QVERIFY2(panelSb->width() < mainSb->width(),
+             qPrintable(QString("panel scrollbar %1 px must stay narrower than the main list's "
+                                "%2 px (§8.6 registered density difference). A wider panel bar "
+                                "means the qss rule never applied — check the construct order "
+                                "contract, §7 更正九第 6 条")
+                            .arg(panelSb->width())
+                            .arg(mainSb->width())));
 }
 
 // ============ T 区 ============

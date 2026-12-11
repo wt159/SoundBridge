@@ -611,6 +611,8 @@
 3. **滚动条宽度是样式偏好、不是契约**：任何判据不得以 `QScrollBar { width }` 的取值、也不得以「面板比主列表窄」为前提——修一次滚动条就要改一次判据，正是 [#474](https://github.com/wt159/SoundBridge/issues/474) 的复发形态。
 4. **`UI-V2` 的滚动条半边不变**：它判「有没有滚动条」，不判宽度，故本条不下调也不上调该判据。
 5. **不在本条修**：改「面板改无父构造」是独立的图外执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)，落地后上面第 1 条的 17 会变 6。本条**不把 17 写成将来值**，第 1 条只作时点记录。
+6. **构造顺序契约（[#493](https://github.com/wt159/SoundBridge/issues/493) 落地，2026-12-12）**：列表控件一律**无父构造** → `setObjectName` → 交给布局，即「`objectName` 必须在**首次 polish 之前**就位」。面板按此改为 `new QListWidget()`（原 `new QListWidget(this)`），第 1 条的 17 变 **6**，于是 §8.6 的 [#476](https://github.com/wt159/SoundBridge/issues/476) 注记第 4 条「8 vs 6 px」**重新为真**；面板行宽 271 → 282（名称区 218 → 229，§3.1 注第 5 条的锁宽承诺不变）。qss 一字未改。
+7. **第 3 条的边界与 `UI-L11`**：第 3 条禁止的是「以滚动条宽度为**前提**推导行宽」与把字面值写成通过条件；它**不**禁止把两处控件之间的**相对关系**作断言对象。`UI-L11` 的 `0 < panelSbW < mainSbW` 编码的是 §8.6 登记的有意密度差异，对字体、DPI 与密度微调都不敏感（改 6 → 5 仍绿，只有面板不再比主列表窄才红）。该判据的 `StyleSheetScope` **必须包住窗口构造**：运行期重新 `setStyleSheet` 会重新 polish 并抹平构造顺序缺陷，只包断言则判据恒绿；这条位置要求由判据内的状态断言（构造前 `qApp->styleSheet()` 非空）守护，不靠注释。
 
 ## 8. 占位控件与转正控件
 
@@ -734,6 +736,8 @@
 1. **面板行宽不是常量**：本节「尺寸」与 `PopupPanel` 的 `m_preferredWidth = 300` 给的是**控件宽**；行宽取 `viewport()->width()`（§7 更正九第 2 条），滚动条出现与否由其自身决定，不参与任何闭式推导。
 2. **「槽宽按面板行宽重新量测」仍成立**：量测输入的「面板行宽」即 `viewport()->width()`，与主列表同一算法、不同输入值；本节 [#442](https://github.com/wt159/SoundBridge/issues/442) 注末句「不锁定与主列表相同的像素值」不变。
 3. **格式可读性在面板同样成立**：面板行宽更窄（时点值 218 px，主列表 236 px），§3.1 的行为式不变量在面板**独立成立**，不靠「主列表够宽」外推；两处同构的判法见 §3.1 注第 7 条。
+
+**注（2026-12-12，执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)：滚动条宽度复位）**：上条第 1 条的「面板行宽不是常量」仍然成立，但**取值变了**——面板列表改无父构造后（§7 更正九第 6 条），qss 的 `6px` 真正生效，滚动条从原生 17 → **6**，因此面板行宽 271 → **282**、名称区 218 → **229**（主列表不变：8 px / 236）。于是 [#476](https://github.com/wt159/SoundBridge/issues/476) 注记第 4 条登记的「滚动条 8 vs 6 px」**重新为真**，该条不必再挂更正。上条第 3 条的具体数值按本条更新，**口径不变**（行宽仍取 `viewport()->width()`，不参与任何闭式推导）。
 
 ### 8.7 浮层底座
 
@@ -1190,6 +1194,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | L | `UI-L8` | 自动 | 纯函数：`formatListDuration(0) == "--:--"`、`(1000) == "00:01"`、`(215000) == "03:35"`、`(3600000) == "60:00"`（与 `formatTime` 同口径）；行布局纯函数在 310 px 下给出名称区与槽区**不重叠**、槽右边界 ≤ 行右边界、且槽宽与传入时长无关 |
 | L | `UI-L9` | 自动 | 注入 `playlist` + `playlistDurationsMs`（含 `0`、短于 `playlist`、为空三种）→ 行**文本**仍等于 `name` 原样（`UI-L1` 不受影响）、`toolTip` 第一行 = 原文且第二行为 `mm:ss` 或 `--:--`、快照缺项按 `0` 处理且不越界、不抛异常 |
 | L | `UI-L10` | 自动 | 同名不同目录两条（`A/same.mp3`、`B/same.mp3`）→ 相邻两行**条目文本相同**、`toolTip` **第三行不同**；目录为空的两条 → `toolTip` 为两行且不含空行（§3.1 注记第 1/3 条；与 `UI-L9` 共用同一注入夹具，差异只在目录快照） |
+| L | `UI-L11` | 自动 | 两处列表都压满到出滚动条（40 行）→ `0 < panelSbW < mainSbW`：面板滚动条**比主列表窄**（§8.6 登记的有意密度差异）。只判关系、不判字面像素；`StyleSheetScope` 包住窗口构造，且构造前断言 `qApp->styleSheet()` 非空（样式表晚于构造装载会让判据恒绿，§7 更正九第 6–7 条） |
 | T | `UI-T1`–`UI-T5`、`UI-T7` | 自动 | 点击控件 → fake 口调用序列与次数；`UI-T5` 断言 tooltip 文案循环；`UI-T7` 断言 `setAutoSkipOnError` 全程只被调用一次 |
 | T | `UI-T6` | 自动 | 临时 `QSettings` ini + 销毁重建 `MainWindow`，断言模式与勾选恢复 |
 | E | `UI-E1`、`UI-E3`、`UI-E5`、`UI-E7` | 自动 | 调 `handlePlayerError(...)` 的 `autoSkip=true` 分支 / 注入带错误 subtitle 的状态 → 断言 ` - SKIPPED`、` AT 00:03`、`N FILES CANNOT BE PLAYED` 形态，且未创建任何顶层窗口 |
@@ -1265,6 +1270,15 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 4. **追加一条断言**：对 `music/` 的 21 条现役素材与 12 个已注册扩展名（`.wav` `.aac` `.mp3` `.flac` `.m4a` `.ogg` `.aiff` `.asf` `.ape` `.mkv` `.wma` `.m3u8`），行内可见串的**尾部包含格式段**（§3.1 注第 1 条）。断言的是**返回值**，不是截图采样。12 个扩展名的样本须**长到足以触发省略**，且用例须同时断言「该样本确实被省略」——否则整条 fit 时断言恒真，等于没测。
 5. **不测的东西**：不判「不存在第二份实现」（不可判定，见 §3.1 注第 7 条）、不判退化两态（生产不可达，见 §3.1 注第 5 条）、不判两处可见串逐字相同（行宽与字号不同，本就不可达）。
 6. **落点**：既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、**不新增锚点**（§1.3 仍 34，`kAnchors` 不变）。实现走图外执行票，本条只登记口径。
+
+**注记（2026-12-12，执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)；来自地图 [#487](https://github.com/wt159/SoundBridge/issues/487) 的裁决 [#492](https://github.com/wt159/SoundBridge/issues/492)）**：上表新增 1 条 `L` 区 `UI-L11`（自动）。在册总数 **101 → 102**，自动 **89 → 90**，半自动 9、人工 3 不变（合计行与标题计数保留时点原文）。判据落在既有 `sdk_app_ui_tests`，**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、**不新增锚点**（§1.3 仍 34，`kAnchors` 不变）。
+
+`UI-L11` 的口径按 §7 更正九第 6–7 条执行：
+
+1. **断言对象是两处生产控件之间的关系**：`0 < panelSbW < mainSbW`，编码 §8.6 登记的「面板更窄」。不写 `== 6` / `== 8`，也不由它推导行宽（§7 更正九第 2–3 条）。
+2. **前置条件**：两处列表都压满到出滚动条（40 行），否则滚动条不可见时 `width()` 不是生产取值——用例对两处都断言 `isVisible()`。
+3. **顺序要求**：`StyleSheetScope` 必须包住窗口**构造**，且构造前断言 `qApp->styleSheet()` 非空。运行期重新 `setStyleSheet` 会对既有控件重新 polish，把构造顺序的缺陷一起抹平（缺陷态下也绿），故作用域位置本身由断言守护（§7 更正九第 7 条）。
+4. **承重性验证（变异）**：① 面板改回有父构造 → `UI-L11` 红（面板 14 px > 主列表 8 px，offscreen 下的原生 extent）；② 作用域下移到断言处 → 红在顺序断言上。两条一起证明「关系式」与「作用域位置」都是承重件。
 
 ### 9.7.3 环境与隔离
 
@@ -1412,3 +1426,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-11（执行票 [#483](https://github.com/wt159/SoundBridge/issues/483) / PR [#484](https://github.com/wt159/SoundBridge/pull/484)，`e62d148e7`）：地图 [#476](https://github.com/wt159/SoundBridge/issues/476) 的实现落地。`listrow` 增 `kBarWidth = 3`（竖条宽度唯一字面量）、`rowVisual` 返回三项全部（背景 / 竖条 / 字重）；`MainWindow::listRowStyle` 改逐项复制共享映射，`ListRowStyle` 补 `bar` 字段、委托不再把竖条色贴回去；`PlaylistPopup::updateCurrentIndex` 删 `setFont` / `setForeground`、改 `setData(kRolePlaying)`。判据按更正八改写：`UI-M2`（三层断言 + 两条否证）、`UI-M6`（删装饰半句）、`UI-M7`（反转，8 组逐项全等）；`UI-M4` 与删除态的探针由 item 级字体改读角色位（**观察通道替换，判定口径不变**，不入更正九）。**实现本身零规格改动**，本条只补追溯标注（§8.6 落地更新 + 本行）；判据在册 101、锚点 34、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；三条已知弱判据（竖条宽度 / 第三装饰 / 双源同值）沿更正八第 6 条保留。
 - 2026-12-11（地图 [#487](https://github.com/wt159/SoundBridge/issues/487)，裁决 [#489](https://github.com/wt159/SoundBridge/issues/489) / [#490](https://github.com/wt159/SoundBridge/issues/490) / [#492](https://github.com/wt159/SoundBridge/issues/492)）：列表行内格式的可读性。§3.1 增两条注记（① 把 [#430](https://github.com/wt159/SoundBridge/issues/430) 注「格式已在第一行原文里」的**结论**升为**行为式不变量**——两处生产行宽下行内可见串的尾部包含格式段；禁止写像素阈值（闭式经实测缺口 24–52 px 已证伪）；与名称总长无关；成立范围显式有界；退化两态登记为生产不可达并给出两处锁宽点；兜底 = `toolTip` 首行原文；两处同构的判法为「单一纯函数 + 单一委托」，且不以判据证明「无第二份实现」。② `#427` 四项未取项的终态表：时长 / 目录 / 两套视觉语言三项已结清，格式一项本图关闭；检索排序等从未被取、仍属 §10 界外）；§3.7 增注（截断方式改 `Qt::ElideMiddle` 且方法由委托单点决定、视图级 `setTextElideMode` 属「声明值 ≠ 生效值」此后不得再写、行宽一律读 `viewport()->width()`、竖条不占名称区）；§7 增更正九（`#476` 注第 4 条的「滚动条 8 vs 6 px」是假值，时点值 8 / 17；行宽真源 = `viewport()->width()`；滚动条宽度是样式偏好不是契约）；§8.6 增注（面板行宽真源、槽宽量测输入、格式不变量在面板独立成立）；§9.3 增步骤 30（人工：行尾格式段不悬停可辨 + 最小窗口 + 面板）；§9.7.2 增计数注记（**101 不变**，等量替换 `UI-L8`：行宽改 `viewport()->width()`、字体改 `list->font()`、内边距与省略口径取生产实现、追加「尾部包含格式段」一条）。研究快照 [`docs/research/list-format-visibility-facts.md`](../docs/research/list-format-visibility-facts.md) 随本批归档进 master（[#442](https://github.com/wt159/SoundBridge/issues/442) 先例）。**零代码、零 SDK 改动**：`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段不变，不新增 ctest 目标、不新增锚点（§1.3 仍 34）。实施走图外执行票（切 `ElideMiddle` + 删两处视图级声明 + 两个接缝 + 改写 `UI-L8`）；滚动条宽度本身另走 [#493](https://github.com/wt159/SoundBridge/issues/493)。不新建 ADR（一行实现改动、可逆，权衡已定量）。
 - 2026-12-11（执行票 [#495](https://github.com/wt159/SoundBridge/issues/495)）：上条的实现落地。`listrow::elidedName` 成为列表行唯一的省略点（`paint()` 与判据共用），截断方式切 `Qt::ElideMiddle`；删除 `mainwindow.cpp` / `popuppanel.cpp` 两处视图级 `setTextElideMode`（委托先 `opt.text.clear()` 再进 `CE_ItemViewItem`，视图那一路对文本不生效）；`RowDelegate::padding()` 暴露生产内边距；`UI-L8` 等量改写（行宽取 `viewport()->width()`、字体取 `list->font()`、内边距与省略口径取生产实现、追加「行内可见串尾部包含格式段」两条样本批，扩展名批同时断言「确实被省略」）；`AppUiTests` 增 `sdk/cosmos` 编译期 include 以便扩展名样本查 `ExtractorFactory::registeredExtensions()`（不另立第二套白名单，§8.10）。规格侧两处**纯新增**注记：§3.1 注第 7 点后的 grep 表达式收窄（今日实测 `elidedText` 3 处：`listrow.cpp` 1 + `lyricsview.cpp` 2，后者属 §8.12 另一份契约且本票不动），§9.3 步骤 30 的样本更正（`.amr` 未注册、不入列表，改为两首可入列变体 + `十七岁-陶喆.96.wma`）。四条变异各红一次（`ElideRight` → 素材格式段丢失；行宽写死 288 → 288 ≠ 308；字体取 `QApplication::font()` → 17 ≠ 16；内边距写死 8 → 8 ≠ 6）。判据在册 101（自动 89 / 半自动 9 / 人工 3）、锚点 34、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；现役素材在两种行宽下仍全部 fit，故 `UI-V2` / `UI-V4` 基线不重拍。
+- 2026-12-12（执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)，来自地图 [#487](https://github.com/wt159/SoundBridge/issues/487) 的裁决 [#492](https://github.com/wt159/SoundBridge/issues/492)）：面板滚动条宽度的构造顺序缺陷。§7 增更正九第 6–7 条（① 构造顺序契约：列表一律无父构造、`objectName` 在首次 polish 之前就位；面板按此修正后滚动条 17 → 6，§8.6 [#476] 注记第 4 条的「8 vs 6 px」重新为真，面板行宽 271 → 282、名称区 218 → 229。② 更正九第 3 条的边界：该条禁止以滚动条宽度**为前提**推导行宽与钉字面值，不禁止把两处控件的相对关系作断言对象；`UI-L11` 的样式表作用域必须包住窗口构造，位置由状态断言守护）；§8.6 增注（上条第 3 条的数值按新取值更新，口径不变）；§9.7.2 增 `UI-L11` 与计数注记（**101 → 102**，自动 **89 → 90**，半自动 9 / 人工 3 不变）。代码侧：`popuppanel.cpp` 的 `new QListWidget(this)` 改为 `new QListWidget()`（无父构造 + `setObjectName` + 交给布局），qss 一字未改；两轮变异各红一次（面板改回有父构造 → 关系断言红，面板 14 px > 主列表 8 px；作用域下移到断言处 → 顺序断言红）。**不改 SDK、不改 ABI**：`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段不变；不新增 ctest 目标、不新增锚点（§1.3 仍 34）。不新建 ADR（一行构造改动、可逆、权衡已定量）。
