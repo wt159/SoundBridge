@@ -89,6 +89,11 @@ set(APP_UI_TEST_SOURCES
 
 add_executable(AppUiTests ${APP_UI_TEST_SOURCES})
 target_include_directories(AppUiTests PRIVATE ${SDK_DIR}/test/fixtures)
+# 与 app_core 同配方：`ExtractorFactory.h` 经 Extractor 的 PUBLIC include 可见，但它
+# 拖进来的 `NonCopyable.hpp` 只有 sdk 目录级的 cosmos 里才有。`UI-L8` 的扩展名样本
+# 直接查注册表快照（§8.10「不留第二套白名单」），故测试宿主也需要这条——仅编译期可见，
+# app_core 的 PRIVATE 不会向下传递。
+target_include_directories(AppUiTests PRIVATE ${SDK_DIR}/cosmos)
 target_compile_definitions(AppUiTests PRIVATE
     SB_APP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(AppUiTests Qt5::Widgets Qt5::Test sdk app_core)

@@ -214,7 +214,9 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     m_list->setUniformItemSizes(true);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_list->setTextElideMode(Qt::ElideRight);
+    /* 不设 `setTextElideMode`：截断的唯一真源是委托的 `listrow::elidedName`
+       （§3.1 注第 7 条 / §3.7 注）。视图这一路对文本不生效，见 mainwindow.cpp
+       同处注释与 #474 的「声明值 ≠ 生效值」形态。 */
     /* 与主列表共用同一绘制单元与同一三态映射（§8.6 注记 / §7 更正八）：
        映射只有一份实现（`listrow::rowVisual`），面板**直接**转调它。
        两处装饰逐项同构——播放行都有背景 + 竖条 + 加粗，面板不再另立「青色前景」

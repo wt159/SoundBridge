@@ -352,7 +352,10 @@ void MainWindow::musicLayout()
         mListWidget->setFont(listFont);
         mListWidget->setSpacing(0);
         mListWidget->setUniformItemSizes(true);
-        mListWidget->setTextElideMode(Qt::ElideRight);
+        /* 不设 `setTextElideMode`：截断的唯一真源是委托的 `listrow::elidedName`
+           （§3.1 注第 7 条 / §3.7 注）。委托先 `opt.text.clear()` 再进
+           `CE_ItemViewItem`，所以视图这一路对文本不生效——写在这里只会成为
+           第三处「声明值 ≠ 生效值」（#474 形态）。 */
         const int rowHeight = QFontMetrics(listFont).height() + 10;
         mListWidget->setGridSize(QSize(0, rowHeight));
         /* 列表外观全部归 style.qss（规格 §7 更正五第 3 条）：运行期 setStyleSheet

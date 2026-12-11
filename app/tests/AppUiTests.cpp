@@ -22,6 +22,8 @@
 #include "runtimeshape.h"
 #include "TestProcess.hpp"
 
+#include "ExtractorFactory.h"
+
 #include "soundbridge/logging.h"
 
 #include <QtTest>
@@ -924,20 +926,102 @@ void AppUiTests::l8_duration_slot_format_and_layout()
     QCOMPARE(listrow::formatListDuration(215000), QString("03:35"));
     QCOMPARE(listrow::formatListDuration(3600000), QString("60:00"));
 
-    /* 布局（§3.7）：槽宽按字体量测、与时长无关；名称区不侵入槽区。 */
-    const QFontMetrics metrics(QApplication::font());
-    const int gutter         = listrow::gutterWidth(metrics, 8);
-    QVERIFY(gutter > metrics.horizontalAdvance(QStringLiteral("--:--")));
-    QCOMPARE(listrow::gutterWidth(metrics, 8), gutter);
+    /* 布局与「行内格式段可读」（§3.7 / §3.1 注第 1 条 / §9.7.2 的 `UI-L8` 注记）。
+       判据必须绑**生产字体 × 生产行宽 × 生产内边距**：旧版本用
+       `QApplication::font()`（9 pt 默认）加写死 288，两者都不是生产值，
+       于是它测的是「用例自己造的那条行」，这类回归它测不到。 */
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
 
-    const QRect row(0, 0, 288, 30);
-    const QRect nameArea = listrow::nameRect(row, gutter, 8);
-    const QRect slotArea = listrow::gutterRect(row, gutter, 8);
-    QVERIFY(nameArea.width() > 0 && slotArea.width() > 0);
-    QCOMPARE(slotArea.right(), row.right() - 8);
-    QVERIFY(nameArea.right() < slotArea.left());
-    /* 名称区宽度只由「行宽 − 槽宽 − 内边距」决定，不含数据项。 */
-    QCOMPARE(nameArea.width(), row.width() - gutter - 8);
+    fake.state.playlist          = (QStringList() << "A" << "B");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    QListWidget *const mainList  = w->findChild<QListWidget *>("mListWidget");
+    QListWidget *const panelList = w->findChild<QListWidget *>("mPanelList");
+    QVERIFY(mainList != nullptr);
+    QVERIFY(panelList != nullptr && panelList->isVisible());
+
+    /* 样本批一：`music/` 的现役素材（`TrackInfo.name` = 基名 + 最后一个扩展名）。 */
+    const QDir mediaDir(QCoreApplication::applicationDirPath() + "/../../music");
+    QVERIFY2(mediaDir.exists(), qPrintable("regression media dir missing: " + mediaDir.path()));
+    const QStringList mediaFiles = mediaDir.entryList(QDir::Files, QDir::Name);
+    QCOMPARE(mediaFiles.size(), 21);
+
+    /* 样本批二：已注册扩展名。清单**不在此另写一份**（§8.10「不留第二套白名单」），
+       取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 12——注册表增减时这条会红，
+       须按 §3.1 注第 4 条重估不变量（这是**特性**，不是维护负担）。 */
+    const std::vector<std::string> registered = ExtractorFactory::registeredExtensions();
+    QCOMPARE(static_cast<int>(registered.size()), 12);
+
+    /* 基名必须长到**一定**触发省略：整条 fit 时不进入省略路径，「尾部包含格式段」
+       会退化成恒真（§3.1 注第 1 条；研究快照实测 `music.wav` 最小保全宽 78 px
+       小于闭式 81 px，正是这一形态）。故下面对每个扩展名都先断言「确实被省略」。 */
+    const QString longBase = QString(160, QChar('W'));
+
+    /* 两处各自成立，**不**比较可见串逐字相同（行宽 236 / 218、字号 16 / 13 本就不同，
+       逐字相同不可达，§3.1 注第 7 条）。 */
+    const QList<QListWidget *> sides = QList<QListWidget *>() << mainList << panelList;
+    for (QListWidget *list : sides) {
+        const QString tag = QString("[%1] ").arg(list->objectName());
+        const listrow::RowDelegate *delegate
+            = dynamic_cast<const listrow::RowDelegate *>(list->itemDelegate());
+        QVERIFY2(delegate != nullptr, qPrintable(tag + "list must use the shared row delegate"));
+
+        /* 下面三条「自取即断言」是本用例四条变异的抓手：把行宽换成常量、把内边距
+           写死 8、把字体换成 `QApplication::font()`，任一发生都会在这里红。 */
+        const QFontMetrics metrics(list->font()); // 生产字体，不是 qApp 默认值
+        const int padding = delegate->padding();  // 生产内边距，不在用例里写 8 / 6
+        const int rowW    = list->viewport()->width(); // 生产行宽，不写 310 / 288
+        QCOMPARE(metrics.height(), QFontMetrics(list->font()).height());
+        QCOMPARE(padding, delegate->padding());
+        QCOMPARE(rowW, list->viewport()->width());
+
+        const int gutter = listrow::gutterWidth(metrics, padding);
+        const QRect rowRect(0, 0, rowW, 30); // 行高不参与宽度计算，取任意正值
+        const QRect nameArea = listrow::nameRect(rowRect, gutter, padding);
+        const QRect slotArea = listrow::gutterRect(rowRect, gutter, padding);
+        const int nameW      = nameArea.width();
+        QVERIFY2(nameW > 0 && slotArea.width() > 0,
+                 qPrintable(tag + "name and slot areas must both have positive width"));
+        /* 名称区宽度只由「行宽 − 槽宽 − 内边距」决定，不含数据项（§3.7 分区）。 */
+        QCOMPARE(nameW, rowW - padding - gutter);
+        /* 三件原样保留的布局事实（§9.7.2 `UI-L8` 行原文）：槽宽按字体量测且大于占位
+           `--:--`；槽右边界按内边距对齐行右边界；两区不重叠。 */
+        QVERIFY(gutter > metrics.horizontalAdvance(QStringLiteral("--:--")));
+        QCOMPARE(listrow::gutterWidth(metrics, padding), gutter);
+        QCOMPARE(slotArea.right(), rowRect.right() - padding);
+        QVERIFY(nameArea.right() < slotArea.left());
+
+        /* 批一：现役素材不要求被省略（今天最紧一条余 8 px），只要求格式段可见。 */
+        for (const QString &fileName : mediaFiles) {
+            const QFileInfo info(fileName);
+            const QString format = info.suffix();
+            const QString name   = info.completeBaseName() + "." + format;
+            const QString shown  = listrow::elidedName(metrics, name, nameW);
+            QVERIFY2(shown.endsWith("." + format),
+                     qPrintable(tag + "format segment lost for media '" + name + "' → '" + shown
+                                + "'"));
+        }
+
+        /* 批二：每个已注册扩展名配超长基名 ⇒ 必然省略，且尾部仍保住格式段。 */
+        for (const std::string &extension : registered) {
+            const QString format = QString::fromStdString(extension);
+            QVERIFY2(format.startsWith('.') && format.size() > 1,
+                     qPrintable(tag + "unexpected registry entry '" + format + "'"));
+            const QString name  = longBase + format;
+            const QString shown = listrow::elidedName(metrics, name, nameW);
+            QVERIFY2(shown.size() < name.size(),
+                     qPrintable(tag + "sample must actually be elided for '" + format
+                                + "' (otherwise the tail assertion is vacuous)"));
+            QVERIFY2(shown.endsWith(format),
+                     qPrintable(tag + "format segment lost for '" + name + "' → '" + shown + "'"));
+        }
+    }
 }
 
 void AppUiTests::l9_duration_snapshot_drives_slot_and_tooltip()
