@@ -1121,6 +1121,11 @@ void AppUiTests::l11_panel_scrollbar_narrower_than_main()
        有父构造的面板在重装样式表后也变成 6 px。作用域若只包断言，缺陷态 `17 vs 8`
        会变成 `6 vs 8` 而恒绿，这条判据就白写了。 */
     StyleSheetScope styled(qssText());
+    /* 顺序断言（不是注释）：样式表必须在窗口**构造之前**已装载。作用域一旦下移到
+       断言处，运行期重装样式表会重新 polish 并把缺陷抹平——那时这条判据恒绿。
+       用一条断言钉住作用域位置，改法一错就红，而不是悄悄失效。 */
+    QVERIFY2(!qApp->styleSheet().isEmpty(),
+             "style sheet must already be loaded before the window is constructed");
 
     FakeCommandPort fake;
     QStringList rows;
