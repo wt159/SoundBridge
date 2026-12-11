@@ -1110,7 +1110,7 @@ void AppUiTests::l10_same_name_rows_differ_by_tooltip_directory()
 void AppUiTests::l11_panel_scrollbar_narrower_than_main()
 {
     /* 口径（§8.6 的 [#476](https://github.com/wt159/SoundBridge/issues/476) 注记第 4 条 /
-       §7 更正九第 5–6 条 / 执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)）：
+       §7 更正九第 6–7 条 / 执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)）：
        判的是两处**生产控件之间**的相对关系——面板滚动条比主列表窄，这就是 §8.6 登记的
        「有意密度差异」。不判 `6` / `8` 这两个字面值：滚动条宽度是样式偏好不是契约
        （§7 更正九第 3 条），钉死字面值会让「密度调一次、判据改一次」成为常态。 */
@@ -1163,7 +1163,7 @@ void AppUiTests::l11_panel_scrollbar_narrower_than_main()
              qPrintable(QString("panel scrollbar %1 px must stay narrower than the main list's "
                                 "%2 px (§8.6 registered density difference). A wider panel bar "
                                 "means the qss rule never applied — check the construct order "
-                                "contract, §7 更正九第 5 条")
+                                "contract, §7 更正九第 6 条")
                             .arg(panelSb->width())
                             .arg(mainSb->width())));
 }

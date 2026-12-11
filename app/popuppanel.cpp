@@ -209,7 +209,7 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(0);
 
-    /* **无父构造**是契约，不是疏忽（§7 更正九第 5 条 / [#493](https://github.com/wt159/SoundBridge/issues/493)）：
+    /* **无父构造**是契约，不是疏忽（§7 更正九第 6 条 / [#493](https://github.com/wt159/SoundBridge/issues/493)）：
        `QAbstractScrollArea` 在构造期就建好滚动条子控件，此时代码还没
        `setObjectName`。有父构造会在名字就位前完成首次 polish，祖先选择器
        `QListWidget#mPanelList QScrollBar:vertical` 匹配失败且结果被
