@@ -41,6 +41,16 @@
 容器只是 demuxer 的选择结果。`MKVExtractor::sniff` 是另一件事：它只认 EBML 头
 （`1A 45 DF A3`），因此只在 `.mkv` 的注册项上挂 sniffer；扩展名命中注册表时不校验 sniff。
 
+### 位深：24-bit 的承载约定（2026-12-12，[#520](https://github.com/wt159/SoundBridge/issues/520)）
+
+上表的「受支持」按**容器**登记，位深是另一个维度。24-bit（PCM24）是受支持的，但它在链路上的形态值得写死，否则下一次审计会把它当成缺口：
+
+- **提取器层是 3 字节紧凑打包**：`bitsPerSample = 24` / `bytesPerSample = 3` / `format = AudioFormatS24`（`getAudioFormatByBitPreSample(24)`）。包层的字节账、时长换算、seek 的字节↔毫秒对应全部按 3 字节算，**不要**为了「方便」改成 4 字节。
+- **大端容器逐包换序**：AIFF 的 `AudioBuffer2HostEndian` 有 `== 2 / 3 / 4 / 8` 四个分支，24-bit 走 `== 3`（逐样本首末字节互换）。修好前没有这个分支，大端样本原样交出。
+- **重采样输入侧按 S32 承载**：swr 没有 24 位输入格式，`AudioSpec2AudioResampleSpec` 把 `AudioFormatS24` 映射到 `AV_SAMPLE_FMT_S32`，`AudioResample::Impl` 在把调用方的 3 字节打包拷进自己的 S32 缓冲时**左移 8 位**（等值扩宽，不是量化/抖动）。样本数必须按调用方的帧宽（3×声道）算，用 swr 的 4 字节宽度做除数会只交出四分之三的样本。
+- **设备侧不用动**：设备规格固定 `AUDIO_S16SYS`，`applyGainRamp` 作用于**设备格式**的 ring 输出（`MusicPlayer.cpp:912` 传的是 `m_devSpec.format`），24-bit 永远到不了增益环节——#520 普查里「增益也缺 S24」那一条只对「设备本身就是 24-bit」成立，而设备不是。
+- **两种素材路径不可互相替代**：覆盖度矩阵（`AudioDecodeProcess`）只证明「24-bit 提取 + 时长推导」；「24-bit 能播」由 `sdk/test/unit/test_stream_decoder.cpp` 的 `24-bit source is resampled to the device format instead of failing at start` 锁（`start()` 必须成功 + 产出字节量在下界之上）。`MediaSmoke` 走的是 `AudioDecodeProcess`，**不碰 `AudioResample` 与设备，绿了也不算可播**。
+
 ## 覆盖度基线（来源 [#16](https://github.com/wt159/SoundBridge/issues/16)）
 
 用例在 `sdk/test/unit/test_media_coverage.cpp` 的 `MediaCoverage` 套件里：20 份素材覆盖上表 16 个
@@ -55,6 +65,12 @@
 > `music-aif.aif`（2 s / 16 kHz / 单声道，由 `music.wav` 截 2 s 转大端 PCM 并插入 `FLLR` 4033 B 生成）。
 > 下表与后文里「15 份 / 11 个扩展名」的实测记录都是 **#518 之前**的时点值，原样保留、不回改；
 > 需要复核容差与偏差时，按 16 行重跑 `-ts=MediaCoverage -s`，新增那一行的读数单独看。
+>
+> **矩阵在 2026-12-12 再加过一行**（[#520](https://github.com/wt159/SoundBridge/issues/520)）：
+> `music-s24.wav`（2 s / 16 kHz / 单声道 / **24-bit**，3 B/采样，方波由合成器写出）。它不新增扩展名，
+> 只加 **1 行**——现为 **21 行 / 16 个扩展名**。上一段的「20 行」以及后文所有「15 行 / 16 行」都是
+> 更早时点值，原样保留；复核按 21 行重跑。这一行证明的是「24-bit 提取 + 时长推导」
+> （`declared 2000ms / measured 2000ms`），**不证明可播**——见上文「位深」一节的最后一条。
 
 **增量路径下的分工（2026-11-05，地图 #42 / #52）**：本节的 1% 双向容差只判「完好素材的标称时长可不可信」，
 量测仪器仍是 `AudioDecodeProcess`（按 #47 改为遍历包工厂拼整段），15 行 `declared` / `measured` 数值
@@ -114,6 +130,8 @@ mp3/ogg 的提取器 `bytesPerSample` 是 0（会除零），而 aac/asf/mp3/wma
 | `.amr` | 已从注册表与 `defaultExtractorMap` 摘除 | 此前被指向 `ASFExtractor`，对真实 AMR-NB/WB 只会静默解错。内容恰为 ASF/WMA 的文件仍可被魔法字节嗅探识别，那是内容嗅探而非扩展名支持 |
 | `.opus` | 已从 `standardExtractors` 枚举与映射中删除 | 从未有过 `OpusExtractor`，也没有 Opus 解码器；`VorbisDecode` 不能顶替 |
 | `.au` / `.nsp` / `.w64` / `.wsig` | 从未注册 | 素材或许可解，但补支持属于「扩格式面」，不在正确性基线范围内 |
+
+> **2026-12-12 更正（同日的 [#523](https://github.com/wt159/SoundBridge/issues/523) 漏改）**：上面那一行如今只剩 `.wsig` 有效——`.au` / `.nsp` / `.w64` 在当天已注册并移入上方的「受支持」表（素材本就随仓库下发，这正是原文「素材或许可解」的由来；`.wsig` 则由 `test_extractor_isolated.cpp` 的确定性拒绝用例锁住）。这不是规格变更，而是同一提交内的**表格同步缺陷**（本文件「维护规则」第 1、2 条要求新增/摘除格式必须同步本表）。原文保留不回改，判定按本条；下一轮审计看到这一行请按「只剩 `.wsig`」读。
 
 ## spec 完整性约定（来源 [#21](https://github.com/wt159/SoundBridge/issues/21)）
 

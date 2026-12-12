@@ -348,9 +348,60 @@ TEST_CASE("canDecode returns true when started")
     decoder.stop();
 }
 
-// startThread=false 只做初始化，不产出数据：同步入口已删除（#18），
-// 所以这个状态下的解码器只能被观察/拆掉，不会推进。用例把这一点显式锁住，
-// 免得以后有人以为「不启线程也能自己喂」。
+// #520：24-bit 源修复前在 start() 就 ERROR（重采样没有 S24 映射，落到 AV_SAMPLE_FMT_NONE），
+// 用户看到的是 "FILE CANNOT BE DECODED"。这条把失败点与推进分成两段判：
+//   1. start() 必须成功——修好前这里恒为 INVALID_OPERATION；
+//   2. 设备格式是 S16（44.1 kHz / 2ch），24-bit / 16 kHz / mono 源必须被重采样后**真的产出字节**。
+// 只判 start() 不够：映射对了但样本数算错（用 swr 的 4 字节宽度去除 3 字节打包的输入）
+// 会「能启动、少四分之一样本」，所以产出量按 2 s 的下界判。
+TEST_CASE("24-bit source is resampled to the device format instead of failing at start")
+{
+    TempMediaDir temp("s24stream");
+    const std::string path = temp.write("s24.wav", makeWavBytes(2, 8000, 16000, 1, 24));
+    REQUIRE_FALSE(path.empty());
+
+    std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+    REQUIRE(source->initCheck() == sdk_utils::OK);
+    std::unique_ptr<ExtractorHelper> extractor(
+        ExtractorFactory::createExtractor(source.get(), ".wav", true));
+    REQUIRE(extractor != nullptr);
+    REQUIRE(extractor->getAudioSpec().bytesPerSample == 3);
+
+    AudioRingBuffer ring(1 << 20);
+    AudioStreamDecoder decoder(&ring, makeDevSpec());
+    REQUIRE(decoder.start(extractor.get()) == sdk_utils::OK);
+
+    // 持续排空 ring 直到 EOS，顺便累计产出字节（设备格式 = 16-bit 立体声）。
+    size_t produced = 0;
+    std::vector<char> drain(4096);
+    int waitedMs = 0;
+    while (waitedMs <= 5000) {
+        while (ring.availableRead() > 0) {
+            const size_t once = std::min(drain.size(), ring.availableRead());
+            const size_t got  = ring.read(drain.data(), once);
+            if (got == 0) {
+                break;
+            }
+            produced += got;
+        }
+        if (decoder.state() == StreamDecoderState::EOS
+            || decoder.state() == StreamDecoderState::ERROR) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        waitedMs += 5;
+    }
+
+    CHECK(decoder.state() == StreamDecoderState::EOS);
+    /* 2 s @ 44.1 kHz / 2ch / 2 B = 352800 B。下界卡「把 3 字节打包按 4 字节宽度算帧数」
+       那一档：那样只交出约 3/4 的样本（~264600），直接掉到下界之下；上界只防重复解码。 */
+    CHECK(produced > 300000);
+    CHECK(produced < 400000);
+
+    decoder.stop();
+}
+
+
 TEST_CASE("start with startThread false initializes without decoding")
 {
     SyntheticWavFixture fixture;

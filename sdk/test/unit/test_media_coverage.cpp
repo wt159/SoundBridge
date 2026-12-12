@@ -60,6 +60,12 @@ TEST_SUITE("MediaCoverage")
             { "music-au.au", ".au" },
             { "music-w64.w64", ".w64" },
             { "music-nsp.nsp", ".nsp" },
+            // #520：24-bit 是「位深」维度而不是新扩展名，但它是唯一一份 3 B/采样素材——
+            // 覆盖度仪器（AudioDecodeProcess）不解重采样，所以这一行证明的是
+            // 「24-bit 提取 + 时长推导」，而「24-bit 能播」由 test_stream_decoder 的
+            // `24-bit source is resampled to the device format instead of failing at start` 锁，
+            // 两者不可互相替代（MediaSmoke 用 AudioDecodeProcess，同样证明不了可播）。
+            { "music-s24.wav", ".wav" },
         };
 
         const size_t kMediaCaseCount = sizeof(kMediaCases) / sizeof(kMediaCases[0]);

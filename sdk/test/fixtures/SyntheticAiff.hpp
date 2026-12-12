@@ -4,7 +4,7 @@
 #include <vector>
 
 /**
- * @brief 合成 AIFF 素材（#518）：FORM/AIFF + COMM(18) [+ 若干未知 chunk] + SSND，PCM16 大端。
+ * @brief 合成 AIFF 素材（#518）：FORM/AIFF + COMM(18) [+ 若干未知 chunk] + SSND，PCM16/PCM24 大端。
  *
  * @details 真实世界的 AIFF/AIFC 几乎都带 AIFFExtractor 不认识的块（`CHAN` 通道布局、
  *          `FLLR` 填充、AIFC 扩展块），而 chunk 又在**偶字节边界**上对齐——padding 字节
@@ -13,6 +13,8 @@
  *            - `padUnknownChunks = false` 造「缺 padding」的对照素材，用来证明判据不是恒真。
  *          已知块（COMM / SSND）一律按标准布局写；PCM 用 32 帧换向的方波，
  *          任意一小段都含非零样本，便于断言「取到的是哪一段大端数据换成了主机序」。
+ *          `bitsPerSample = 24` 产出 3 字节紧凑打包的样本，用来压 #520 的
+ *          「24-bit 没有字节序分支、下游也没有 3 B/采样承载」那条路径。
  *
  *          只服务于测试：采样率按 < 65536 编码（80 位 extended 的尾数直接左移 48 位）。
  */
@@ -48,7 +50,8 @@ struct AiffLayout {
     int seconds                = 1;
     uint32_t sampleRate        = 16000;
     uint16_t channels          = 1;
-    int16_t amplitude          = 8000;
+    uint16_t bitsPerSample     = 16; // 16 或 24；24 用来压 #520 的「3 字节紧凑打包」分支
+    int16_t amplitude          = 8000; // 以 16-bit 幅度表述，24-bit 时左移 8 位写入
     // 每个元素 = 一个未知块（一律写 `FLLR`）的 payload 字节数。
     std::vector<uint32_t> unknownChunkSizes;
     // false = 故意不写奇数长度块的 padding 字节（对照素材，不该被当成正常路径）。
@@ -58,7 +61,9 @@ struct AiffLayout {
 inline std::vector<char> makeAiffBytes(const AiffLayout &layout)
 {
     const int seconds         = layout.seconds < 1 ? 1 : layout.seconds;
-    const uint32_t frameBytes = static_cast<uint32_t>(layout.channels) * 2u;
+    const uint16_t bits       = layout.bitsPerSample == 24 ? 24 : 16;
+    const uint32_t bytesEach  = bits / 8u;
+    const uint32_t frameBytes = static_cast<uint32_t>(layout.channels) * bytesEach;
     const uint32_t frames     = layout.sampleRate * static_cast<uint32_t>(seconds);
     const uint32_t dataSize   = frames * frameBytes;
 
@@ -83,7 +88,7 @@ inline std::vector<char> makeAiffBytes(const AiffLayout &layout)
     putBE32(bytes, offset + 4, 18);
     putBE16(bytes, offset + 8, layout.channels);
     putBE32(bytes, offset + 10, frames);
-    putBE16(bytes, offset + 14, 16); // sampleSize
+    putBE16(bytes, offset + 14, bits); // sampleSize
     putBE80(bytes, offset + 16, layout.sampleRate);
     offset += 8 + 18;
 
@@ -106,11 +111,20 @@ inline std::vector<char> makeAiffBytes(const AiffLayout &layout)
     offset += 16;
 
     for (uint32_t i = 0; i < frames; ++i) {
-        const int16_t sample
-            = ((i / 32) % 2 == 0) ? layout.amplitude : static_cast<int16_t>(-layout.amplitude);
+        const int32_t wide
+            = ((i / 32) % 2 == 0) ? layout.amplitude : -static_cast<int32_t>(layout.amplitude);
+        // 24-bit 的样本值按 16-bit 幅度左移 8 位写：低位 8 个 0，换算回 16-bit 时无量化差，
+        // 断言侧可以用「首样本 == amplitude」这一条同时覆盖 16/24 两档。
+        const uint32_t sample = static_cast<uint32_t>(wide) << (bits - 16);
         for (uint16_t ch = 0; ch < layout.channels; ++ch) {
-            putBE16(bytes, offset + static_cast<size_t>(i) * frameBytes + ch * 2,
-                    static_cast<uint16_t>(sample));
+            const size_t pos = offset + static_cast<size_t>(i) * frameBytes + ch * bytesEach;
+            if (bits == 24) {
+                bytes[pos]     = static_cast<char>((sample >> 16) & 0xFF);
+                bytes[pos + 1] = static_cast<char>((sample >> 8) & 0xFF);
+                bytes[pos + 2] = static_cast<char>(sample & 0xFF);
+            } else {
+                putBE16(bytes, pos, static_cast<uint16_t>(sample & 0xFFFF));
+            }
         }
     }
     return bytes;

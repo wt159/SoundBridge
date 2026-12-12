@@ -268,6 +268,65 @@ TEST_SUITE("AudioResample Format Conversion")
         CHECK(outLen > 0);
     }
 
+    TEST_CASE("resample S24 packed input widens to 32-bit before conversion")
+    {
+        // #520：24-bit 在链路上是 3 字节紧凑打包（S24），swr 没有 24 位输入格式，
+        // 只能按 S32 承载。这里同采样率、只换格式，判的是「三字节有没有被当成一组读」。
+        AudioSpec inSpec  = makeInputSpec(AudioFormatS24);
+        AudioSpec outSpec = makeInputSpec(AudioFormatS16);
+        REQUIRE(inSpec.bytesPerSample == 3);
+        REQUIRE(outSpec.bytesPerSample == 2);
+
+        AudioResample resample(inSpec, outSpec);
+        // 基线（#520 修好前）：S24 落到 default ⇒ AV_SAMPLE_FMT_NONE ⇒ init 失败。
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        const size_t frames  = 1024;
+        const size_t samples = frames * static_cast<size_t>(inSpec.numChannel);
+        std::vector<uint8_t> inBuffer(samples * 3, 0);
+        for (size_t i = 0; i < samples; ++i) {
+            inBuffer[i * 3]     = 0xFF;
+            inBuffer[i * 3 + 1] = 0xFF;
+            inBuffer[i * 3 + 2] = 0x7F; // 24-bit 满量程正值 0x7FFFFF（小端打包）
+        }
+
+        std::vector<int16_t> outBuffer(4096, 0);
+        size_t outLen = outBuffer.size() * sizeof(int16_t);
+        CHECK(resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen)
+              == sdk_utils::OK);
+
+        const size_t produced = outLen / sizeof(int16_t);
+        REQUIRE(produced > 0);
+        /* 满量程正输入必须映射成满量程正输出。错位解释（把 2 个样本当成 1 个 4 字节字）
+           会解出负值或极小值，所以「全为正且接近 32767」这一条同时锁住分组与极性。 */
+        for (size_t i = 0; i < produced; ++i) {
+            CHECK(outBuffer[i] > 30000);
+        }
+    }
+
+    TEST_CASE("resample S24 silence stays silent")
+    {
+        // 对照：证明上一条不是「恒满量程」。全零的 24-bit 输入必须得到全零 S16 输出。
+        AudioSpec inSpec  = makeInputSpec(AudioFormatS24);
+        AudioSpec outSpec = makeInputSpec(AudioFormatS16);
+
+        AudioResample resample(inSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        const size_t frames = 256;
+        std::vector<uint8_t> inBuffer(frames * static_cast<size_t>(inSpec.numChannel) * 3, 0);
+        std::vector<int16_t> outBuffer(2048, 1);
+        size_t outLen = outBuffer.size() * sizeof(int16_t);
+        CHECK(resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen)
+              == sdk_utils::OK);
+
+        const size_t produced = outLen / sizeof(int16_t);
+        REQUIRE(produced > 0);
+        for (size_t i = 0; i < produced; ++i) {
+            CHECK(outBuffer[i] == 0);
+        }
+    }
+
     TEST_CASE("resample with same sample rate")
     {
         AudioSpec inSpec  = makeInputSpec();

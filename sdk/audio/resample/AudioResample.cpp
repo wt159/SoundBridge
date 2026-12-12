@@ -29,6 +29,11 @@ private:
     SwrContext *m_swrCtx;
     AudioResampleSpec m_inSpec;
     AudioResampleSpec m_outSpec;
+    // 调用方交进来的**每帧字节数**（全部声道合计）。通常等于 m_inSpec.bytesPerSample，
+    // 只有 24-bit 例外：S24 在链路上是 3 字节紧凑打包（提取器与包层都按 3 B/采样记账，
+    // 见 AudioCommon.hpp 的 getBytePreSampleByAudioFormat），而 swr 没有 24 位输入格式，
+    // 只能按 S32 承载（4 B/采样）。两个宽度不同，所以「样本数」必须按调用方的宽度算。
+    int m_inPackedBytes;
     char m_error[1024];
     sdk_utils::status_t m_initCheck;
 
@@ -45,6 +50,7 @@ private:
     bool ensureOutputCapacity(int requiredSamples);
     bool reallocSampleBuffer(uint8_t ***buffer, int *lineSize, int channelNum, int samples,
                              AVSampleFormat sampleFmt);
+    void widenPackedInputToSwr(const uint8_t *in, size_t inLen, int inputSamples);
     void getAVErrText(int err, char *errText, int errTextSize);
     void printAudioSpec(AudioResampleSpec &spec);
 };
@@ -59,6 +65,7 @@ AudioResample::Impl::Impl()
     , m_swrCtx(nullptr)
     , m_inSpec()
     , m_outSpec()
+    , m_inPackedBytes(0)
     , m_initCheck(sdk_utils::UNKNOWN_ERROR)
 {
     LOG_INFO(LOG_TAG, "Impl::Impl()");
@@ -118,6 +125,12 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
         LOG_ERROR(LOG_TAG, "AudioSpec2AudioResampleSpec input failed");
         return;
     }
+    // 调用方的帧宽优先按「格式 × 每声道字节数」算（24-bit 的 3 与 swr 的 4 就在这里分开）；
+    // 格式未知（mp3/ogg 的首帧前）时退回 swr 的帧宽，与旧行为一致。
+    const int packedBytesPerSample = getBytePreSampleByAudioFormat(m_in.format);
+    m_inPackedBytes = packedBytesPerSample > 0
+        ? m_in.numChannel * packedBytesPerSample
+        : m_inSpec.bytesPerSample;
     printAudioSpec(m_inSpec);
     m_out.samples = m_inSpec.samples * m_out.sampleRate / m_inSpec.sampleRate;
     if (!AudioSpec2AudioResampleSpec(m_out, m_outSpec)) {
@@ -171,8 +184,10 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
         LOG_WARNING(LOG_TAG, "not init");
         return -1;
     }
-    int inputSamples = static_cast<int>((inLen + static_cast<size_t>(m_inSpec.bytesPerSample) - 1)
-                                        / static_cast<size_t>(m_inSpec.bytesPerSample));
+    // 帧数按**调用方的**帧宽算：24-bit 是 3 B/采样打包、swr 侧是 4 B，用 swr 的宽度做除数
+    // 会把帧数少算 1/4（等于丢掉四分之一样本，且越往后错得越多）。
+    int inputSamples = static_cast<int>((inLen + static_cast<size_t>(m_inPackedBytes) - 1)
+                                        / static_cast<size_t>(m_inPackedBytes));
     if (!ensureInputCapacity(inputSamples)) {
         LOG_WARNING(LOG_TAG, "ensureInputCapacity failed, inLen: %zu, inputSamples: %d", inLen,
                     inputSamples);
@@ -187,7 +202,9 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
         return -4;
     }
 
-    if (inLen < (size_t)m_inSpec.lineSize) {
+    if (m_inPackedBytes != m_inSpec.bytesPerSample) {
+        widenPackedInputToSwr(static_cast<const uint8_t *>(in), inLen, inputSamples);
+    } else if (inLen < (size_t)m_inSpec.lineSize) {
         memset(m_inData[0], 0, m_inSpec.lineSize);
         memcpy(m_inData[0], in, inLen);
     } else {
@@ -210,6 +227,38 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
     memcpy(out, m_outData[0], outSize);
     *outLen = outSize;
     return 0;
+}
+
+// 紧凑打包 → swr 承载宽度的唯一一档：24-bit 的 3 B/采样 → S32 的 4 B/采样。
+// 每个样本左移 8 位，符号位顶进 bit31，数值大小不变（0x7FFFFF → 0x7FFFFF00，按 int32
+// 解释仍是满量程正值），所以这一步是**等值扩宽**，不是近似或抖动。#520 之前这里的
+// 24-bit 输入直接落到 default（AV_SAMPLE_FMT_NONE），init 失败、播放 start 期即 ERROR。
+void AudioResample::Impl::widenPackedInputToSwr(const uint8_t *in, size_t inLen, int inputSamples)
+{
+    memset(m_inData[0], 0, static_cast<size_t>(m_inSpec.lineSize));
+    if (m_inPackedBytes != m_in.numChannel * 3 || m_inSpec.bytesPerSample != m_in.numChannel * 4) {
+        // 以后若有别的「打包宽度 ≠ 承载宽度」格式接进来，必须在这里显式加分支，
+        // 不许让它带着未扩宽的数据进 swr（那会按错误的偏移解释样本）。
+        LOG_ERROR(LOG_TAG, "unsupported packed frame bytes: %d -> %d", m_inPackedBytes,
+                  m_inSpec.bytesPerSample);
+        return;
+    }
+
+    const size_t srcFrame = static_cast<size_t>(m_inPackedBytes);
+    size_t frames         = inLen / srcFrame;
+    if (frames > static_cast<size_t>(inputSamples)) {
+        frames = static_cast<size_t>(inputSamples);
+    }
+    int32_t *dst = reinterpret_cast<int32_t *>(m_inData[0]);
+    for (size_t f = 0; f < frames; ++f) {
+        const uint8_t *src = in + f * srcFrame;
+        for (int ch = 0; ch < m_in.numChannel; ++ch) {
+            const uint32_t packed = static_cast<uint32_t>(src[0])
+                | (static_cast<uint32_t>(src[1]) << 8) | (static_cast<uint32_t>(src[2]) << 16);
+            dst[f * m_in.numChannel + ch] = static_cast<int32_t>(packed << 8);
+            src += 3;
+        }
+    }
 }
 
 bool AudioResample::Impl::AudioSpec2AudioResampleSpec(AudioSpec &in, AudioResampleSpec &out)
@@ -241,6 +290,13 @@ bool AudioResample::Impl::AudioSpec2AudioResampleSpec(AudioSpec &in, AudioResamp
     case AudioFormatDBL64:
     case AudioFormatDBL64BE:
         out.sampleFmt = AV_SAMPLE_FMT_DBL;
+        break;
+    case AudioFormatS24:
+        // swr 没有 24 位紧凑格式（只有 U8/S16/S32/FLT/DBL 一族），24-bit 一律按 S32 承载：
+        // 输入在拷进 m_inData 时左移 8 位扩宽，数值大小不变。bytesPerSample 随之是 4（每声道），
+        // 与调用方的 3 字节打包宽度不同 —— 样本数按 m_inPackedBytes 算，别用这个字段。
+        // S24BE / U24 / U24BE 仍是 default：全仓没有生产者（见 #520 普查），真要接时再逐档定语义。
+        out.sampleFmt = AV_SAMPLE_FMT_S32;
         break;
     default:
         out.sampleFmt = AV_SAMPLE_FMT_NONE;
