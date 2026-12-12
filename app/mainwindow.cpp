@@ -998,9 +998,9 @@ void MainWindow::scanLibraryRoot(const QString &root)
 void MainWindow::updateEmptyHint()
 {
     /* 三态定档（§8.13）。判定输入只有两项配置层事实：`mMusicDirectory` 与扫描快照
-       `mRootState` —— 不判「扫描是否结束」（没有完成信号：`onFilesIgnored` 只在有
-       文件被剔除时触发，零文件永不触发），也不判「目录里有没有可播放音频」
-       （那是数据态，一律沉默）。 */
+       `mRootState` —— 不判「扫描是否结束」（没有完成信号：被剔除汇总 `onMusicPlayListError`
+       只在有文件被剔除时触发、零文件全程零回调，依据见 §8.13 注记），也不判「目录里有没有
+       可播放音频」（那是数据态，一律沉默）。 */
 
     /* 档位只在**列表零行**时成立：这是 §8.13 能力边界的首句。列表非空时叠文案会
        盖在行上，而且档 1 完全可能与满列表共存——`Open files` 与拖入都不写
