@@ -80,7 +80,7 @@ const QStringList kAnchors = {
     "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",   "btn_add",
     "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
     "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
-    "btn_urlCancel",   "mLyricsView",
+    "btn_urlCancel",   "mLyricsView",     "mEmptyHint",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -301,7 +301,7 @@ private slots:
     void s11_position_frames_only_advance_position();
     void s12_position_frames_keep_duration_snapshot();
 
-    // ---- L 区（列表，7 条，含半自动 UI-L6）----
+    // ---- L 区（列表，含半自动 UI-L6 / UI-L12）----
     void l1_list_rows_match_injected_playlist();
     void l2_second_row_selected_and_playing_marker();
     void l3_click_current_row_issues_select_track();
@@ -313,6 +313,7 @@ private slots:
     void l9_duration_snapshot_drives_slot_and_tooltip();
     void l10_same_name_rows_differ_by_tooltip_directory();
     void l11_panel_scrollbar_narrower_than_main();
+    void l12_empty_hint_three_tiers();
 
     // ---- T 区（传输，7 条）----
     void t1_play_click_sends_playpause();
@@ -1166,6 +1167,111 @@ void AppUiTests::l11_panel_scrollbar_narrower_than_main()
                                 "contract, §7 更正九第 6 条")
                             .arg(panelSb->width())
                             .arg(mainSb->width())));
+}
+
+void AppUiTests::l12_empty_hint_three_tiers()
+{
+    /* 口径（§8.13 / `UI-L12`；地图 [#498](https://github.com/wt159/SoundBridge/issues/498)
+       的裁决 [#499](https://github.com/wt159/SoundBridge/issues/499) /
+       [#501](https://github.com/wt159/SoundBridge/issues/501) /
+       [#502](https://github.com/wt159/SoundBridge/issues/502)）：空列表的文案只述
+       **配置层事实**——未配置根 / 目录不可用；数据态（根存在但零行）一律沉默，
+       因为「扫描中点」与「真的没有音频」在可见层面不可区分（零文件时
+       `onFilesIgnored` 永不触发，没有「扫描完成」这一事实可用）。
+
+       三档各开一个窗口，逐档断言可见性 + 逐字文案 + 三条关系式。**不判**像素色值，
+       也不判文案的字面宽度（offscreen 字体库 0 族，§9.7.3 第 5 条）——宽度只判
+       「不超视口」这层相对关系。 */
+
+    /* 样式表必须包住**构造**（§7 更正九第 6–7 条 / [#493](https://github.com/wt159/SoundBridge/issues/493)）：
+       运行期重装样式表会重新 polish，把「子控件在祖先命名前被 polish」这类缺陷整平；
+       作用域若只包断言，缺陷态与正常态在判据里长得一样。 */
+    StyleSheetScope styled(qssText());
+    QVERIFY2(!qApp->styleSheet().isEmpty(),
+             "style sheet must already be loaded before the window is constructed");
+
+    /* 档 1 要真的是空根：便携态会探测 `<exe>/music` 与 `<exe>/../../music`，
+       后者在本仓库工作区里存在（源码根的 `music/`），会把档 1 变成「根存在」。 */
+    removePortableMarker();
+
+    struct TierCase {
+        QString name;
+        QString root;
+        bool visible;
+        QString text;
+    };
+    QList<TierCase> cases;
+    cases << TierCase{QStringLiteral("tier 1: no library root"), QString(), true,
+                      QStringLiteral("NO LIBRARY FOLDER")}
+          << TierCase{QStringLiteral("tier 2: library root missing"), g_missingDir, true,
+                      QStringLiteral("LIBRARY FOLDER MISSING")}
+          << TierCase{QStringLiteral("data state: root exists but zero rows"), g_musicDir, false,
+                      QString()};
+
+    for (const TierCase &c : cases) {
+        FakeCommandPort fake;
+        std::unique_ptr<MainWindow> w(makeWindow(&fake, c.root));
+        m_lastWindow = w.get();
+        w->show();
+        QTest::qWait(30);
+
+        QListWidget *const list = w->findChild<QListWidget *>("mListWidget");
+        QLabel *const hint      = w->findChild<QLabel *>("mEmptyHint");
+        QVERIFY2(list != nullptr && hint != nullptr, qPrintable(c.name));
+        /* 三档的共同前提：列表零行——档位只在零行时成立（§8.13 能力边界首句）。 */
+        QCOMPARE(list->count(), 0);
+
+        /* ① 可见性与逐字文案。隐藏档同时要求空串：只清文本、不隐藏会在
+            视口中央留一块看不见的布局项，改法一错就读不出来。 */
+        QVERIFY2(hint->isVisible() == c.visible,
+                 qPrintable(QString("%1: hint visible=%2, expected %3")
+                                .arg(c.name)
+                                .arg(hint->isVisible())
+                                .arg(c.visible)));
+        QVERIFY2(hint->text() == c.text,
+                 qPrintable(QString("%1: hint text \"%2\", expected \"%3\"")
+                                .arg(c.name)
+                                .arg(hint->text())
+                                .arg(c.text)));
+
+        /* ② 不接管鼠标（§8.13「呈现」）：点击与拖放都不该被这层吃掉。 */
+        QVERIFY2(hint->testAttribute(Qt::WA_TransparentForMouseEvents), qPrintable(c.name));
+
+        if (c.visible) {
+            /* ③ 宽度关系式（字体度量式，不是像素阈值——#487 的纪律）：
+                  两句在本套件环境实测 156 / 198 px，视口 308 px，故不触发省略。 */
+            QVERIFY2(hint->sizeHint().width() <= list->viewport()->width(),
+                     qPrintable(QString("%1: hint needs %2 px, viewport only %3 px")
+                                    .arg(c.name)
+                                    .arg(hint->sizeHint().width())
+                                    .arg(list->viewport()->width())));
+
+            /* ④ 居中关系式：label 的父就是视口，`geometry()` 已是视口坐标系，
+                  不需要坐标换算（换算正是这条判据最容易写错的地方）。 */
+            const QPoint hintCenter = hint->geometry().center();
+            const QPoint viewCenter = list->viewport()->rect().center();
+            QVERIFY2(qAbs(hintCenter.x() - viewCenter.x()) <= 1
+                         && qAbs(hintCenter.y() - viewCenter.y()) <= 1,
+                     qPrintable(QString("%1: hint center (%2,%3) vs viewport center (%4,%5)")
+                                    .arg(c.name)
+                                    .arg(hintCenter.x())
+                                    .arg(hintCenter.y())
+                                    .arg(viewCenter.x())
+                                    .arg(viewCenter.y())));
+        }
+
+        /* ⑤ 列表非空 ⇒ 一律隐藏。档 1 完全可能与满列表共存——`Open files` 与拖入
+              都不写 `mMusicDirectory`，用户可以是「没配曲库根但有 20 首」。少了这条，
+              文案会叠在行上，而这正是「档位只看配置层」最容易漏掉的反面。 */
+        fake.state.playlist = QStringList() << QStringLiteral("Only Track");
+        inject(w.get(), &fake);
+        QTest::qWait(20);
+        QCOMPARE(list->count(), 1);
+        QVERIFY2(!hint->isVisible(),
+                 qPrintable(QString("%1: hint must hide once the list has rows").arg(c.name)));
+
+        w->close();
+    }
 }
 
 // ============ T 区 ============
@@ -2658,6 +2764,12 @@ void AppUiTests::lib1_add_button_enabled_and_menu_visible()
     QVERIFY(add->isEnabled());
     QCOMPARE(add->text(), QString("Add music"));
     QCOMPARE(add->toolTip(), QString("Add music"));
+    /* 追加半边（`UI-LIB1` / §8.13 判据，地图
+       [#498](https://github.com/wt159/SoundBridge/issues/498)）：**空列表帧**下这个入口
+       必须可见、可用、文案逐字——空态的可发现性由这个常驻可见的文字入口兑现，
+       不由空态文案里的动作指向兑现（§10 第 9 条不解除，故不为同一件事另立判据）。
+       窗口已 `show()`，`isVisible()` 才反映实际呈现而不是 `setVisible` 的意图。 */
+    QVERIFY(add->isVisible());
 
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_add_clicked"));
     QTest::qWait(20);

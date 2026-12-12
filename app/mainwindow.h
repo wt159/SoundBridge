@@ -78,6 +78,10 @@ private:
     PlayerCommandPort *m_commands    = nullptr;
     QObject *m_signalSource = nullptr;
     QString mMusicDirectory;
+    /* 曲库根的扫描快照（§8.13）：真 = 扫描那一刻根目录存在。默认真——「还没扫」
+       按可用处理，宁可沉默也不要误报档 2。只在 scanLibraryRoot() 内刷新；
+       渲染帧据此定档，不再做第二处 I/O（#442/#448 的快照口径）。 */
+    bool mRootState = true;
     QStringList mRenderedPlaylist;
     /* 上次渲染的目录快照：`playlist` 只带名称，换根后可能出现「同名不同目录」的
        列表——只比名称会漏掉重建，tooltip 的第三行会停在旧值（契约 §4.4 / §3.1 注记）。 */
@@ -91,6 +95,12 @@ private:
 
     /* Music list. */
     QListWidget *mListWidget;
+
+    /* 空列表的状态标识（§8.13）：叠在 `mListWidget->viewport()` 中央的一行短句。
+       档位快照 `mEmptyHintTier`：-1 = 尚未定档、0 = 沉默、1 = 未配置根、2 = 目录不可用。
+       只在**档位变化时**写 `setText` / `setVisible`，位置帧零写入。 */
+    QLabel *mEmptyHint = nullptr;
+    int mEmptyHintTier = -1;
 
     /* Playback progress slider. */
     QSlider *mDurationSlider;
@@ -175,6 +185,9 @@ protected:
     void scanSongs();
     /* 扫描指定根（启动扫描、换根与重扫共用；目录不存在只记 Warning）。 */
     void scanLibraryRoot(const QString &root);
+    /* 空列表状态标识的定档与呈现（§8.13）：只读 `mMusicDirectory` + `mRootState`，
+       并在列表帧与档位刷新处调用；不在位置帧调用。 */
+    void updateEmptyHint();
     /* 清空 + 重扫的链式第一步（§8.10）：列表非空时等空帧，空列表直接扫。 */
     void restartLibraryScan(const QString &root);
     /* 曲库根三级解析（§8.10）：注入 > `library/music_root` > 默认探测。 */
