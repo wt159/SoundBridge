@@ -66,6 +66,11 @@ TEST_SUITE("MediaCoverage")
             // `24-bit source is resampled to the device format instead of failing at start` 锁，
             // 两者不可互相替代（MediaSmoke 用 AudioDecodeProcess，同样证明不了可播）。
             { "music-s24.wav", ".wav" },
+            // #521：`SSND` 的 chunkSize 为奇数时尾部还有 1 字节 padding——`music-aif-24bit.aif`
+            // 是文件级的那一格（24-bit / 44.1kHz / 单声道 / 44101 帧 ⇒ SSND 132311，奇数）。
+            // 形状照 TagLib `tests/data/noise.aif` 实测复刻（含 `FLLR` 4034）；上游那份未入库，
+            // 原因见 #521 收口评论（许可与体积）。扩展名仍只算 `.aif` 一个。
+            { "music-aif-24bit.aif", ".aif" },
         };
 
         const size_t kMediaCaseCount = sizeof(kMediaCases) / sizeof(kMediaCases[0]);
