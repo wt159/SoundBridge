@@ -17,7 +17,7 @@
 inline std::vector<char> makeWavBytes(int seconds, int16_t amplitude, uint32_t sampleRate,
                                       uint16_t channels, uint16_t bitsPerSample = 16)
 {
-    const uint32_t bytesEach = bitsPerSample / 8u;
+    const uint32_t bytesEach  = bitsPerSample / 8u;
     const uint32_t blockAlign = channels * bytesEach;
     const uint32_t dataSize
         = sampleRate * blockAlign * static_cast<uint32_t>(seconds < 1 ? 1 : seconds);
@@ -51,7 +51,8 @@ inline std::vector<char> makeWavBytes(int seconds, int16_t amplitude, uint32_t s
         // 32 样本换向的方波：任意 4096 B 块都含非零样本，不会与「全零负载」判据混淆。
         const size_t samples = dataSize / blockAlign;
         for (size_t i = 0; i < samples; ++i) {
-            const int32_t wide = ((i / 32) % 2 == 0) ? amplitude : -static_cast<int32_t>(amplitude);
+            const int32_t wide
+                = ((i / 32) % 2 == 0) ? amplitude : -static_cast<int32_t>(amplitude);
             const uint32_t sample = static_cast<uint32_t>(wide) << (bitsPerSample - 16);
             for (uint16_t ch = 0; ch < channels; ++ch) {
                 const size_t offset = 44 + i * blockAlign + ch * bytesEach;
