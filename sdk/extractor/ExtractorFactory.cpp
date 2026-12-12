@@ -321,6 +321,9 @@ REGISTER_EXTRACTOR_WITH_SNIFF(".flac", FLACExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".m4a", M4AExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".ogg", OGGExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".aiff", AIFFExtractor);
+// `.aif` 与 `.aiff` 是同一种容器（FORM/AIFF、FORM/AIFC），同一个提取器、零新代码。
+// 原先只注册 `.aiff`，而扫描白名单就是这张注册表 ⇒ 真实 `.aif` 在播放列表里根本不可见（#518）。
+REGISTER_EXTRACTOR_WITH_SNIFF(".aif", AIFFExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".asf", ASFExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".ape", APEExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".mkv", MKVExtractor);

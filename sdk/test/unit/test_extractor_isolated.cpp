@@ -1,5 +1,8 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include "../fixtures/SkipGuard.hpp"
+#include "../fixtures/SyntheticAiff.hpp"
+#include <cstring>
+#include "../fixtures/TempMediaDir.hpp"
 #include <string>
 #include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
@@ -266,5 +269,92 @@ TEST_SUITE("ExtractorIsolated")
         AudioSpec spec = extractor->getAudioSpec();
         CHECK(spec.sampleRate > 0);
         CHECK(spec.numChannel > 0);
+    }
+
+    /* #518：未知 chunk 必须按「chunkSize + 奇偶 padding」跳过。
+       真实 AIFF/AIFC 常带 `FLLR`（填充）、`CHAN`（通道布局）这类块；旧实现只累加计数、
+       不推进 offset，于是 payload 被当成下一个 chunk 头继续读，累计超限后整份文件判 NO_INIT——
+    `.aif` / `.aiff` 都中招。两条合成块一起覆盖判据的两半：
+       4033 = TagLib `noise.aif` 里 `FLLR` 的声明长度（奇数 ⇒ 文件里另有 1 字节 padding），
+       12   = mutagen 素材里 `CHAN` 的长度（偶数 ⇒ 无 padding）。
+       能红变异：把 AIFFExtractor 的 `if ((skip & 1) != 0) skip += 1;` 删掉 ⇒ 本条红。 */
+    TEST_CASE("AIFF unknown chunks are skipped with even padding")
+    {
+        synthetic_aiff::AiffLayout layout;
+        layout.seconds    = 1;
+        layout.sampleRate = 16000;
+        layout.channels   = 1;
+        layout.unknownChunkSizes.push_back(4033);
+        layout.unknownChunkSizes.push_back(12);
+
+        TempMediaDir temp("aifChunks");
+        const std::string path = temp.write("chunks.aif", synthetic_aiff::makeAiffBytes(layout));
+        REQUIRE_FALSE(path.empty());
+
+        std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extractor(
+            ExtractorFactory::createExtractor(source.get(), ".aif", true));
+        REQUIRE_MESSAGE(extractor != nullptr, "`.aif` 没有取出提取器");
+
+        const AudioSpec spec = extractor->getAudioSpec();
+        CHECK(spec.sampleRate == 16000);
+        CHECK(spec.numChannel == 1);
+        CHECK(spec.bytesPerSample == 2);
+        CHECK(spec.durationMs == 1000);
+
+        /* 一包的头部必须是大端 PCM 换成主机序后的方波首样本（+8000）。padding 漏跳会让
+           SSND 的头读歪，这条就拿不到样本——比只断言 initCheck 更能定位错位点。
+           用 memcpy 取 int16 而不是按固定字节序拼：转换的**结果**就是主机序，
+           大小端两种主机上这段代码都对（`ByteUtils` 的 `U16_AT` 是「按大端读」，不能用在这里）。 */
+        AudioBuffer::AudioBufferPtr packet = extractor->packetAt(0);
+        REQUIRE(packet != nullptr);
+        REQUIRE(packet->size() >= 2);
+        int16_t firstSample = 0;
+        std::memcpy(&firstSample, packet->data(), sizeof(firstSample));
+        CHECK(firstSample == 8000);
+    }
+
+    /* chunkSize == 0 的未知块：8 字节头本身仍被消耗，offset 一定前进。
+       这条锁住「修复不是把死循环换成原地打转」——原地打转同样会被上限兜住并判红。 */
+    TEST_CASE("AIFF zero-size unknown chunks still advance")
+    {
+        synthetic_aiff::AiffLayout layout;
+        layout.sampleRate = 8000;
+        layout.channels   = 2;
+        layout.unknownChunkSizes.assign(3, 0);
+
+        TempMediaDir temp("aifZeroChunk");
+        const std::string path = temp.write("zero.aif", synthetic_aiff::makeAiffBytes(layout));
+        REQUIRE_FALSE(path.empty());
+
+        std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extractor(
+            ExtractorFactory::createExtractor(source.get(), ".aif", true));
+        REQUIRE(extractor != nullptr);
+
+        const AudioSpec spec = extractor->getAudioSpec();
+        CHECK(spec.sampleRate == 8000);
+        CHECK(spec.numChannel == 2);
+        CHECK(spec.durationMs == 1000);
+    }
+
+    /* 上限保留：连续 20 个 0 长未知块仍判死。修复跳过逻辑不等于拆掉病态输入的最后一道防线
+       （`invalidChunkCount > 15`），否则「合法的 16 个以上未知块」与「垃圾数据」就没有分界了。 */
+    TEST_CASE("AIFF unknown chunk guard still rejects pathological input")
+    {
+        synthetic_aiff::AiffLayout layout;
+        layout.unknownChunkSizes.assign(20, 0);
+
+        TempMediaDir temp("aifChunkGuard");
+        const std::string path = temp.write("many.aif", synthetic_aiff::makeAiffBytes(layout));
+        REQUIRE_FALSE(path.empty());
+
+        std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extractor(
+            ExtractorFactory::createExtractor(source.get(), ".aif", true));
+        CHECK(extractor == nullptr); // 工厂在 init 失败时释放对象并返回空
     }
 }

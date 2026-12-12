@@ -925,9 +925,9 @@ TEST_SUITE("ExtractorRealMedia")
     // 别的用例会往里塞测试替身（`.dup_unit_test_ext` 之类），所以只断言「覆盖」不比对全等。
     TEST_CASE("supported extensions match the registry")
     {
-        const std::vector<std::string> expected = { ".aac", ".aiff", ".ape", ".asf", ".flac",
-                                                    ".m4a", ".mkv",  ".mp3", ".ogg", ".wav",
-                                                    ".wma" };
+        const std::vector<std::string> expected = { ".aac", ".aif", ".aiff", ".ape", ".asf",
+                                                    ".flac", ".m4a", ".mkv", ".mp3", ".ogg",
+                                                    ".wav", ".wma" };
 
         std::vector<std::string> documented;
         documented.reserve(defaultExtractorMap.size());

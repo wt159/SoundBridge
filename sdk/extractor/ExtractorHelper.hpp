@@ -37,6 +37,7 @@ static const std::unordered_map<std::string, standardExtractors> defaultExtracto
     { ".m4a", M4A_EXTRACTOR },
     { ".ogg", OGG_EXTRACTOR },
     { ".aiff", AIFF_EXTRACTOR },
+    { ".aif", AIFF_EXTRACTOR },
     { ".asf", ASF_EXTRACTOR },
     { ".ape", APE_EXTRACTOR },
     { ".mkv", MKV_EXTRACTOR },
