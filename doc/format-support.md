@@ -32,7 +32,7 @@
 | `.mkv` | `MKVExtractor` | ffmpeg demux + 分包 | 完整 | **有** | 仓库内 `music-mkv.mkv` 的容器时长字段是错的（把采样数当毫秒），**故意保留**作为「不轻信容器声明」的回归样本 |
 | `.mka` | `MKVExtractor` | ffmpeg demux + 分包 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：与 `.mkv` 同一个 demuxer（`matroska,webm` 的 extensions 含 `mka`），零新读取代码 |
 | `.au` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Sun/NeXT `.au`，ffmpeg `au` demuxer，PCM（仓库素材为 `pcm_s16be` / 16 kHz / 单声道 / 24.87 s） |
-| `.w64` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Wave64 / Sony Wave64。**注意它与 RIFF 的两条差异**——chunk size 字段**含 24 字节头**、且必须是 8 的倍数（靠补零，不靠 1 字节 padding）；仓库原素材两条都违反，已重包且保留原 PCM 负载 |
+| `.w64` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Wave64 / Sony Wave64。**注意它与 RIFF 的两条差异**——chunk size 字段**含 24 字节头**、且必须是 8 的倍数（靠补零，不靠 1 字节 padding）；仓库原素材两条都违反，已重包且保留原 PCM 负载。**判死点已二分定位**：只有 `fmt ` size=44 是致命的——ffmpeg 的 w64 解析读 18 字节 `ff_wave_format` 后按 `size − 40` 跳过余量（即它假定 payload ≥ 24），44 只留 20 字节，跳过 4 字节后正好落在 `data` GUID 的中间，GUID 不匹配 ⇒ 无音频流 ⇒ `End of file`；riff size 与 data size 的违规**不触发**该错误（单独修任一处仍失败），但仍违反规范，故一并修正 |
 | `.nsp` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：CSL NSP（`FORM` + `DS16`）。ffmpeg 4.4.4 **有** `nsp` demuxer；此前「无 demuxer」的记载是错的 |
 
 最后四行的「提取器」列写 `MKVExtractor` 是**复用的类名**，不表示容器是 Matroska：
