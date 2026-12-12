@@ -247,6 +247,8 @@ stage 的完整内容 = 白名单 22 + 许可 12（`LICENSE` + `THIRD-PARTY-NOTI
 - 便携包放 `music/README.txt` 占位，使一级探测（`<exe>/music`）必然命中：用户把音乐放进该目录即开箱可用，不必赌解压后 `<exe>/../../music` 恰好存在。
 - 「根为空」与「根存在但目录缺失」必须区分：前者静默（正常状态），后者按 `app-ui-spec.md` §3.5 走 Warning + 空列表、不弹窗。
 
+**注（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498) / 裁决 [#499](https://github.com/wt159/SoundBridge/issues/499)、[#502](https://github.com/wt159/SoundBridge/issues/502)）**：上列最后一条的「前者静默（正常状态）」**读作「不告警、不弹窗、不写 Warning、不阻塞」**，不含「界面不得有任何文字」。自本日起两档在列表区各有一条**状态标识**（`app-ui-spec.md` §8.13）：空根显示 `NO LIBRARY FOLDER`，根存在但目录缺失显示 `LIBRARY FOLDER MISSING` 并保留 Warning。形态判定与 §4.1 的判据不变——**安装态仍不做默认探测，空根仍是终态、不是错误**；文案只陈述配置事实，不构成告警通道，也不新增任何键。
+
 ## 5. 安装器
 
 ### 5.1 选型
