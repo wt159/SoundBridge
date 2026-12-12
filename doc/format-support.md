@@ -51,6 +51,15 @@
 - **设备侧不用动**：设备规格固定 `AUDIO_S16SYS`，`applyGainRamp` 作用于**设备格式**的 ring 输出（`MusicPlayer.cpp:912` 传的是 `m_devSpec.format`），24-bit 永远到不了增益环节——#520 普查里「增益也缺 S24」那一条只对「设备本身就是 24-bit」成立，而设备不是。
 - **两种素材路径不可互相替代**：覆盖度矩阵（`AudioDecodeProcess`）只证明「24-bit 提取 + 时长推导」；「24-bit 能播」由 `sdk/test/unit/test_stream_decoder.cpp` 的 `24-bit source is resampled to the device format instead of failing at start` 锁（`start()` 必须成功 + 产出字节量在下界之上）。`MediaSmoke` 走的是 `AudioDecodeProcess`，**不碰 `AudioResample` 与设备，绿了也不算可播**。
 
+### chunk 对齐：已知块也要补 padding（2026-12-12，[#521](https://github.com/wt159/SoundBridge/issues/521)）
+
+AIFF/AIFC 的 chunk 一律在**偶字节边界**上对齐：`chunkSize` 为奇数时，其后还有 1 字节 padding，而 padding **不计入** `chunkSize`。这条与 chunk 是否被识别无关，但曾经的实现只在**未知块**分支里补，于是「尾部带 padding 的已知块」把解析器带偏：
+
+- **判死机制**：`SSND` 的 `chunkSize = 8 + 数据字节`，24-bit 单声道配奇数帧即为奇数。少补这 1 字节时 `offset` 停在最后一个 padding 字节上，下一轮把它当 chunk 头读、`readAt` 不足 8 字节 ⇒ `m_validFormat = false` ⇒ `createExtractor` 返回空。上层只能报「文件损坏」——文件其实是好的。
+- **现场来源**：TagLib `tests/data/noise.aif`（1ch / 24-bit / 44.1 kHz / 101 帧；`FLLR` 4034 偶 + `SSND` 311 奇，文件 4400 B）。它同时是「`FLLR` 与 24-bit 与奇数长度共存」的唯一真实样本，**未入库**（许可与体积，见 #521 收口评论）；库里等价形状由 `music-aif-24bit.aif` 承担。
+- **FORM 是唯一例外**：它的 payload 就是后续所有 chunk，按 `chunkSize` 奇偶补字节会直接把头读歪。上游有的写入器把 `formSize` 写成「body − 1」（TagLib 那份 4391 vs 4392，没算尾部 padding），解析器不读 `formSize`，所以两种写法都吃得下。
+- **判据落点**：`test_extractor_isolated.cpp` 的 `AIFF odd-sized SSND consumes its trailing pad byte`（合成素材复刻 4400 B 布局并断言长度）+ 覆盖度矩阵的 `music-aif-24bit.aif` 一行；变异「删掉统一 padding 规则」与「去掉 FORM 例外」各自红一次。
+
 ## 覆盖度基线（来源 [#16](https://github.com/wt159/SoundBridge/issues/16)）
 
 用例在 `sdk/test/unit/test_media_coverage.cpp` 的 `MediaCoverage` 套件里：20 份素材覆盖上表 16 个
@@ -71,6 +80,13 @@
 > 只加 **1 行**——现为 **21 行 / 16 个扩展名**。上一段的「20 行」以及后文所有「15 行 / 16 行」都是
 > 更早时点值，原样保留；复核按 21 行重跑。这一行证明的是「24-bit 提取 + 时长推导」
 > （`declared 2000ms / measured 2000ms`），**不证明可播**——见上文「位深」一节的最后一条。
+>
+> **矩阵在 2026-12-12 再加过一行**（[#521](https://github.com/wt159/SoundBridge/issues/521)）：
+> `music-aif-24bit.aif`（1 s / 44.1 kHz / 单声道 / **24-bit**，44101 帧 ⇒ `SSND` 132311 为奇数、
+> 尾部带 1 字节 padding；形状照 TagLib `noise.aif` 实测布局复刻，含 `FLLR` 4034）。它不新增扩展名，
+> 只加 **1 行**——现为 **22 行 / 16 个扩展名**。这一行的价值不在位深（那由 `music-s24.wav` 盖住），
+> 而在文件级地压住「已知块也要按奇偶补 padding」：修之前尾部带 padding 的 `SSND` 会让整份文件判
+> NO_INIT。复核按 22 行重跑 `-ts=MediaCoverage -s`，更早的「20 行 / 21 行」都是时点值、原样保留。
 
 **增量路径下的分工（2026-11-05，地图 #42 / #52）**：本节的 1% 双向容差只判「完好素材的标称时长可不可信」，
 量测仪器仍是 `AudioDecodeProcess`（按 #47 改为遍历包工厂拼整段），15 行 `declared` / `measured` 数值

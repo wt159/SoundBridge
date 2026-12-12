@@ -68,6 +68,10 @@ struct AiffLayout {
     std::size_t unknownChunksBeforeComm = 0;
     // false = 故意不写奇数长度块的 padding 字节（对照素材，不该被当成正常路径）。
     bool padUnknownChunks = true;
+    // true = FORM 的 size 字段写成「body − 1」，复刻 TagLib `noise.aif` 的写法（4391 vs 4392：
+    // 它没把尾部 padding 算进去）。解析器不读 formSize，这条用来证明「不依赖它」，
+    // 同时让「FORM 例外」那条规则变得可判——真按 chunkSize 奇偶给 FORM 补字节，头就错位。
+    bool formSizeShortByOne = false;
 };
 
 // 一个 chunk 在文件里占的字节数：8 字节头 + payload + （奇数长度时的 1 字节 padding）。
@@ -116,7 +120,7 @@ inline std::vector<char> makeAiffBytes(const AiffLayout &layout)
 
     std::vector<char> bytes(8 + body, 0);
     std::memcpy(&bytes[0], "FORM", 4);
-    putBE32(bytes, 4, body);
+    putBE32(bytes, 4, layout.formSizeShortByOne ? body - 1 : body);
     std::memcpy(&bytes[8], "AIFF", 4);
 
     size_t offset = 12;

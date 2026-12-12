@@ -54,6 +54,7 @@ ctest --test-dir build -R sdk_decode_tests --output-on-failure
 ```
 
 ## NOTES
+- **chunk 型容器（AIFF/AIFC、RIFF）的 padding 与块的种类无关**：奇数 `chunkSize` 之后一律跟 1 字节 padding，且 padding **不计入** `chunkSize`。AIFF 曾只在「未知块」分支里补，于是尾部带 padding 的 `SSND`（24-bit 单声道 + 奇数帧 = `8 + 3n` 为奇）让 offset 停在 padding 上、下一轮当 chunk 头读 ⇒ 整份文件判 NO_INIT（#521，TagLib `noise.aif` 实测）。规则写在 `AIFFExtractor::init` 的循环尾部，`FORM` 是唯一例外（它的 payload 就是后续所有 chunk）。Wave64 是反例：它的 size 字段**含** 24 字节头且必须 8 的倍数，用补零而非 1 字节 padding。
 - `sdk/extractor/CMakeLists.txt` 通过 `file(GLOB_RECURSE "*.cpp")` 收源；新 `.cpp` 文件通常无需手动登记，但新增头/目录仍要确认构建与注册链都通。
 - 支持扩展名并不总是“一目录一实现”：`ExtractorFactory.cpp` 里 `.wma`、`.amr` 目前复用 `ASFExtractor`。
 - `mp3/ID3.*` 与 `FileSearch.*` 也在这个模块边界内，不要误判成 `sdk/utils/` 职责。

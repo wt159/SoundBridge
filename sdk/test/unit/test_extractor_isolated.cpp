@@ -378,15 +378,19 @@ TEST_SUITE("ExtractorIsolated")
     TEST_CASE("AIFF odd-sized SSND consumes its trailing pad byte")
     {
         synthetic_aiff::AiffLayout layout;
-        layout.sampleRate     = 44100;
-        layout.channels       = 1;
-        layout.bitsPerSample  = 24;
-        layout.framesOverride = 101; // 101 × 3 B = 303 ⇒ SSND chunkSize 311（奇数）
+        layout.sampleRate        = 44100;
+        layout.channels          = 1;
+        layout.bitsPerSample     = 24;
+        layout.framesOverride    = 101; // 101 × 3 B = 303 ⇒ SSND chunkSize 311（奇数）
+        layout.formSizeShortByOne = true; // TagLib 那份的 formSize = 4391（文件 4400）
         layout.unknownChunkSizes.push_back(4034);
 
         const std::vector<char> bytes = synthetic_aiff::makeAiffBytes(layout);
         // 与上游那份逐字节同长：布局若漂移（多加/少加 padding），这里先红。
         CHECK(bytes.size() == 4400u);
+        // formSize 字段也被复刻成 4391（body − 1，奇数）：解析器若按 chunkSize 奇偶给 FORM
+        // 补字节，头部就错位——「FORM 例外」这条规则由此可判（变异 M2）。
+        CHECK(static_cast<int>(static_cast<unsigned char>(bytes[7])) == (4391 & 0xFF));
 
         TempMediaDir temp("aifOddSsnd");
         const std::string path = temp.write("odd.aif", bytes);
