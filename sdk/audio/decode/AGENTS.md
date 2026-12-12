@@ -32,6 +32,7 @@ sdk/audio/decode/
 - 不要再给 `AudioStreamDecoder` 加同步的单步解码入口（曾经的 `decodeNext()`，见 #18）。它天生要对三类 codec 维护三套语义，而 FLAC/Vorbis 的实例化开销使“每轮新建 + 只解一帧”成为最自然的写法，实测每轮产出的 FNV 指纹完全相同却返回「有进度」——`while (ret != EOS)` 永不终止。需要同步拿 PCM 就用 `AudioDecodeProcess`。
 - 旧整块视图（getMetaData() / getPacketizedMetaData()）与整块 runDecode() 已在 #66 contract 退场；生产链零调用，接口按票面仅保留测试专用。
 - 不要忽略 `av_parser_init()` 失败后的 fallback 路径；当前实现允许 parser 不可用时直接 packet decode。
+- **不要给 Opus 建 parser**（#527）：ffmpeg 4.4 的 `opus` parser 对**已经完整**的 Opus 包一包都不吐出——把整段 41 包 / 9338 B 一次性喂进 `av_parser_parse2`，它全部消耗但输出 0 包，解码端因此拿到 0 帧（现场只有一行 `Error parsing Opus packet header`，`mergeDecodeBuffer size: 0`）。`AudioDecode::Impl` 因此按 codec 跳过 `av_parser_init`：Opus 的包边界由解复用器给出，「parser 找边界」这个前提对它不成立。
 - 不要把 `AudioDecodeProcess` 用在超大流媒体场景里假装它是流式解码器；它会累计 `m_decBufVec` 再 merge。
 - 不要直接假设 `start()` 后很快到 `EOS`；现有测试都用 `waitForDecoderState()` / `waitForDecoderStateWithDrain()` 轮询。
 - 不要把 `AUDIO_CODEC_ID_NONE` 当成错误；对 WAV 之类无压缩数据，`AudioDecodeProcess` 会直接使用 extractor metadata。

@@ -71,6 +71,13 @@ TEST_SUITE("MediaCoverage")
             // 形状照 TagLib `tests/data/noise.aif` 实测复刻（含 `FLLR` 4034）；上游那份未入库，
             // 原因见 #521 收口评论（许可与体积）。扩展名仍只算 `.aif` 一个。
             { "music-aif-24bit.aif", ".aif" },
+            // #527：两条 avformat 面扩展名，与 #523 同形（同提取器、换扩展名）。
+            // `.amr` 是 AMR-NB 裸流（`#!AMR\n`，8 kHz 单声道，无容器头）；
+            // `.opus` 是 Ogg Opus（2ch / 48 kHz），**不**走 `OGG_EXTRACTOR`——那条路只有
+            // libvorbisfile / libFLAC 两条原生解码分支且没有包工厂。两份素材都来自
+            // ffmpeg fate-suite（`amrnb/12.2k.amr`、`ogg/intro-partial.opus`），见 #527。
+            { "music-amr.amr", ".amr" },
+            { "music-opus.opus", ".opus" },
         };
 
         const size_t kMediaCaseCount = sizeof(kMediaCases) / sizeof(kMediaCases[0]);

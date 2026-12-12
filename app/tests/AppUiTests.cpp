@@ -952,21 +952,23 @@ void AppUiTests::l8_duration_slot_format_and_layout()
     const QDir mediaDir(QCoreApplication::applicationDirPath() + "/../../music");
     QVERIFY2(mediaDir.exists(), qPrintable("regression media dir missing: " + mediaDir.path()));
     const QStringList mediaFiles = mediaDir.entryList(QDir::Files, QDir::Name);
-    /* 25 条 = 21 条既有素材 + `music-aif.aif`（#518 注册 `.aif` 时的覆盖度素材）
-       + `music-mka.mka`（#523 注册 `.mka` 时的覆盖度素材）
-       + `music-s24.wav`（#520 的 24-bit / 3 B/采样素材，位深维度不新增扩展名）
-       + `music-aif-24bit.aif`（#521 的奇数长度 `SSND` + 尾部 padding 素材，同上不新增扩展名）。 */
-    QCOMPARE(mediaFiles.size(), 25);
+    /* 27 条 = 17 条与格式面无关的既有素材 + 10 条格式面覆盖素材
+       （`music-aif.aif` / `music-aif-24bit.aif` / `music-mka.mka` / `music-au.au` /
+       `music-w64.w64` / `music-nsp.nsp` / `music-wwsig.wsig` / `music-s24.wav` /
+       `music-amr.amr` / `music-opus.opus`）。
+       注意 `小镇姑娘-陶喆.96.amr` 算在「既有」那一侧：它是 ASF/WMA 改名，从来不是 AMR 素材。 */
+    QCOMPARE(mediaFiles.size(), 27);
 
     /* 样本批二：已注册扩展名。清单**不在此另写一份**（§8.10「不留第二套白名单」），
-       取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 17（2026-12-12 #523 起；此前 13，
-       再前 12）——注册表增减时这条会红，须按 §3.1 注第 4 条重估不变量（这是**特性**，
+       取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 19（2026-12-13 #527 起；此前 17，
+       #523 前 13，再前 12）——注册表增减时这条会红，须按 §3.1 注第 4 条重估不变量（这是**特性**，
        不是维护负担）。
-       两次重估同一结论：本不变量对扩展名集合的依赖只是「逐个跑一遍省略路径」，不改变任何
+       三次重估同一结论：本不变量对扩展名集合的依赖只是「逐个跑一遍省略路径」，不改变任何
        宽度算法、行宽、字号或内边距 —— #518 的 `.aif` 是同容器别名扩展名，#523 的
-       `.mka`/`.au`/`.w64`/`.nsp` 是同提取器（`MKVExtractor`）的四个 avformat 容器。 */
+       `.mka`/`.au`/`.w64`/`.nsp` 是同提取器（`MKVExtractor`）的四个 avformat 容器，
+       #527 的 `.amr`/`.opus` 是同一提取器的另外两个 avformat 容器。 */
     const std::vector<std::string> registered = ExtractorFactory::registeredExtensions();
-    QCOMPARE(static_cast<int>(registered.size()), 17);
+    QCOMPARE(static_cast<int>(registered.size()), 19);
 
     /* 基名必须长到**一定**触发省略：整条 fit 时不进入省略路径，「尾部包含格式段」
        会退化成恒真（§3.1 注第 1 条；研究快照实测 `music.wav` 最小保全宽 78 px

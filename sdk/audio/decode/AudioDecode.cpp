@@ -130,7 +130,15 @@ AudioDecode::Impl::Impl(AudioCodecID codec, AudioDecodeCallback *callback,
         return;
     }
     LOG_INFO(LOG_TAG, "avcodec_find_decoder success: %s", avcodec_get_name(m_avCodecID));
-    m_parserCtx = av_parser_init(m_codec->id);
+    // Opus 是「parser 反而有害」的反例：ffmpeg 4.4 的 opus parser 对**已经完整**的 Opus 包
+    // 一个都不吐出——把整段 41 包 / 9338 B 一次性喂进去，`av_parser_parse2` 全部消耗、
+    // 输出 0 包，解码端因此拿到 0 帧（#527 实测：`intro-partial.opus` 走 parser 路径
+    // `mergeDecodeBuffer size: 0`，日志只有 `Error parsing Opus packet header`）。
+    // Opus 的包边界由解复用器给出，不存在「需要 parser 找边界」的情形，故不为它建 parser，
+    // 直接走下面 `decodePackets()` 的逐包分支。
+    if (m_codec->id != AV_CODEC_ID_OPUS) {
+        m_parserCtx = av_parser_init(m_codec->id);
+    }
     if (!m_parserCtx) {
         LOG_WARNING(LOG_TAG, "av_parser_init failed: %s, fallback to packet decode",
                     avcodec_get_name(m_avCodecID));

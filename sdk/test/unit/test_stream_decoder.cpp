@@ -1,6 +1,8 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include "../fixtures/SkipGuard.hpp"
 #include <string>
+#include <algorithm>
+#include <vector>
 #include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
@@ -402,6 +404,88 @@ TEST_CASE("24-bit source is resampled to the device format instead of failing at
 }
 
 
+// #527：`.opus` / `.amr` 走的是「通用 avformat 提取器 + ffmpeg 逐包解码」这条生产路径
+// （`MKVExtractor` + `runFfmpegPacketLoop`），判据分三段，各挡一种已知失败形态：
+//   1. spec 必须来自容器：Opus 恒 48 kHz（`OpusHead` 里的 44100 只是原始采样率，
+//      解码恒 48 kHz）、AMR-NB 8 kHz 单声道；spec 为 0 时下游所有换算都退化；
+//   2. `start()` 必须成功；
+//   3. 产出字节数必须落在「标称时长 × 设备格式」的窄区间——只判 `start()` 会漏掉
+//      「启动了但一个包都没解出来」：`.opus` 的真实形态就是 `mergeDecodeBuffer size: 0`
+//      （ffmpeg 4.4 的 opus parser 对完整包一包都不吐，`AudioDecode` 已按 codec 跳过 parser）。
+TEST_CASE("avformat-sourced Opus and AMR play through the ffmpeg packet loop")
+{
+    struct PacketLoopCase {
+        const char *fileName;
+        const char *extension;
+        int sampleRate;
+        int channels;
+        size_t lowerBytes;
+        size_t upperBytes;
+    };
+    // 设备格式固定为 makeDevSpec()（44.1 kHz / 2ch / 16-bit），两组上下界都按它换算：
+    //   music-opus.opus：0.807 s ⇒ 重采样后约 143 KB；
+    //   music-amr.amr ：5.68 s ⇒ 重采样后约 1002 KB。
+    // 下界防「只解出开头」（解码器 flush 缺失时的典型形态），上界防重复解码。
+    const PacketLoopCase cases[] = {
+        { "music-opus.opus", ".opus", 48000, 2, 125000, 165000 },
+        { "music-amr.amr", ".amr", 8000, 1, 940000, 1060000 },
+    };
+    const size_t caseCount = sizeof(cases) / sizeof(cases[0]);
+
+    RealMediaFixture fixture;
+    for (size_t i = 0; i < caseCount; ++i) {
+        const PacketLoopCase &item = cases[i];
+        INFO(std::string(item.fileName));
+        if (!fixture.exists(item.fileName)) {
+            skipCase((std::string("real-media: ") + item.fileName + " 未随仓库下发").c_str());
+            continue;
+        }
+
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor;
+        REQUIRE(fixture.create(item.fileName, item.extension, source, extractor));
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+
+        const AudioSpec srcSpec = extractor->getAudioSpec();
+        CHECK(srcSpec.sampleRate == item.sampleRate);
+        CHECK(srcSpec.numChannel == item.channels);
+        CHECK(srcSpec.durationMs > 0);
+
+        AudioRingBuffer ring(1 << 22);
+        AudioStreamDecoder decoder(&ring, makeDevSpec());
+        REQUIRE(decoder.start(extractor.get()) == sdk_utils::OK);
+
+        size_t produced = 0;
+        std::vector<char> drain(4096);
+        int waitedMs = 0;
+        while (waitedMs <= 15000) {
+            while (ring.availableRead() > 0) {
+                const size_t once = std::min(drain.size(), ring.availableRead());
+                const size_t got  = ring.read(drain.data(), once);
+                if (got == 0) {
+                    break;
+                }
+                produced += got;
+            }
+            if (decoder.state() == StreamDecoderState::EOS
+                || decoder.state() == StreamDecoderState::ERROR) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            waitedMs += 5;
+        }
+
+        CHECK(decoder.state() == StreamDecoderState::EOS);
+        MESSAGE(std::string(item.fileName) << ": produced " << produced << " B (expected "
+                                           << item.lowerBytes << ".." << item.upperBytes << ")");
+        CHECK(produced > item.lowerBytes);
+        CHECK(produced < item.upperBytes);
+
+        decoder.stop();
+    }
+}
+
 TEST_CASE("start with startThread false initializes without decoding")
 {
     SyntheticWavFixture fixture;
@@ -796,16 +880,19 @@ TEST_SUITE("AudioStreamDecoder with Real Media")
     {
         RealMediaFixture fixture;
         // real-media: amr
-        if (!fixture.exists("小镇姑娘-陶喆.96.amr")) {
-            skipCase("real-media: 小镇姑娘-陶喆.96.amr 未随仓库下发");
+        // 素材从 `小镇姑娘-陶喆.96.amr`（ASF/WMA 改名）换成真 AMR-NB：`.amr` 注册后伪素材
+        // 走的是 WMA 解码路径，这条用例名为 AMR 却在测别的 codec（#527）。
+        if (!fixture.exists("music-amr.amr")) {
+            skipCase("real-media: music-amr.amr 未随仓库下发");
             return;
         }
 
         std::shared_ptr<FileSource> source;
-        auto extractor = fixture.create("小镇姑娘-陶喆.96.amr", ".amr", source);
+        auto extractor = fixture.create("music-amr.amr", ".amr", source);
         REQUIRE(source != nullptr);
         REQUIRE(extractor != nullptr);
         REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        REQUIRE(extractor->getAudioCodecID() == AUDIO_CODEC_ID_AMR_NB);
 
         AudioRingBuffer ring(1 << 20);
         AudioSpec devSpec = extractor->getAudioSpec();

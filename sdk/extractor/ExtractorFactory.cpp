@@ -336,6 +336,11 @@ REGISTER_EXTRACTOR(".mka", MKVExtractor);
 REGISTER_EXTRACTOR(".au", MKVExtractor);
 REGISTER_EXTRACTOR(".w64", MKVExtractor);
 REGISTER_EXTRACTOR(".nsp", MKVExtractor);
+// 两个 avformat 面扩展名（#527），沿用同一条「不带 sniffer」理由。
+// `.opus` 特意**不**挂 `OGGExtractor`：后者只服务 libvorbisfile / libFLAC 两条原生解码分支，
+// 且没有包工厂，Opus 会在解码线程末尾 `decode failed`。
+REGISTER_EXTRACTOR(".amr", MKVExtractor);
+REGISTER_EXTRACTOR(".opus", MKVExtractor);
 // P2-1（issue #144 / #143 契约 §2）：HLS VOD 直通。只注册进工厂注册表、
 // 不进 defaultExtractorMap（FileSearch 本地扫描白名单不动，受支持格式清单不扩）。
 // 无 sniff：URL 直通分派在 MusicPlayList::_addMusic 按清单内容判定，扩展名仅作出口。

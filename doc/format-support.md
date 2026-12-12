@@ -34,8 +34,12 @@
 | `.au` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Sun/NeXT `.au`，ffmpeg `au` demuxer，PCM（仓库素材为 `pcm_s16be` / 16 kHz / 单声道 / 24.87 s） |
 | `.w64` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Wave64 / Sony Wave64。**注意它与 RIFF 的两条差异**——chunk size 字段**含 24 字节头**、且必须是 8 的倍数（靠补零，不靠 1 字节 padding）；仓库原素材两条都违反，已重包且保留原 PCM 负载。**判死点已二分定位**：只有 `fmt ` size=44 是致命的——ffmpeg 的 w64 解析读 18 字节 `ff_wave_format` 后按 `size − 40` 跳过余量（即它假定 payload ≥ 24），44 只留 20 字节，跳过 4 字节后正好落在 `data` GUID 的中间，GUID 不匹配 ⇒ 无音频流 ⇒ `End of file`；riff size 与 data size 的违规**不触发**该错误（单独修任一处仍失败），但仍违反规范，故一并修正 |
 | `.nsp` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：CSL NSP（`FORM` + `DS16`）。ffmpeg 4.4.4 **有** `nsp` demuxer；此前「无 demuxer」的记载是错的 |
+| `.amr` | `MKVExtractor` | ffmpeg demux + 分包 | **部分未知**：`format`/`bytesPerSample`=0 | **有** | 2026-12-13 起注册（[#527](https://github.com/wt159/SoundBridge/issues/527)）：AMR-NB **裸流**（`#!AMR\n` 魔数、无容器头），ffmpeg `amr` demuxer + 原生 `amrnb` 解码器。素材 `music-amr.amr`（8 kHz / 单声道 / 12.2 kbps / 5.68 s，来自 fate-suite `amrnb/12.2k.amr`），`declared 5680ms / measured 5680ms`。**注意库内另有一份 `小镇姑娘-陶喆.96.amr`，它是 ASF/WMA 改名**（头 `3026b275…`），现在由 avformat 按**内容**解复用成 WMA 播放——扩展名在这类文件上只是文件名的一部分，不是格式承诺。**AMR-WB 未纳入**：fate-suite `amrwb/*.awb` 实测是 3GP 容器（`ftyp3gp4`）而非裸 `.awb`，扩展名与内容不符，等真实样本再说 |
+| `.opus` | `MKVExtractor` | ffmpeg demux + 分包（**不用 ffmpeg 的 opus parser**） | **部分未知**：`format`/`bytesPerSample`=0 | **有** | 2026-12-13 起注册（[#527](https://github.com/wt159/SoundBridge/issues/527)）：Ogg 容器里的 Opus，解复用给出 48 kHz / 2ch。素材 `music-opus.opus`（0.807 s，来自 fate-suite `ogg/intro-partial.opus`），`declared 807ms / measured 812ms`。**特意不走 `OGGExtractor`**：那条路只服务 libvorbisfile / libFLAC 两条原生解码分支，且 OGG 提取器没有包工厂（`packetCount()` 落到基类默认 0），Opus 会在解码线程末尾落到 `decode failed`。**ffmpeg 的 opus parser 对完整包一包都不吐**（实测 41 包 / 9338 B 整块喂入，`av_parser_parse2` 全部消耗、输出 0 包 ⇒ 解出 0 帧），`AudioDecode` 已按 codec 跳过 parser |
 
 最后四行的「提取器」列写 `MKVExtractor` 是**复用的类名**，不表示容器是 Matroska：
+（2026-12-13 起为**六行**：`.amr` / `.opus` 同样复用这个类，理由相同——`#!AMR\n` 裸流与 Ogg 都由
+demuxer 按内容判定。）
 `MKVPacketReader` 用 `avformat_open_input(..., nullptr, ...)` 做内容探测、用
 `av_find_best_stream(AVMEDIA_TYPE_AUDIO)` 选流，所以这个类事实上是**通用 avformat 音频读取器**，
 容器只是 demuxer 的选择结果。`MKVExtractor::sniff` 是另一件事：它只认 EBML 头
@@ -87,6 +91,14 @@ AIFF/AIFC 的 chunk 一律在**偶字节边界**上对齐：`chunkSize` 为奇�
 > 只加 **1 行**——现为 **22 行 / 16 个扩展名**。这一行的价值不在位深（那由 `music-s24.wav` 盖住），
 > 而在文件级地压住「已知块也要按奇偶补 padding」：修之前尾部带 padding 的 `SSND` 会让整份文件判
 > NO_INIT。复核按 22 行重跑 `-ts=MediaCoverage -s`，更早的「20 行 / 21 行」都是时点值、原样保留。
+>
+> **矩阵在 2026-12-13 加过两行**（[#527](https://github.com/wt159/SoundBridge/issues/527)）：`.amr` 与
+> `.opus`，各配一份真实素材（`music-amr.amr` 8 kHz 单声道 5.68 s；`music-opus.opus` 48 kHz 立体声
+> 0.807 s，两份都取自 ffmpeg fate-suite，出处见上表）。它新增 **2 个扩展名**——现为
+> **24 行 / 18 个扩展名**。两行的 `declared / measured` 是 **5680 / 5680ms** 与 **807 / 812ms**；
+> `.opus` 那 5ms 差异来自容器 granule 与 `OpusHead` preskip（356 采样 ≈ 7.4ms）的口径差，
+> 本项目的解码链没有应用 `skip_samples` 侧数据（首 7ms 是解码器预热），远在 150ms 绝对容差之内。
+> 上一段的「22 行 / 16 个扩展名」是时点值，原样保留；复核按 24 行重跑。
 
 **增量路径下的分工（2026-11-05，地图 #42 / #52）**：本节的 1% 双向容差只判「完好素材的标称时长可不可信」，
 量测仪器仍是 `AudioDecodeProcess`（按 #47 改为遍历包工厂拼整段），15 行 `declared` / `measured` 数值
@@ -148,6 +160,8 @@ mp3/ogg 的提取器 `bytesPerSample` 是 0（会除零），而 aac/asf/mp3/wma
 | `.au` / `.nsp` / `.w64` / `.wsig` | 从未注册 | 素材或许可解，但补支持属于「扩格式面」，不在正确性基线范围内 |
 
 > **2026-12-12 更正（同日的 [#523](https://github.com/wt159/SoundBridge/issues/523) 漏改）**：上面那一行如今只剩 `.wsig` 有效——`.au` / `.nsp` / `.w64` 在当天已注册并移入上方的「受支持」表（素材本就随仓库下发，这正是原文「素材或许可解」的由来；`.wsig` 则由 `test_extractor_isolated.cpp` 的确定性拒绝用例锁住）。这不是规格变更，而是同一提交内的**表格同步缺陷**（本文件「维护规则」第 1、2 条要求新增/摘除格式必须同步本表）。原文保留不回改，判定按本条；下一轮审计看到这一行请按「只剩 `.wsig`」读。
+
+> **2026-12-13 更正（[#527](https://github.com/wt159/SoundBridge/issues/527)）**：上表**头两行已作废**——`.amr` 与 `.opus` 都在当天注册并移入「受支持」表。两行原文的**理由**也随实测改写：`.amr` 不再指向 `ASFExtractor`（改走通用 avformat 读取器），`.opus` 之所以长期不可用，不是「没有 Opus 解码器」（`avcodec` 有 `opus`），而是**没有包供给路径**——`OGGExtractor` 只有 libvorbisfile / libFLAC 两条原生分支、且无包工厂，`packetCount()` 落到基类默认 0 ⇒ 解码线程末尾 `decode failed`；ffmpeg 的 opus parser 又对完整包一包都不吐（见上表 `.opus` 行）。原文保留不回改，判定按本条。
 
 ## spec 完整性约定（来源 [#21](https://github.com/wt159/SoundBridge/issues/21)）
 

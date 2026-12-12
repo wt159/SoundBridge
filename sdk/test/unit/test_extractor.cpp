@@ -925,10 +925,10 @@ TEST_SUITE("ExtractorRealMedia")
     // 别的用例会往里塞测试替身（`.dup_unit_test_ext` 之类），所以只断言「覆盖」不比对全等。
     TEST_CASE("supported extensions match the registry")
     {
-        const std::vector<std::string> expected = { ".aac", ".aif", ".aiff", ".ape", ".asf",
-                                                    ".au",  ".flac", ".m4a", ".mka", ".mkv",
-                                                    ".mp3", ".nsp",  ".ogg", ".w64", ".wav",
-                                                    ".wma" };
+        const std::vector<std::string> expected = { ".aac", ".aif", ".aiff", ".amr", ".ape",
+                                                    ".asf", ".au",  ".flac", ".m4a", ".mka",
+                                                    ".mkv", ".mp3", ".nsp",  ".ogg", ".opus",
+                                                    ".w64", ".wav", ".wma" };
 
         std::vector<std::string> documented;
         documented.reserve(defaultExtractorMap.size());
@@ -943,9 +943,31 @@ TEST_SUITE("ExtractorRealMedia")
             CHECK(std::find(registered.begin(), registered.end(), ext) != registered.end());
         }
 
-        // .amr 曾被误注册到 ASFExtractor，.opus 曾只存在于枚举里——退回任何一个都是回归
-        CHECK(std::find(registered.begin(), registered.end(), ".amr") == registered.end());
-        CHECK(std::find(registered.begin(), registered.end(), ".opus") == registered.end());
+        // `.amr` / `.opus` 历史上是**虚报支持**的两例：前者曾注册到 `ASFExtractor`（解不出），
+        // 后者只存在于枚举里（无素材、无解码路径）。#527 起两者都有实测过的解码路径
+        // （通用 avformat 读取器 + 包工厂 + ffmpeg 解码器；`#!AMR\n` 裸流与 Ogg Opus 各一份
+        // 真实素材，`MediaSmoke` + 覆盖度矩阵各一行锁住），因此断言从「不得注册」翻成
+        // 「必须注册」。原先那条反向断言挡的是「注册了却解不出来」，现在由覆盖度矩阵承担同一职责
+        // ——只注册、不补素材的话，`every supported extension has a real-media coverage case`
+        // 与 `decoded PCM matches advertised duration` 会先红。
+        CHECK(std::find(registered.begin(), registered.end(), ".amr") != registered.end());
+        CHECK(std::find(registered.begin(), registered.end(), ".opus") != registered.end());
+    }
+
+    // 通用 avformat 读取器把解复用器给的 codec id **直接 static_cast** 成本项目枚举
+    // （`MKVExtractor::initWithFFmpegDemux`：`m_audioCodecID = static_cast<AudioCodecID>(info.codecId)`），
+    // 所以 `AUDIO_CODEC_ID_*` 的值不是自由选择，而是与 ffmpeg 的 `AVCodecID` 逐位对齐的跨项目契约。
+    // 写错锚点不会编译失败、也不会改变任何运行期行为（没有任何代码拿常量名做比较，
+    // 值只经由 cast 来回传递），只会让后来读代码的人对着 0x12100 之类的值做错误推理——
+    // 因此这条用**字面值**钉住（测试目标不引 ffmpeg 头，值取自 ffmpeg 4.4.4 的 AVCodecID）。
+    TEST_CASE("avformat-passthrough codec ids match ffmpeg AVCodecID")
+    {
+        CHECK(static_cast<int>(AUDIO_CODEC_ID_AMR_NB) == 0x12000);
+        CHECK(static_cast<int>(AUDIO_CODEC_ID_AMR_WB) == 0x12001);
+        CHECK(static_cast<int>(AUDIO_CODEC_ID_OPUS) == 0x1503c);
+        // 两个显式锚点本来就是这套枚举的对齐基准，一起锁住，改动时先红在锚点上。
+        CHECK(static_cast<int>(AUDIO_CODEC_ID_MP2) == 0x15000);
+        CHECK(static_cast<int>(AUDIO_CODEC_ID_FFWAVESYNTH) == 0x15800);
     }
 
     TEST_CASE("APE audio spec from checked-in media")
