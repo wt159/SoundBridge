@@ -41,7 +41,15 @@ static const std::unordered_map<std::string, standardExtractors> defaultExtracto
     { ".asf", ASF_EXTRACTOR },
     { ".ape", APE_EXTRACTOR },
     { ".mkv", MKV_EXTRACTOR },
-    { ".wma", ASF_EXTRACTOR }
+    { ".wma", ASF_EXTRACTOR },
+    // 以下四项的**值**都是 `MKV_EXTRACTOR`，含义是「交给 `MKVExtractor` 这个类」，
+    // 不表示容器是 Matroska：`MKVPacketReader` 用 `avformat_open_input(..., nullptr, ...)`
+    // 做内容探测，索引用 `av_find_best_stream(AVMEDIA_TYPE_AUDIO)` ⇒ 它事实上是通用
+    // avformat 音频读取器，容器只是 demuxer 的选择结果（#519 / #523）。
+    { ".mka", MKV_EXTRACTOR },
+    { ".au", MKV_EXTRACTOR },
+    { ".w64", MKV_EXTRACTOR },
+    { ".nsp", MKV_EXTRACTOR }
 };
 
 // 扩展名归一化：补前导点 + ASCII 小写。注册表键、工厂查询（isSupportedExtension）

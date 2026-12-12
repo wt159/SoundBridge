@@ -53,6 +53,13 @@ TEST_SUITE("MediaCoverage")
             { "music-alac.m4a", ".m4a" },
             { "萨克斯机.asf", ".asf" },
             { "十七岁-陶喆.96.wma", ".wma" },
+            // #519 / #523：四个扩展名复用 `MKVExtractor`——它事实上是通用 avformat 读取器
+            // （`avformat_open_input(..., nullptr, ...)` 内容探测），容器只是 demuxer 的选择结果，
+            // 不是 Matroska 也一样走。这四行同时是「白名单与素材必须成对出现」的结构锁。
+            { "music-mka.mka", ".mka" },
+            { "music-au.au", ".au" },
+            { "music-w64.w64", ".w64" },
+            { "music-nsp.nsp", ".nsp" },
         };
 
         const size_t kMediaCaseCount = sizeof(kMediaCases) / sizeof(kMediaCases[0]);
