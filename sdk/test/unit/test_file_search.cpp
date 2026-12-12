@@ -7,6 +7,7 @@
 // 注册表只存小写键——大小写不敏感由归一化实现，而不是靠重复注册。
 //
 // 注：`sdk/test/TestFileSearch.cpp` 是不在 CMake 里的手工脚本，与本文件无关。
+#include "../fixtures/SyntheticAiff.hpp"
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
 #include <ExtractorFactory.h>
@@ -63,6 +64,35 @@ TEST_SUITE("FileSearch Extension Matching")
         CHECK(containsName(found, "mixed.Mp3"));
         CHECK(containsName(found, "weird.FlAc"));
         CHECK(containsName(found, "lower.wav"));
+    }
+
+    /* #518：`.aif` 与 `.aiff` 是同一种容器，但此前只注册了 `.aiff`——扫描白名单就是注册表，
+       于是真实 `.aif` 在播放列表里根本不可见。这条用**真 AIFF 字节**（不是改名的别的格式）
+       锁两件事：扫描收得进来、工厂选中的是 `AIFFExtractor`（16000 Hz 是这份合成素材的指纹）。 */
+    TEST_CASE("an .aif file is collected and handled by the AIFF extractor")
+    {
+        TempMediaDir temp("caseExtAif");
+        const std::vector<char> bytes = synthetic_aiff::makeToneAiffBytesAt(1, 16000, 1);
+        const std::string aifPath     = temp.write("tone.aif", bytes);
+        const std::string aiffPath    = temp.write("tone.aiff", bytes);
+        REQUIRE_FALSE(aifPath.empty());
+        REQUIRE_FALSE(aiffPath.empty());
+
+        const std::vector<std::string> found = recursiveFileSearch(temp.dir());
+        CHECK(found.size() == 2);
+        CHECK(containsName(found, "tone.aif"));
+        CHECK(containsName(found, "tone.aiff"));
+
+        CHECK(ExtractorFactory::isSupportedExtension(".aif"));
+        CHECK(ExtractorFactory::isSupportedExtension("AIF"));
+
+        FileSource source(aifPath.c_str());
+        REQUIRE(source.initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extractor(
+            ExtractorFactory::createExtractor(&source, ".aif", true));
+        REQUIRE_MESSAGE(extractor != nullptr, "`.aif` 没有取出提取器");
+        CHECK(extractor->getAudioSpec().sampleRate == 16000);
+        CHECK(extractor->getAudioSpec().numChannel == 1);
     }
 
     // 放宽的边界：只放宽大小写，不放进未注册扩展名，也不把无扩展名文件当音乐。

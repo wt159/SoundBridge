@@ -194,10 +194,23 @@ status_t AIFFExtractor::init()
                 }
             }
         } else {
+            // 未知 chunk（`CHAN` 通道布局、`FLLR` 填充、AIFC 扩展块…）：**连 payload 一起跳过**。
+            // 只计数不前进会把 payload 当下一段头继续读，累计超限后整个文件判死——真实世界的
+            // AIFF/AIFC 几乎都带这类块（#518）。
             if (invalidChunkCount++ > 15) {
                 m_validFormat = false;
                 break;
             }
+            // chunk 按偶字节边界对齐，padding 字节**不计入** chunkSize：漏掉它在奇数长度块上差
+            // 1 字节，其后所有头都错位（TagLib `noise.aif` 的 `FLLR` 声明 4033 B）。
+            // 头已在上面消耗 8 字节，故 `chunkSize == 0` 时 offset 仍前进、不会原地打转；
+            // 上面的上限保留，它挡的是「连续十几个 0 长块」这类病态输入。
+            off64_t skip = static_cast<off64_t>(ck.chunkSize);
+            if ((skip & 1) != 0) {
+                skip += 1;
+            }
+            LOGI("skip unknown chunkID=%#x, bytes=%lld", ck.chunkID, (long long)skip);
+            offset += skip;
         }
     }
 

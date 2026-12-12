@@ -41,6 +41,10 @@ TEST_SUITE("MediaCoverage")
             { "music-ape.ape", ".ape" },
             { "music-mkv.mkv", ".mkv" },
             { "俱乐部音乐循环-Freesound.aiff", ".aiff" },
+            // #518：`.aif` 是同一容器的别名扩展名（此前未注册 ⇒ 真实 `.aif` 在列表里不可见）。
+            // 这份素材自带一个奇数长度的 `FLLR` 未知块，顺带把「跳过未知 chunk」的修复
+            // 纳入覆盖度断言，而不只是单测。
+            { "music-aif.aif", ".aif" },
             { "小镇姑娘-陶喆.flac", ".flac" },
             { "像我这样的人-毛不易.128.mp3", ".mp3" },
             { "消愁-毛不易.320.mp3", ".mp3" },

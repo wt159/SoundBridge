@@ -20,6 +20,7 @@
 |---|---|---|---|---|---|
 | `.wav` | `WAVExtractor` | 项目自实现，PCM 直通 | 完整 | **有** | 兼容 `.w64` 之前先按不支持处理 |
 | `.aiff` | `AIFFExtractor` | 项目自实现 | 完整 | **有** | |
+| `.aif` | `AIFFExtractor` | 同上（同一容器，别名扩展名） | 完整 | **有** | 2026-12-12 起注册（[#518](https://github.com/wt159/SoundBridge/issues/518)）：此前扫描白名单里没有它，真实 `.aif` 在播放列表里不可见。素材 `music-aif.aif` 自带一个奇数长度 `FLLR` 未知块，兼作「跳过未知 chunk + 奇偶 padding」的回归样本 |
 | `.mp3` | `MP3Extractor` | ffmpeg + mp3 parser | **部分未知**：`format`/`bytesPerSample`=0 | **有** | 解码输出为 fltp（4 B/采样），真实格式由首帧回填 |
 | `.aac` | `AACExtractor` | ffmpeg + adts parser | 完整 | **有** | |
 | `.flac` | `FLACExtractor` | libFLAC 直解（不经 ffmpeg parser） | 完整 | **有** | 帧边界与 EOS 由 libFLAC 给出，不受分包策略影响 |
@@ -32,8 +33,13 @@
 
 ## 覆盖度基线（来源 [#16](https://github.com/wt159/SoundBridge/issues/16)）
 
-用例在 `sdk/test/unit/test_media_coverage.cpp` 的 `MediaCoverage` 套件里：15 份素材覆盖上表 11 个
+用例在 `sdk/test/unit/test_media_coverage.cpp` 的 `MediaCoverage` 套件里：16 份素材覆盖上表 12 个
 扩展名，随 `ctest -R sdk_unit_tests` 运行，净耗时约 2.5 秒。
+
+> **矩阵在 2026-12-12 加过一行**（[#518](https://github.com/wt159/SoundBridge/issues/518)）：`.aif` 与
+> `music-aif.aif`（2 s / 16 kHz / 单声道，由 `music.wav` 截 2 s 转大端 PCM 并插入 `FLLR` 4033 B 生成）。
+> 下表与后文里「15 份 / 11 个扩展名」的实测记录都是 **#518 之前**的时点值，原样保留、不回改；
+> 需要复核容差与偏差时，按 16 行重跑 `-ts=MediaCoverage -s`，新增那一行的读数单独看。
 
 **增量路径下的分工（2026-11-05，地图 #42 / #52）**：本节的 1% 双向容差只判「完好素材的标称时长可不可信」，
 量测仪器仍是 `AudioDecodeProcess`（按 #47 改为遍历包工厂拼整段），15 行 `declared` / `measured` 数值
