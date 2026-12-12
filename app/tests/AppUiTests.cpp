@@ -952,9 +952,10 @@ void AppUiTests::l8_duration_slot_format_and_layout()
     const QDir mediaDir(QCoreApplication::applicationDirPath() + "/../../music");
     QVERIFY2(mediaDir.exists(), qPrintable("regression media dir missing: " + mediaDir.path()));
     const QStringList mediaFiles = mediaDir.entryList(QDir::Files, QDir::Name);
-    /* 23 条 = 21 条既有素材 + `music-aif.aif`（#518 注册 `.aif` 时的覆盖度素材）
-       + `music-mka.mka`（#523 注册 `.mka` 时的覆盖度素材）。 */
-    QCOMPARE(mediaFiles.size(), 23);
+    /* 24 条 = 21 条既有素材 + `music-aif.aif`（#518 注册 `.aif` 时的覆盖度素材）
+       + `music-mka.mka`（#523 注册 `.mka` 时的覆盖度素材）
+       + `music-s24.wav`（#520 的 24-bit / 3 B/采样素材，位深维度不新增扩展名）。 */
+    QCOMPARE(mediaFiles.size(), 24);
 
     /* 样本批二：已注册扩展名。清单**不在此另写一份**（§8.10「不留第二套白名单」），
        取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 17（2026-12-12 #523 起；此前 13，

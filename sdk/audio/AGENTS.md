@@ -30,6 +30,8 @@ sdk/audio/
 - `AudioStreamDecoder` 已用 `Optional<Lazy<std::shared_ptr<AudioResample>>>` 延迟创建重采样器；需要重置时跟随现有 Optional 赋空对象模式，不要改成裸指针缓存。
 - `device/` 走 SDL 全局初始化与回调模型；任何改动都要同时考虑 `open → start → stop → close` 状态转换，而不是只看单个 API。
 - `resample/` 依赖 `AudioSpec` 到 FFmpeg sample format/channel layout 的映射；新增格式支持时先补映射，再看测试。
+- 24-bit（`AudioFormatS24`）在链路上是 **3 字节紧凑打包**，swr 没有对应输入格式：`AudioResample` 把它映射到 `AV_SAMPLE_FMT_S32`，并在把调用方的字节拷进自己的缓冲区时左移 8 位扩宽（等值，不是量化）。因此**样本数必须按调用方的帧宽（3×声道）算**，用 `m_inSpec.bytesPerSample`（=4×声道）做除数只会交出四分之三的样本——这是 #520 修好后仍在的一条约束，见 `doc/format-support.md` 的「位深」一节。
+- 设备规格固定 `AUDIO_S16SYS`，`applyGainRamp` 作用在**设备格式**的 ring 输出上；不要以为 24-bit 源会走到软件增益那条路。
 - `decode/` 同时依赖 FFmpeg 与 `extractor` 暴露的 codec/spec；如果解码问题只在某个容器上出现，先排查 extractor 元数据是否正确。
 
 ## ANTI-PATTERNS

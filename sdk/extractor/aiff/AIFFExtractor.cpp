@@ -247,6 +247,14 @@ void AIFFExtractor::AudioBuffer2HostEndian(AudioBuffer::AudioBufferPtr &audioBuf
         if (spec.bytesPerSample == 2) {
             uint16_t *p = (uint16_t *)(audioBuf->data() + i);
             *p          = U16_AT((uint8_t *)(audioBuf->data() + i));
+        } else if (spec.bytesPerSample == 3) {
+            // 24-bit PCM 是 3 字节紧凑打包、没有 4 字节对齐的容器，#520 之前这里没有分支，
+            // 于是大端样本被原样交给下游（S24 的语义是小端打包）。逐字节倒序即可，
+            // 不必借助 32 位整型：读越界 1 字节在包尾会踩到下一个包的元数据。
+            uint8_t *p = (uint8_t *)(audioBuf->data() + i);
+            const uint8_t head = p[0];
+            p[0]               = p[2];
+            p[2]               = head;
         } else if (spec.bytesPerSample == 4) {
             uint32_t *p = (uint32_t *)(audioBuf->data() + i);
             *p          = U32_AT((uint8_t *)(audioBuf->data() + i));
