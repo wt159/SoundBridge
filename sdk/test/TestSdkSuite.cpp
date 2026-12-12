@@ -731,7 +731,9 @@ bool test_extractor_isolated()
     printf("   WMA done, ok=%d\n", ok);
 
     printf("\n12. Testing AMR...\n");
-    ok &= test_extractor_single(".amr", "小镇姑娘-陶喆.96.amr");
+    // #527：改指真 AMR-NB。此前指向 `小镇姑娘-陶喆.96.amr`，那份素材实际是 ASF/WMA 改名，
+    // 在 `.amr` 未注册的年代靠内容嗅探落到 ASFExtractor，测的不是 AMR。
+    ok &= test_extractor_single(".amr", "music-amr.amr");
     printf("   AMR done, ok=%d\n", ok);
 
     printf("\n=== All isolated tests done ===\n\n");
@@ -931,18 +933,16 @@ bool test_extractor_spec()
         }
     }
 
-    // AMR (uses ASFExtractor)
+    // AMR（#527 起走通用 avformat 读取器；素材换成真 AMR-NB）
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip(
-                "\xe5\xb0\x8f\xe9\x95\x87\xe5\xa7\x91\xe5\xa8\x98-\xe9\x99\xb6\xe5\x96\x86.96.amr",
-                ".amr", "ExtractorSpec amr", src, ext)) {
+        if (fixture.openOrSkip("music-amr.amr", ".amr", "ExtractorSpec amr", src, ext)) {
             ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec amr initCheck");
             if (ext && ext->initCheck() == sdk_utils::OK) {
                 AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec amr sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec amr numChannel");
+                ok          &= check(s.sampleRate == 8000, "ExtractorSpec amr sampleRate");
+                ok          &= check(s.numChannel == 1, "ExtractorSpec amr numChannel");
                 ok          &= check(s.durationMs > 0, "ExtractorSpec amr durationMs");
             }
         }

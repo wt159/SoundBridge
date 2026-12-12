@@ -56,5 +56,7 @@ ctest --test-dir build -R sdk_decode_tests --output-on-failure
 ## NOTES
 - **chunk 型容器（AIFF/AIFC、RIFF）的 padding 与块的种类无关**：奇数 `chunkSize` 之后一律跟 1 字节 padding，且 padding **不计入** `chunkSize`。AIFF 曾只在「未知块」分支里补，于是尾部带 padding 的 `SSND`（24-bit 单声道 + 奇数帧 = `8 + 3n` 为奇）让 offset 停在 padding 上、下一轮当 chunk 头读 ⇒ 整份文件判 NO_INIT（#521，TagLib `noise.aif` 实测）。规则写在 `AIFFExtractor::init` 的循环尾部，`FORM` 是唯一例外（它的 payload 就是后续所有 chunk）。Wave64 是反例：它的 size 字段**含** 24 字节头且必须 8 的倍数，用补零而非 1 字节 padding。
 - `sdk/extractor/CMakeLists.txt` 通过 `file(GLOB_RECURSE "*.cpp")` 收源；新 `.cpp` 文件通常无需手动登记，但新增头/目录仍要确认构建与注册链都通。
-- 支持扩展名并不总是“一目录一实现”：`ExtractorFactory.cpp` 里 `.wma`、`.amr` 目前复用 `ASFExtractor`。
+- 支持扩展名并不总是「一目录一实现」：`ExtractorFactory.cpp` 里 `.wma` 复用 `ASFExtractor`；`.mka` / `.au` / `.w64` / `.nsp` / `.amr` / `.opus` 六项复用 `MKVExtractor`（它事实上是通用 avformat 读取器，容器由 demuxer 按内容判定）。
+- **`.opus` 不要挂到 `OGGExtractor`**（#527）：Ogg 容器的事实容易误导——`OGGExtractor` 只有 libvorbisfile / libFLAC 两条**原生解码分支**，且没有包工厂（`packetCount()` 落到基类默认 0），Opus 会一路走到解码线程末尾的 `decode failed`。走通用 avformat 读取器才能拿到 Opus 包（`avcodec` 有 `opus` 解码器）。
+- **AMR 是裸流**：AMR-NB 以 `#!AMR\n` 开头、没有容器头（fate-suite 里的 `amrwb/*.awb` 实测反而是 3GP 容器，扩展名不可信）。判断这类格式能不能被 avformat 吃下，用内容探测而不是扩展名。
 - `mp3/ID3.*` 与 `FileSearch.*` 也在这个模块边界内，不要误判成 `sdk/utils/` 职责。

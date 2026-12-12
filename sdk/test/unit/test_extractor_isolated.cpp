@@ -253,22 +253,28 @@ TEST_SUITE("ExtractorIsolated")
     {
         RealMediaFixture fixture;
         // real-media: amr
-        if (!fixture.exists("小镇姑娘-陶喆.96.amr")) {
-            skipCase("real-media: 小镇姑娘-陶喆.96.amr 未随仓库下发");
+        // #527 起指向**真 AMR-NB**：此前这条用的是 `小镇姑娘-陶喆.96.amr`，而那份素材的头是
+        // ASF GUID（`3026b275…`）、实际内容是 WMA，能过全靠「扩展名未注册 ⇒ 内容嗅探走 ASFExtractor」。
+        // 现在 `.amr` 已注册到通用 avformat 读取器，伪素材会按内容解复用成 WMA、把这类的故意
+        // 验证变成「测了别的格式」——真 AMR 的 spec 与 codec 在下面直接断言。
+        if (!fixture.exists("music-amr.amr")) {
+            skipCase("real-media: music-amr.amr 未随仓库下发");
             return;
         }
 
         std::shared_ptr<FileSource> source;
         std::unique_ptr<ExtractorHelper> extractor
-            = fixture.create("小镇姑娘-陶喆.96.amr", ".amr", source);
+            = fixture.create("music-amr.amr", ".amr", source);
 
         REQUIRE(source != nullptr);
         REQUIRE(extractor != nullptr);
         REQUIRE(extractor->initCheck() == sdk_utils::OK);
 
         AudioSpec spec = extractor->getAudioSpec();
-        CHECK(spec.sampleRate > 0);
-        CHECK(spec.numChannel > 0);
+        CHECK(spec.sampleRate == 8000);
+        CHECK(spec.numChannel == 1);
+        CHECK(extractor->getAudioCodecID() == AUDIO_CODEC_ID_AMR_NB);
+        CHECK(spec.durationMs > 0);
     }
 
     /* #518：未知 chunk 必须按「chunkSize + 奇偶 padding」跳过。

@@ -28,7 +28,8 @@ enum standardExtractors {
 
 // 受支持格式的唯一真源：扫描（FileSearch）与断言都以它为机器可读清单，
 // 人读版本见 doc/format-support.md，二者由 test_extractor.cpp 的一致性用例锁定。
-// 不要把未实现解码路径的扩展名写进来——.amr 与 .opus 曾在此处虚报支持。
+// 不要把未实现解码路径的扩展名写进来——.amr 与 .opus 曾在此处虚报支持
+// （#527 之前两者既没有可用素材，`.opus` 也没有包供给路径）。
 static const std::unordered_map<std::string, standardExtractors> defaultExtractorMap = {
     { ".wav", WAV_EXTRACTOR },
     { ".aac", AAC_EXTRACTOR },
@@ -49,7 +50,14 @@ static const std::unordered_map<std::string, standardExtractors> defaultExtracto
     { ".mka", MKV_EXTRACTOR },
     { ".au", MKV_EXTRACTOR },
     { ".w64", MKV_EXTRACTOR },
-    { ".nsp", MKV_EXTRACTOR }
+    { ".nsp", MKV_EXTRACTOR },
+    // #527：同样交给通用 avformat 读取器。`.opus` 是 Ogg 容器，但**不能**走 `OGG_EXTRACTOR`——
+    // 那条路只有 libvorbisfile / libFLAC 两条原生解码分支，且 OGG 提取器没有包工厂
+    // （`packetCount()` 落到基类默认 0）⇒ Opus 会在解码线程末尾落到「decode failed」。
+    // 走 avformat 则解复用给出 Opus 包、`avcodec` 的 `opus` 解码器解码（实测存在）。
+    // `.amr` 是 AMR-NB 裸流（`#!AMR\n` 魔数、无容器头），同理由 `amr` demuxer 解复用。
+    { ".amr", MKV_EXTRACTOR },
+    { ".opus", MKV_EXTRACTOR }
 };
 
 // 扩展名归一化：补前导点 + ASCII 小写。注册表键、工厂查询（isSupportedExtension）
