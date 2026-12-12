@@ -49,6 +49,14 @@ QListWidget#mListWidget QScrollBar::sub-page:vertical {
 background: transparent;
 }
 
+/* 空列表的状态标识（规格 §8.13 / 地图 #498）：只写 color。
+   禁止 font-size —— 字号由 mainwindow.cpp 的 setFont 单点声明（与 IDLE / NO LYRICS
+   同档），此处再写一份会覆盖它，而 sizeHint() 量的是代码那一份（§7 更正九 / #474）。
+   背景不重声明：继承 QWidget 基础规则，与列表底色同为 #25242a。 */
+QLabel#mEmptyHint {
+color: rgba(255,255,255,160);
+}
+
 QCheckBox#mAutoSkipCheck {
 color: rgba(255,255,255,180);
 }

@@ -6,6 +6,7 @@
 #include "lyricsview.h"
 #include "runtimeshape.h"
 #include <QApplication>
+#include <QBoxLayout>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -540,6 +541,31 @@ void MainWindow::musicLayout()
     mNowPlayingSubtitle->setContentsMargins(0, 2, 0, 0);
     mNowPlayingTitle->setContentsMargins(0, 0, 0, 8);
 
+    /* 空列表的状态标识（§8.13 / 地图 #498）：叠在列表视口中央的一行英文短句。
+       父取 `viewport()` 而不是列表自身——挂在列表上会盖住滚动条；挂上去也不破拖放，
+       `findDnDTarget` 沿 `parentWidget()` 上溯到 `acceptDrops()` 的主窗口（#466）。
+       几何交给零边距布局：手工 `setGeometry` 不随 `resizeEvent` 重算，实测见 #500，
+       而主窗口没有可复用的 `eventFilter`（零个），走过滤要另写一套视口钩子。
+       字号只在**这一处**声明，与 `IDLE` / `NO LYRICS` 同属状态标识档；qss 只写颜色
+       —— qss 的 `font-size` 会覆盖 `setFont`，而 `sizeHint()` 量的是代码那一份
+       （§7 更正九 / #474）。放在 subtitle 字体设定之后，取的才是最终值。 */
+    mEmptyHint = new QLabel(mListWidget->viewport());
+    mEmptyHint->setObjectName("mEmptyHint");
+    mEmptyHint->setFont(mNowPlayingSubtitle->font());
+    mEmptyHint->setAlignment(Qt::AlignCenter);
+    mEmptyHint->setWordWrap(false);
+    /* 不接管鼠标：既不吃点击，也不影响主窗口接拖放。 */
+    mEmptyHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+    /* `QLabel` 构造后即为隐藏，这里再显式声明一次：呈现由档位驱动，不靠"默认"，
+       且档位 0 的写法是 `setVisible(false)` 而不是只清空文本。 */
+    mEmptyHint->setVisible(false);
+    {
+        QBoxLayout *hintLayout = new QBoxLayout(QBoxLayout::LeftToRight, mListWidget->viewport());
+        hintLayout->setContentsMargins(0, 0, 0, 0);
+        hintLayout->setSpacing(0);
+        hintLayout->addWidget(mEmptyHint, 0, Qt::AlignCenter);
+    }
+
     QFont autoSkipFont = mAutoSkipCheck->font();
     autoSkipFont.setPixelSize(10);
     mAutoSkipCheck->setFont(autoSkipFont);
@@ -951,16 +977,60 @@ void MainWindow::scanLibraryRoot(const QString &root)
        安装态首次启动就会去扫 cwd，判据是「安装态下 addMusicDirectory 零调用」。
        静默返回也是语义的一部分：根为空是正常状态，不扫描、不告警、不弹窗。 */
     if (root.isEmpty()) {
+        /* 根为空 ⇒ 档 1，正是本节要说明的那一档；守卫早退前也要定一次档。 */
+        updateEmptyHint();
         return;
     }
     QDir dir(root);
     QDir libraryDir(dir.absolutePath());
-    if (libraryDir.exists()) {
+    /* 快照（§8.13）：这里算一次就固定，渲染帧不再 I/O。目录被外部删除后须重扫才
+       落到档 2——与 §8.10 的「换根 / 重扫」语义一致，不新增刷新点。 */
+    mRootState = libraryDir.exists();
+    if (mRootState) {
         m_commands->addMusicDirectory(libraryDir.absolutePath().toUtf8().constData());
     } else {
         LogMessage(LogLevel::Warning, kTag, "dir not exist");
         LogPrintf(LogLevel::Warning, kTag, "dir is %s", root.toUtf8().constData());
     }
+    updateEmptyHint();
+}
+
+void MainWindow::updateEmptyHint()
+{
+    /* 三态定档（§8.13）。判定输入只有两项配置层事实：`mMusicDirectory` 与扫描快照
+       `mRootState` —— 不判「扫描是否结束」（没有完成信号：`onFilesIgnored` 只在有
+       文件被剔除时触发，零文件永不触发），也不判「目录里有没有可播放音频」
+       （那是数据态，一律沉默）。 */
+
+    /* 档位只在**列表零行**时成立：这是 §8.13 能力边界的首句。列表非空时叠文案会
+       盖在行上，而且档 1 完全可能与满列表共存——`Open files` 与拖入都不写
+       `mMusicDirectory`，用户完全可以「没配曲库根但有 20 首」。 */
+    int tier = 0;
+    if (mListWidget->count() == 0) {
+        if (mMusicDirectory.isEmpty()) {
+            tier = 1;
+        } else if (!mRootState) {
+            tier = 2;
+        }
+    }
+    /* 只在档位变化时写：位置帧逐帧重写会平白带出一次 update（§8.13「呈现」）。
+       `isVisible()` 在有祖先隐藏时恒假，不能拿来当"已写过"的标志，故用档位快照。 */
+    if (tier == mEmptyHintTier) {
+        return;
+    }
+    mEmptyHintTier = tier;
+    switch (tier) {
+    case 1:
+        mEmptyHint->setText(QStringLiteral("NO LIBRARY FOLDER"));
+        break;
+    case 2:
+        mEmptyHint->setText(QStringLiteral("LIBRARY FOLDER MISSING"));
+        break;
+    default:
+        mEmptyHint->setText(QString());
+        break;
+    }
+    mEmptyHint->setVisible(tier != 0);
 }
 
 QString MainWindow::resolveMusicRoot(const QString &injected) const
@@ -1354,6 +1424,9 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         mListWidget->setUpdatesEnabled(true);
         mListWidget->doItemsLayout();
         mListWidget->viewport()->update();
+        /* 条数只在列表帧变 ⇒ 空态档位只在这里重算（§8.13）。位置帧零写入，
+           #427 的位置帧预算（17.7–20.5 µs）不受影响。 */
+        updateEmptyHint();
     } else if (trackChanged) {
         mListWidget->viewport()->update();
     }
