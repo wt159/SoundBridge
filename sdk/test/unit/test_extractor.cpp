@@ -926,8 +926,9 @@ TEST_SUITE("ExtractorRealMedia")
     TEST_CASE("supported extensions match the registry")
     {
         const std::vector<std::string> expected = { ".aac", ".aif", ".aiff", ".ape", ".asf",
-                                                    ".flac", ".m4a", ".mkv", ".mp3", ".ogg",
-                                                    ".wav", ".wma" };
+                                                    ".au",  ".flac", ".m4a", ".mka", ".mkv",
+                                                    ".mp3", ".nsp",  ".ogg", ".w64", ".wav",
+                                                    ".wma" };
 
         std::vector<std::string> documented;
         documented.reserve(defaultExtractorMap.size());
