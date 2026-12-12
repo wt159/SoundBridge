@@ -75,10 +75,13 @@
 | `btn_urlConfirm` | `QPushButton` | 新增 | URL 浮层的确认按钮（§8.11） |
 | `btn_urlCancel` | `QPushButton` | 新增 | URL 浮层的取消按钮（§8.11） |
 | `mLyricsView` | `QWidget` 子类（`LyricsView`，自绘） | 新增 | 歌词区，占原封面位（§8.12） |
+| `mEmptyHint` | `QLabel` | 新增 | 空列表的状态标识，叠层于 `mListWidget` 视口内居中（§8.13） |
 
 **注（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`btn_favorite` / `btn_menu` / `btn_volume` 三行的「角色」列保留时点原文（占位），现行角色以 §8.4–§8.6 为准；`mListMask` 行随死代码删除作废，见 §7 更正四。
 
 「待补」由图外执行票补齐；补齐前，依赖这四个锚点的判据标「未满足」。
+
+**注（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498)）**：末行 `mEmptyHint` 标「新增」是**登记在先、实现随后**——本图零生产代码，锚点由图表外的执行票落地。落地前 `UI-L12` 标「未满足」、`UI-A1`（锚点集合比对）必然红，属预期；`AppUiTests.cpp` 的 `kAnchors` 常量同批追加。现役锚点计数 **34 → 35**。
 
 ### 1.4 文案语言
 
@@ -90,6 +93,7 @@
 - **曲库入口文案（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`Add music`（`btn_add` 文本与提示）、`Open files`（`btn_addFiles` 文本）、`Set library folder`（`btn_addDir` 文本）、`Rescan library`（`btn_rescan` 文本）。四条均为按钮/菜单项文本，无前缀、无标点。剔除汇总文案 `N FILES IGNORED - UNSUPPORTED FORMAT` 属 subtitle 档，逐字定义见 §5.2 注记（`N` 为十进制、无前导零）。
 - **歌词文案（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：`NO LYRICS`（`mLyricsView` 在「有当前曲目但无可读歌词」档的占位，全大写、无标点，与 `IDLE` / `NOW PLAYING` / `SWITCHING` 同一大小写档）。无当前曲目时**不显示任何文案**，对齐 §2.5 的沉默口径。歌词正文与行文本逐字来自 `.lrc` 文件，属用户数据，不属锁定文案。
 - **网络音频源入口文案（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：`Open URL`（`btn_addUrl` 文本，与 `Open files` 同一句式）、`OPEN`（`btn_urlConfirm` 文本）、`CANCEL`（`btn_urlCancel` 文本）。后两条取**已在大写动作词表内**的 `OPEN` / `CANCEL`（`CANCEL` 与 `btn_cancelClear` 同词同写法），不引入第二套大小写词汇。`mUrlEdit` 的占位提示不属锁定文案。
+- **空态文案（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498)）**：`NO LIBRARY FOLDER`（档 1：未配置曲库根）、`LIBRARY FOLDER MISSING`（档 2：配置的目录不可用），分档与逐字见 §8.13。全大写、无标点、无连字符，与 `IDLE` / `NOW PLAYING` / `SWITCHING` / `NO LYRICS` 同一大小写档；名词取 `library folder`，与 §8.10 的 `Set library folder` 同词，不引入 `music folder` 第二套词汇。两档互斥，数据态**不显示任何文案**。属**状态标识**，不带动作指向（§10 第 9 条不解除，边界见 §7 更正十）。
 
 ### 1.5 新增控件流程
 
@@ -161,6 +165,13 @@
 不新增空状态引导文案（界外：§10）。
 
 **注（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：本表原本只描述「启动时无曲目」。列表编辑能力落地后，列表可能在**运行期**被删空，期望与本表逐字相同（标题 `—`、`IDLE`、`00:00`、播放按钮 `unchecked`），并且多一条：**面板若可见必须关闭**（§8.9）——否则会出现 §8.6 声明不存在的「空面板」。
+
+**注（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498) / 裁决 [#499](https://github.com/wt159/SoundBridge/issues/499)、[#501](https://github.com/wt159/SoundBridge/issues/501)、[#502](https://github.com/wt159/SoundBridge/issues/502)）**：本表首行（`列表 | 空，无占位提示`）与紧随的一行（`不新增空状态引导文案（界外：§10）`）的**判定对象**按本条改写；两处原文保留（时点 2026-11-21），§10 第 9 条**不解除**，口径依据见 §7 更正十。
+
+1. 列表区**可以不显示任何东西，也可以显示一条状态标识档英文短句**（`NO LIBRARY FOLDER` / `LIBRARY FOLDER MISSING`，§8.13）——两种结果都落在本表的期望之内。**不得**出现操作引导、按钮、链接、快捷键或下一步建议。
+2. 本表其余行（标题 `—`、subtitle、时间与滑块、播放按钮 `unchecked`、导航点击无可见变化）**逐字不变**。
+3. 时点差异是这条声明当初没有代价的原因：原行写于 2026-11-21 定稿期，**早于** `Add music` 入口（[#374](https://github.com/wt159/SoundBridge/issues/374)，11-30）与安装态不探测（[#390](https://github.com/wt159/SoundBridge/issues/390)，12-02）——当时界面上没有可指的入口，也无「装完即开就是空白窗口」的缺省首屏。
+4. 下方 [#260](https://github.com/wt159/SoundBridge/issues/260) 注的**运行期删空**同样适用：删空后属数据态 ⇒ **不显示文案**，与原注「期望与本表逐字相同」一致。
 
 ### 2.7 切歌等待的呈现（2026-11-23，地图 [#285](https://github.com/wt159/SoundBridge/issues/285) / [#289](https://github.com/wt159/SoundBridge/issues/289)）
 
@@ -302,6 +313,8 @@
 - 启动时扫描 `QCoreApplication::applicationDirPath() + "/../../music"`。
 - 目录不存在：列表为空，写一条 Warning 日志；不弹窗、不阻塞启动。
 - 扫描顺序即列表顺序；本文不承诺排序规则（归 SDK）。
+
+**注（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498) / 裁决 [#501](https://github.com/wt159/SoundBridge/issues/501)、[#502](https://github.com/wt159/SoundBridge/issues/502)）**：上列第二条的「列表为空、写一条 Warning、不弹窗、不阻塞启动」四项**全部不变**；新增的只是可见结果——列表区另显示一条状态标识 `LIBRARY FOLDER MISSING`（§8.13 档 2）。Warning 的档位、条数与日志内容不因此增减，仍不弹窗、不阻塞。
 
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：上列第一条是 #216 时点行为，现行口径为**两层来源**（§8.10）：① **曲库根**——唯一、持久化（`library/music_root`）、启动即扫，默认根按两级探测（`<exe>/music` 存在则用，否则 `<exe>/../../music`）；② **瞬态加入**——`btn_addFiles` 打开的单曲与拖入的文件/目录，会话内有效、不持久化、不改根。其余两条（目录不存在不弹窗、扫描顺序即列表顺序）不变。
 
@@ -613,6 +626,15 @@
 5. **不在本条修**：改「面板改无父构造」是独立的图外执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)，落地后上面第 1 条的 17 会变 6。本条**不把 17 写成将来值**，第 1 条只作时点记录。
 6. **构造顺序契约（[#493](https://github.com/wt159/SoundBridge/issues/493) 落地，2026-12-12）**：列表控件一律**无父构造** → `setObjectName` → 交给布局，即「`objectName` 必须在**首次 polish 之前**就位」。面板按此改为 `new QListWidget()`（原 `new QListWidget(this)`），第 1 条的 17 变 **6**，于是 §8.6 的 [#476](https://github.com/wt159/SoundBridge/issues/476) 注记第 4 条「8 vs 6 px」**重新为真**；面板行宽 271 → 282（名称区 218 → 229，§3.1 注第 5 条的锁宽承诺不变）。qss 一字未改。
 7. **第 3 条的边界与 `UI-L11`**：第 3 条禁止的是「以滚动条宽度为**前提**推导行宽」与把字面值写成通过条件；它**不**禁止把两处控件之间的**相对关系**作断言对象。`UI-L11` 的 `0 < panelSbW < mainSbW` 编码的是 §8.6 登记的有意密度差异，对字体、DPI 与密度微调都不敏感（改 6 → 5 仍绿，只有面板不再比主列表窄才红）。该判据的 `StyleSheetScope` **必须包住窗口构造**：运行期重新 `setStyleSheet` 会重新 polish 并抹平构造顺序缺陷，只包断言则判据恒绿；这条位置要求由判据内的状态断言（构造前 `qApp->styleSheet()` 非空）守护，不靠注释。
+
+**更正十（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498) / 裁决 [#499](https://github.com/wt159/SoundBridge/issues/499)、[#501](https://github.com/wt159/SoundBridge/issues/501)、[#502](https://github.com/wt159/SoundBridge/issues/502)）**：§2.5 的两处契约陈述（`列表 | 空，无占位提示`、`不新增空状态引导文案（界外：§10）`）与 §3.5 的「目录不存在：列表为空」按本条执行；三处原文一律保留，**§10 第 9 条不解除**。
+
+1. **判定对象改写，不是边界移动**：列表区允许出现**一条状态标识档英文短句**，说明「空在哪一层配置」（§8.13）。它不构成「空状态引导」——不含动作指向、不含控件、不含下一步建议。分界线是**「引导」= 动作指向**，不是「能否出现文字」：`NO LYRICS` 与 `NO LIBRARY FOLDER` 同属一格（§1.4 注）。
+2. **§10 零改动**：第 9 条「空状态引导文案、首次使用引导、关于对话框」三条仍全部界外，本图**未对任何一条做定向解除**，故 §10 不新增解除注记。判据方向相反：将来若在空态文案里写入动作（点名按钮、给快捷键、放链接、内嵌可点控件），那是**越界**，不是本条的延伸。
+3. **为什么不需要指向**：入口 `btn_add` 是**文字按钮**（`Add music`，§8.10 明写「恒 `enabled`——空列表恰是最需要入口的场景」）⇒ 空列表时屏幕上已有用英文词语表达的下一步。可发现性由**可见的文字入口**兑现，不由文案指代兑现；它由 `UI-LIB1` 的追加半边守着，**不为同一件事新增第二条判据**（更正八第 2 条）。
+4. **真值条件**：文案指称对象必须是**配置层**（`folder`），不得写 `NO MUSIC` / `NO TRACKS` 一类数据层断言——数据态（根存在但 0 行）一律沉默（§8.13），写数据层会在「目录里确有文件但不被支持」时成为**假陈述**。
+5. **视觉与几何不新增需求**：叠层在视口内居中、零边距布局、不占垂直空间、不改行高与行宽 ⇒ `UI-V1`–`UI-V3` 口径不变，`UI-V2` 的 960×540 判法不变。
+6. **计数与锚点**：在册判据 **102 → 103**（自动 90 不变、半自动 9 → 10、人工 3 不变），锚点 **34 → 35**（`mEmptyHint`）。明细以 §9.7.2 的计数注记与 §1.3 表为唯一真源，本条不复制判别式。
 
 ## 8. 占位控件与转正控件
 
@@ -1000,6 +1022,48 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 > **注记（2026-12-10，地图 [#459](https://github.com/wt159/SoundBridge/issues/459) / 裁决 [#461](https://github.com/wt159/SoundBridge/issues/461)）**：本节判据区扩为 `UI-LYR1`–`UI-LYR9`（`UI-LYR8` 自动、`UI-LYR9` 半自动，见 §9.7.2）；上一句的人工冒烟**追加一步**：悬停被截断的长句应读出全文，未截断的行悬停不弹浮层。「布局 / 命中几何」一律由同一份纯函数结果给出（绘制与命中不得各写一套算式）——两套算式漂移时浮层会指向错行，属目视最难发现的缺陷。
 
+### 8.13 空列表的状态标识（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498)）
+
+**能力边界**：列表零行时，主界面**可以**用一条英文短句说明「空在哪一层配置」；**不显示**操作引导、按钮、链接、快捷键与下一步建议（§10 第 9 条不解除，边界与理由见 §7 更正十）。
+
+#### 数据来源与三态判定
+
+判定输入只有两项，**都取配置层**：`mMusicDirectory`（只在启动三级解析与换根时写入）与扫描时快照 `mRootState`（`scanLibraryRoot()` 内部已算过 `QDir(root).exists()`，落成成员即可）。**渲染帧禁止 I/O**（§2.4 注记的帧预算口径）。
+
+| 档 | 判定 | 呈现 |
+|---|---|---|
+| 档 1 未配置曲库根 | `mMusicDirectory.isEmpty()` | `NO LIBRARY FOLDER` |
+| 档 2 配置的目录不可用 | 根非空，且快照为「目录不存在」 | `LIBRARY FOLDER MISSING` |
+| 数据态 | 其余（扫描中间态 / 目录内无可播放音频 / 运行期删空） | **不显示**（`setVisible(false)` + 空串） |
+
+- **两档互斥**，任一时刻至多一条文案；判定轴选**时序上无歧义的量**（配置态），不选会被异步刷新的量（数据态）。
+- `scanSongs()` 在构造期同步发起 ⇒ 快照必然早于首帧，不存在「档 2 判不出」的窗口。
+- 快照只在每次 `scanLibraryRoot()` 刷新：目录被外部删除后须重扫才落到档 2。这与 §8.10 的「换根 / 重扫」语义一致，**不新增刷新点**。
+
+#### 呈现
+
+- **载体**：`mListWidget->viewport()` 上的居中叠层 `QLabel`，锚点 `mEmptyHint`（§1.3）。父取 `viewport()` 而非列表自身——取列表会盖住滚动条。
+- **几何**：视口上的**零边距布局 + `Qt::AlignCenter`**，不写 `setGeometry`（手工几何不随 `resizeEvent` 重算）。不占垂直空间、不改行高与行宽。
+- **字号**：与 `IDLE` / `NO LYRICS` 同档（状态标识档），**只在代码里声明一处**（`setFont(mNowPlayingSubtitle->font())`）；`style.qss` 只写颜色、**禁写 `font-size`**（§7 更正九 / [#474](https://github.com/wt159/SoundBridge/issues/474)）。
+- **鼠标**：`WA_TransparentForMouseEvents` ⇒ 不接管点击、不拦截拖放（拖放本由主窗口接：`findDnDTarget` 沿 `parentWidget()` 上溯到 `acceptDrops()`）。
+- **可见性**：`QLabel` 构造后默认隐藏，须显式 `show()`；隐藏一律用 `setVisible(false)`（不是只清空文本）。`setText` / `setVisible` **只在档位变化时**写，不在位置帧重复写。
+- **宽度**：视口宽 **308 px**（960×540 与 1200×720 同宽），两句在本套件环境实测 156 / 198 px ⇒ **不触发省略**。将来若超出，复用 `listrow::elidedName` 单点，不新增第二处省略口径。
+
+#### 与扫描中间态的关系
+
+档 2 由**快照**决定，与扫描进度无关；扫描期间列表可能先空后满，但档位不变 ⇒ **不新增「扫描中」状态**，§8.10 的「不做进度指示、允许可见空帧」零改动。数据态沉默同时覆盖「清空后重扫」的空帧（§2.5 注 / §8.10）。
+
+#### 不做
+
+1. 不显示操作引导、按钮、链接、快捷键（§10 第 9 条不解除；入口 `Add music` 已是常驻可见的文字按钮，§8.10）。
+2. 不做首次使用引导，不做「第 N 次进入」的衰减或抑制——状态标识没有次数语义。
+3. 不为「根存在但目录里没有可播放音频」加提示：该档**没有**「扫描完成」这一可观测事实（`onFilesIgnored` 只在有文件被剔除时触发，零文件永不触发）。已登记为雾区，重开条件见 [#499](https://github.com/wt159/SoundBridge/issues/499)。
+4. 不新增 `AppUiPorts` 注入缝、不新增 SDK 读取面、不新增 ctest 目标、不新建 ADR。
+
+#### 判据
+
+`UI-L12`（三态呈现，半自动，§9.7.2）；可发现性的守卫挂在 `UI-LIB1` 的追加半边（空列表帧下 `btn_add` 可见 / 可用 / 文本逐字）。人工冒烟见 §9.3 步骤 31。
+
 ## 9. 判据与验收
 
 ### 9.1 编号与两类判据
@@ -1080,8 +1144,11 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 28 | 给一首素材配同目录 `<基名>.lrc`（含 `[offset:]` 与一行多标签各一处），播放并观察右栏原封面位 | 歌词按时间推进、当前行加粗高亮并垂直居中、长句右端省略；切到无 `.lrc` 的曲目立刻变 `NO LYRICS`，再切回歌词重新出现；列表为空时歌词区空白 | `UI-LYR5`（自动半边）+ 人工 |
 | 29 | 打开播放列表面板，按方向键把当前行移到非播放行，再对比两处列表 | 面板播放行与主列表播放行**同形**（左侧竖条 + 加粗 + 背景）；面板当前行与主列表选中行**同背景、无竖条、常规字重**；两处竖条宽度目视一致 | `UI-M2`（人工半边）、`UI-M7` |
 | 30 | 载入 `music/` 全部素材，不悬停地看三首同曲变体（`小镇姑娘-陶喆.flac` / `.128.mp3` / `.96.amr`）与最长条目 `俱乐部音乐循环-Freesound.aiff` 的**行尾**；再把窗口缩到 960×540 重复一次，并打开播放列表面板看同一批行 | 每条行尾的格式段（最后一个 `.` 之后那段）**无需悬停即可辨**；三变体三行互不相同；最小窗口与面板里同样成立 | `UI-L8`（自动半边）+ 人工 |
+| 31 | 清空 QSettings 后启动（安装态、无根）→ 记录列表区与底部按钮行；再把 `library/music_root` 指向一个**不存在**的目录 → 重启；最后指向一个有素材的目录 → 重启 | 三态依次为：列表区居中显示 `NO LIBRARY FOLDER` / 显示 `LIBRARY FOLDER MISSING` / **不显示任何文案**；三次都确认下方 `Add music` 可见可点、点开三项菜单可操作；文案不遮挡滚动条与行 | `UI-L12`（半自动半边）+ 人工 |
 
 **注（2026-12-11，地图 [#487](https://github.com/wt159/SoundBridge/issues/487) / 裁决 [#489](https://github.com/wt159/SoundBridge/issues/489) / [#490](https://github.com/wt159/SoundBridge/issues/490)）**：步骤 30 为本图新增，判的是**行内格式段是否可见**，与步骤 29（两处同构的饰形）、步骤 28（歌词悬停）都不合并。分工写死：**`UI-L8` 算「将画出的串」，本步确认「屏幕上确实如此」**——不重复逐条断言，也不承担 `toolTip` 兜底验收（兜底由 §3.1 注第 6 条的既有通道负责，本步只判「不悬停时能否读到」）。**本步不新增人工判据条目**（人工仍 3 条）：它是 `UI-L8` 自动断言的人眼复核，性质是「自动判据的冒烟伴随项」，与 `UI-V3`（判据本身即目视）不同档，故不进 §9.7.5 的永久人工清单。「缩窗口」一项针对的是 §3.1 注第 5 条的锁宽承诺（主列表栏 min = max 310、面板 `popup()` 锁宽 300），行宽本不该随窗口变化，**若缩窗口后格式段消失，说明锁宽点被破坏**，按缺陷报而不是按布局调整报。
+
+**注（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498) / 裁决 [#501](https://github.com/wt159/SoundBridge/issues/501)、[#502](https://github.com/wt159/SoundBridge/issues/502)）**：步骤 31 为本图新增，判的是**空态文案与入口的同屏共存**，与步骤 1（有素材的常态首屏）、步骤 30（行内格式）都不合并。**本步不新增人工判据条目**（人工仍 3 条）：它是 `UI-L12` 自动断言的**人眼复核**，性质同步骤 30，不进 §9.7.5 永久人工清单。三档现场的操作要点：档 1 与档 2 都不需要真实素材，档 3 用 `music/` 指根即可；若档 3 仍显示文案，说明判定轴被改成了数据态（违反 §8.13 的「数据态一律沉默」），按缺陷报。
 
 **注（2026-12-11，执行票 [#495](https://github.com/wt159/SoundBridge/issues/495)：步骤 30 的样本更正）**：上列步骤 30 的「三首同曲变体（`小镇姑娘-陶喆.flac` / `.128.mp3` / `.96.amr`）」**作废**，按本条执行——`.amr` 不在 `ExtractorFactory` 的注册表内（实测：`music/` 的 21 个文件里 `.amr` / `.au` / `.nsp` / `.w64` / `.wsig` 五个扩展名未注册，**不入列表**），照原文执行会在界面上找不到 `.96.amr` 那一行，进而被误判成「素材缺失」。正确样本是**两首可入列的同曲变体** `小镇姑娘-陶喆.flac` / `小镇姑娘-陶喆.128.mp3`（外加 `十七岁-陶喆.96.wma`——同为「`-<歌手>.<数字>.<扩展名>`」形态但**是另一首**，不要当成第三变体），再加最长条目 `俱乐部音乐循环-Freesound.aiff`。判法不变：「三变体三行互不相同」改读为「两变体两行互不相同，且与 `.96.wma` 那行也互不相同」。原文保留不改，判定以本条为准。
 
@@ -1195,6 +1262,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | L | `UI-L9` | 自动 | 注入 `playlist` + `playlistDurationsMs`（含 `0`、短于 `playlist`、为空三种）→ 行**文本**仍等于 `name` 原样（`UI-L1` 不受影响）、`toolTip` 第一行 = 原文且第二行为 `mm:ss` 或 `--:--`、快照缺项按 `0` 处理且不越界、不抛异常 |
 | L | `UI-L10` | 自动 | 同名不同目录两条（`A/same.mp3`、`B/same.mp3`）→ 相邻两行**条目文本相同**、`toolTip` **第三行不同**；目录为空的两条 → `toolTip` 为两行且不含空行（§3.1 注记第 1/3 条；与 `UI-L9` 共用同一注入夹具，差异只在目录快照） |
 | L | `UI-L11` | 自动 | 两处列表都压满到出滚动条（40 行）→ `0 < panelSbW < mainSbW`：面板滚动条**比主列表窄**（§8.6 登记的有意密度差异）。只判关系、不判字面像素；`StyleSheetScope` 包住窗口构造，且构造前断言 `qApp->styleSheet()` 非空（样式表晚于构造装载会让判据恒绿，§7 更正九第 6–7 条） |
+| L | `UI-L12` | 半自动 | 三档现场（`AppUiPorts` 注入空串 / 不存在的路径 / 存在的空临时目录）→ `mEmptyHint` 的 `isVisible()` 与 `text()` 逐字：`NO LIBRARY FOLDER` / `LIBRARY FOLDER MISSING` / 隐藏且空串（§8.13）。任一档追加三条关系式：`sizeHint().width() <= viewport()->width()`、`mEmptyHint` 中心与视口中心差 ≤ 1 px、`testAttribute(Qt::WA_TransparentForMouseEvents)` 为真。`StyleSheetScope` 包住窗口构造且构造前断言 `qApp->styleSheet()` 非空；**不判**像素色值与文案的字面宽度（offscreen 字体库 0 族，§9.7.3 第 5 条） |
 | T | `UI-T1`–`UI-T5`、`UI-T7` | 自动 | 点击控件 → fake 口调用序列与次数；`UI-T5` 断言 tooltip 文案循环；`UI-T7` 断言 `setAutoSkipOnError` 全程只被调用一次 |
 | T | `UI-T6` | 自动 | 临时 `QSettings` ini + 销毁重建 `MainWindow`，断言模式与勾选恢复 |
 | E | `UI-E1`、`UI-E3`、`UI-E5`、`UI-E7` | 自动 | 调 `handlePlayerError(...)` 的 `autoSkip=true` 分支 / 注入带错误 subtitle 的状态 → 断言 ` - SKIPPED`、` AT 00:03`、`N FILES CANNOT BE PLAYED` 形态，且未创建任何顶层窗口 |
@@ -1279,6 +1347,13 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 2. **前置条件**：两处列表都压满到出滚动条（40 行），否则滚动条不可见时 `width()` 不是生产取值——用例对两处都断言 `isVisible()`。
 3. **顺序要求**：`StyleSheetScope` 必须包住窗口**构造**，且构造前断言 `qApp->styleSheet()` 非空。运行期重新 `setStyleSheet` 会对既有控件重新 polish，把构造顺序的缺陷一起抹平（缺陷态下也绿），故作用域位置本身由断言守护（§7 更正九第 7 条）。
 4. **承重性验证（变异）**：① 面板改回有父构造 → `UI-L11` 红（面板 14 px > 主列表 8 px，offscreen 下的原生 extent）；② 作用域下移到断言处 → 红在顺序断言上。两条一起证明「关系式」与「作用域位置」都是承重件。
+
+**注记（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498) / 裁决 [#501](https://github.com/wt159/SoundBridge/issues/501)、[#502](https://github.com/wt159/SoundBridge/issues/502)）**：上表新增 1 条 `L` 区 `UI-L12`（**半自动**），并对 `UI-LIB1` **追加半边**（不改条目、不改计数）。在册总数 **102 → 103**，自动 **90 不变**，半自动 **9 → 10**，人工 **3 不变**（合计行与标题计数保留时点原文）。
+
+1. **为什么是半自动**：沉默档需要「根存在但 0 行」的**真实临时目录**现场，理由与 `UI-L6`、`UI-LIB10` 同构；判定值仍然全由机器读出（可见性 / 文本逐字 / 两条关系式 / 一条属性位），没有一条依赖人眼。
+2. **`UI-LIB1` 的追加半边**：把「`btn_add` 恒可用」从单点取样扩到**两态**——空列表帧下同样断言 `isVisible() && isEnabled() && text() == "Add music"`。空列表是 §8.10 指定的「最需要入口」的场景，该承诺此前**没有任何判据守着**。不新增条目、不改计数（等量扩写，先例为 [#453](https://github.com/wt159/SoundBridge/issues/453) 对 `UI-L9` / `UI-M6` 的做法）。
+3. **锚点与落点**：新增锚点 1 个（`mEmptyHint`，§1.3 **34 → 35**），`AppUiTests.cpp` 的 `kAnchors` 常量在图外实现票同步追加；落在既有 `sdk_app_ui_tests`（第 15 个目标），**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、不改 `TIMEOUT`、不动 `AppUiPorts` 四字段。
+4. **承重性验证（变异，图外票执行）**：① 把档 2 的判定改成恒假（永不进入档 2）→ 红在 `LIBRARY FOLDER MISSING` 的逐字断言；② 去掉 `WA_TransparentForMouseEvents` → 红在属性断言；③ 用「往 `QListWidget` 塞占位行」替代叠层 label → 红在 `count()` 相关既有判据（该载体已被实测判死，[#500](https://github.com/wt159/SoundBridge/issues/500)，不得作为备选）。三条各红一次，缺一条即视为判据未承重。
 
 ### 9.7.3 环境与隔离
 
@@ -1427,3 +1502,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-11（地图 [#487](https://github.com/wt159/SoundBridge/issues/487)，裁决 [#489](https://github.com/wt159/SoundBridge/issues/489) / [#490](https://github.com/wt159/SoundBridge/issues/490) / [#492](https://github.com/wt159/SoundBridge/issues/492)）：列表行内格式的可读性。§3.1 增两条注记（① 把 [#430](https://github.com/wt159/SoundBridge/issues/430) 注「格式已在第一行原文里」的**结论**升为**行为式不变量**——两处生产行宽下行内可见串的尾部包含格式段；禁止写像素阈值（闭式经实测缺口 24–52 px 已证伪）；与名称总长无关；成立范围显式有界；退化两态登记为生产不可达并给出两处锁宽点；兜底 = `toolTip` 首行原文；两处同构的判法为「单一纯函数 + 单一委托」，且不以判据证明「无第二份实现」。② `#427` 四项未取项的终态表：时长 / 目录 / 两套视觉语言三项已结清，格式一项本图关闭；检索排序等从未被取、仍属 §10 界外）；§3.7 增注（截断方式改 `Qt::ElideMiddle` 且方法由委托单点决定、视图级 `setTextElideMode` 属「声明值 ≠ 生效值」此后不得再写、行宽一律读 `viewport()->width()`、竖条不占名称区）；§7 增更正九（`#476` 注第 4 条的「滚动条 8 vs 6 px」是假值，时点值 8 / 17；行宽真源 = `viewport()->width()`；滚动条宽度是样式偏好不是契约）；§8.6 增注（面板行宽真源、槽宽量测输入、格式不变量在面板独立成立）；§9.3 增步骤 30（人工：行尾格式段不悬停可辨 + 最小窗口 + 面板）；§9.7.2 增计数注记（**101 不变**，等量替换 `UI-L8`：行宽改 `viewport()->width()`、字体改 `list->font()`、内边距与省略口径取生产实现、追加「尾部包含格式段」一条）。研究快照 [`docs/research/list-format-visibility-facts.md`](../docs/research/list-format-visibility-facts.md) 随本批归档进 master（[#442](https://github.com/wt159/SoundBridge/issues/442) 先例）。**零代码、零 SDK 改动**：`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段不变，不新增 ctest 目标、不新增锚点（§1.3 仍 34）。实施走图外执行票（切 `ElideMiddle` + 删两处视图级声明 + 两个接缝 + 改写 `UI-L8`）；滚动条宽度本身另走 [#493](https://github.com/wt159/SoundBridge/issues/493)。不新建 ADR（一行实现改动、可逆，权衡已定量）。
 - 2026-12-11（执行票 [#495](https://github.com/wt159/SoundBridge/issues/495)）：上条的实现落地。`listrow::elidedName` 成为列表行唯一的省略点（`paint()` 与判据共用），截断方式切 `Qt::ElideMiddle`；删除 `mainwindow.cpp` / `popuppanel.cpp` 两处视图级 `setTextElideMode`（委托先 `opt.text.clear()` 再进 `CE_ItemViewItem`，视图那一路对文本不生效）；`RowDelegate::padding()` 暴露生产内边距；`UI-L8` 等量改写（行宽取 `viewport()->width()`、字体取 `list->font()`、内边距与省略口径取生产实现、追加「行内可见串尾部包含格式段」两条样本批，扩展名批同时断言「确实被省略」）；`AppUiTests` 增 `sdk/cosmos` 编译期 include 以便扩展名样本查 `ExtractorFactory::registeredExtensions()`（不另立第二套白名单，§8.10）。规格侧两处**纯新增**注记：§3.1 注第 7 点后的 grep 表达式收窄（今日实测 `elidedText` 3 处：`listrow.cpp` 1 + `lyricsview.cpp` 2，后者属 §8.12 另一份契约且本票不动），§9.3 步骤 30 的样本更正（`.amr` 未注册、不入列表，改为两首可入列变体 + `十七岁-陶喆.96.wma`）。四条变异各红一次（`ElideRight` → 素材格式段丢失；行宽写死 288 → 288 ≠ 308；字体取 `QApplication::font()` → 17 ≠ 16；内边距写死 8 → 8 ≠ 6）。判据在册 101（自动 89 / 半自动 9 / 人工 3）、锚点 34、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；现役素材在两种行宽下仍全部 fit，故 `UI-V2` / `UI-V4` 基线不重拍。
 - 2026-12-12（执行票 [#493](https://github.com/wt159/SoundBridge/issues/493)，来自地图 [#487](https://github.com/wt159/SoundBridge/issues/487) 的裁决 [#492](https://github.com/wt159/SoundBridge/issues/492)）：面板滚动条宽度的构造顺序缺陷。§7 增更正九第 6–7 条（① 构造顺序契约：列表一律无父构造、`objectName` 在首次 polish 之前就位；面板按此修正后滚动条 17 → 6，§8.6 [#476] 注记第 4 条的「8 vs 6 px」重新为真，面板行宽 271 → 282、名称区 218 → 229。② 更正九第 3 条的边界：该条禁止以滚动条宽度**为前提**推导行宽与钉字面值，不禁止把两处控件的相对关系作断言对象；`UI-L11` 的样式表作用域必须包住窗口构造，位置由状态断言守护）；§8.6 增注（上条第 3 条的数值按新取值更新，口径不变）；§9.7.2 增 `UI-L11` 与计数注记（**101 → 102**，自动 **89 → 90**，半自动 9 / 人工 3 不变）。代码侧：`popuppanel.cpp` 的 `new QListWidget(this)` 改为 `new QListWidget()`（无父构造 + `setObjectName` + 交给布局），qss 一字未改；两轮变异各红一次（面板改回有父构造 → 关系断言红，面板 14 px > 主列表 8 px；作用域下移到断言处 → 顺序断言红）。**不改 SDK、不改 ABI**：`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段不变；不新增 ctest 目标、不新增锚点（§1.3 仍 34）。不新建 ADR（一行构造改动、可逆、权衡已定量）。
+- 2026-12-12（地图 [#498](https://github.com/wt159/SoundBridge/issues/498)，裁决 [#499](https://github.com/wt159/SoundBridge/issues/499) / [#501](https://github.com/wt159/SoundBridge/issues/501) / [#502](https://github.com/wt159/SoundBridge/issues/502)，研究 [#500](https://github.com/wt159/SoundBridge/issues/500)）：空列表的可发现性。§1.3 增 1 个锚点（`mEmptyHint`，**34 → 35**）；§1.4 增空态文案（`NO LIBRARY FOLDER` / `LIBRARY FOLDER MISSING`，数据态不显示）；§2.5 增注（两处契约陈述的**判定对象**改写，原文保留）；§3.5 增注（目录不存在的可见结果，Warning 与「不弹窗」不变）；§7 增更正十（分界线是「引导 = 动作指向」而非「能否出现文字」；**§10 第 9 条不解除**、不新增解除注记；可发现性由可见的文字入口 `Add music` 兑现，不为同一件事新增第二条判据；真值条件限定**配置层**，禁写数据层断言）；新增 §8.13（数据来源 / 三态判定 / 呈现 / 与扫描中间态的关系 / 不做 / 判据）；§9.3 增步骤 31（三档现场 + 入口同屏共存）；§9.7.2 增 `UI-L12`（**半自动**）与 `UI-LIB1` 追加半边、计数注记（**102 → 103**，自动 90 不变，半自动 **9 → 10**，人工 3 不变）；[`distribution-spec.md`](distribution-spec.md) §4.4 增注（「前者静默」读作「不告警」）。**零代码、零 SDK 改动**：`TrackInfo` / `PlayerCallbacks` / `SOUNDBRIDGE_ABI_VERSION` 2 / `PlayerCommandPort` 20 / `AppUiPorts` 四字段不变，不新增 ctest 目标、不改 `TIMEOUT`；`app/` 与 `sdk/` 的 diff 归零，实现走图外执行票。不新建 ADR（一条可逆的注记收窄，先例 ADR 0018 / [#459](https://github.com/wt159/SoundBridge/issues/459)）。
