@@ -952,16 +952,19 @@ void AppUiTests::l8_duration_slot_format_and_layout()
     const QDir mediaDir(QCoreApplication::applicationDirPath() + "/../../music");
     QVERIFY2(mediaDir.exists(), qPrintable("regression media dir missing: " + mediaDir.path()));
     const QStringList mediaFiles = mediaDir.entryList(QDir::Files, QDir::Name);
-    /* 22 条 = 21 条既有素材 + `music-aif.aif`（#518 注册 `.aif` 时补的覆盖度素材）。 */
-    QCOMPARE(mediaFiles.size(), 22);
+    /* 23 条 = 21 条既有素材 + `music-aif.aif`（#518 注册 `.aif` 时的覆盖度素材）
+       + `music-mka.mka`（#523 注册 `.mka` 时的覆盖度素材）。 */
+    QCOMPARE(mediaFiles.size(), 23);
 
     /* 样本批二：已注册扩展名。清单**不在此另写一份**（§8.10「不留第二套白名单」），
-       取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 13（2026-12-12 起；此前 12）——
-       注册表增减时这条会红，须按 §3.1 注第 4 条重估不变量（这是**特性**，不是维护负担）。
-       #518 的 `.aif` 是同一容器的别名扩展名，重估结论：本不变量对扩展名集合的依赖只是
-       「逐个跑一遍省略路径」，不改变任何宽度算法，故不新增判据、不改判法。 */
+       取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 17（2026-12-12 #523 起；此前 13，
+       再前 12）——注册表增减时这条会红，须按 §3.1 注第 4 条重估不变量（这是**特性**，
+       不是维护负担）。
+       两次重估同一结论：本不变量对扩展名集合的依赖只是「逐个跑一遍省略路径」，不改变任何
+       宽度算法、行宽、字号或内边距 —— #518 的 `.aif` 是同容器别名扩展名，#523 的
+       `.mka`/`.au`/`.w64`/`.nsp` 是同提取器（`MKVExtractor`）的四个 avformat 容器。 */
     const std::vector<std::string> registered = ExtractorFactory::registeredExtensions();
-    QCOMPARE(static_cast<int>(registered.size()), 13);
+    QCOMPARE(static_cast<int>(registered.size()), 17);
 
     /* 基名必须长到**一定**触发省略：整条 fit 时不进入省略路径，「尾部包含格式段」
        会退化成恒真（§3.1 注第 1 条；研究快照实测 `music.wav` 最小保全宽 78 px

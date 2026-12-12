@@ -18,7 +18,7 @@
 
 | 扩展名 | 提取器 | 解码路径 | spec 完整性 | 覆盖度断言 | 备注 |
 |---|---|---|---|---|---|
-| `.wav` | `WAVExtractor` | 项目自实现，PCM 直通 | 完整 | **有** | 兼容 `.w64` 之前先按不支持处理 |
+| `.wav` | `WAVExtractor` | 项目自实现，PCM 直通 | 完整 | **有** | 兼容 `.w64` 之前先按不支持处理（2026-12-12 起 `.w64` 已作为独立扩展名支持，见 `.w64` 行；本条只描述 `.wav` 在 `WAVExtractor` 上的口径） |
 | `.aiff` | `AIFFExtractor` | 项目自实现 | 完整 | **有** | |
 | `.aif` | `AIFFExtractor` | 同上（同一容器，别名扩展名） | 完整 | **有** | 2026-12-12 起注册（[#518](https://github.com/wt159/SoundBridge/issues/518)）：此前扫描白名单里没有它，真实 `.aif` 在播放列表里不可见。素材 `music-aif.aif` 自带一个奇数长度 `FLLR` 未知块，兼作「跳过未知 chunk + 奇偶 padding」的回归样本 |
 | `.mp3` | `MP3Extractor` | ffmpeg + mp3 parser | **部分未知**：`format`/`bytesPerSample`=0 | **有** | 解码输出为 fltp（4 B/采样），真实格式由首帧回填 |
@@ -30,12 +30,27 @@
 | `.wma` | `ASFExtractor` | 同上（无嗅探注册） | 完整 | **有** | |
 | `.ape` | `APEExtractor` | ffmpeg demux + 分包 | 完整 | **有**（含流式路径） | 2026-11 修复只解首帧的问题（`50b538f0c`） |
 | `.mkv` | `MKVExtractor` | ffmpeg demux + 分包 | 完整 | **有** | 仓库内 `music-mkv.mkv` 的容器时长字段是错的（把采样数当毫秒），**故意保留**作为「不轻信容器声明」的回归样本 |
+| `.mka` | `MKVExtractor` | ffmpeg demux + 分包 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：与 `.mkv` 同一个 demuxer（`matroska,webm` 的 extensions 含 `mka`），零新读取代码 |
+| `.au` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Sun/NeXT `.au`，ffmpeg `au` demuxer，PCM（仓库素材为 `pcm_s16be` / 16 kHz / 单声道 / 24.87 s） |
+| `.w64` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：Wave64 / Sony Wave64。**注意它与 RIFF 的两条差异**——chunk size 字段**含 24 字节头**、且必须是 8 的倍数（靠补零，不靠 1 字节 padding）；仓库原素材两条都违反，已重包且保留原 PCM 负载。**判死点已二分定位**：只有 `fmt ` size=44 是致命的——ffmpeg 的 w64 解析读 18 字节 `ff_wave_format` 后按 `size − 40` 跳过余量（即它假定 payload ≥ 24），44 只留 20 字节，跳过 4 字节后正好落在 `data` GUID 的中间，GUID 不匹配 ⇒ 无音频流 ⇒ `End of file`；riff size 与 data size 的违规**不触发**该错误（单独修任一处仍失败），但仍违反规范，故一并修正 |
+| `.nsp` | `MKVExtractor` | 同上 | 完整 | **有** | 2026-12-12 起注册（[#523](https://github.com/wt159/SoundBridge/issues/523)）：CSL NSP（`FORM` + `DS16`）。ffmpeg 4.4.4 **有** `nsp` demuxer；此前「无 demuxer」的记载是错的 |
+
+最后四行的「提取器」列写 `MKVExtractor` 是**复用的类名**，不表示容器是 Matroska：
+`MKVPacketReader` 用 `avformat_open_input(..., nullptr, ...)` 做内容探测、用
+`av_find_best_stream(AVMEDIA_TYPE_AUDIO)` 选流，所以这个类事实上是**通用 avformat 音频读取器**，
+容器只是 demuxer 的选择结果。`MKVExtractor::sniff` 是另一件事：它只认 EBML 头
+（`1A 45 DF A3`），因此只在 `.mkv` 的注册项上挂 sniffer；扩展名命中注册表时不校验 sniff。
 
 ## 覆盖度基线（来源 [#16](https://github.com/wt159/SoundBridge/issues/16)）
 
-用例在 `sdk/test/unit/test_media_coverage.cpp` 的 `MediaCoverage` 套件里：16 份素材覆盖上表 12 个
+用例在 `sdk/test/unit/test_media_coverage.cpp` 的 `MediaCoverage` 套件里：20 份素材覆盖上表 16 个
 扩展名，随 `ctest -R sdk_unit_tests` 运行，净耗时约 2.5 秒。
 
+> **矩阵在 2026-12-12 又加过四行**（[#523](https://github.com/wt159/SoundBridge/issues/523)）：`.mka` /
+> `.au` / `.w64` / `.nsp`，各配一份素材（`music-mka.mka` 由 `music-mkv.mkv` 另存；`music-w64.w64`
+> 重写了三处尺寸字段、PCM 负载未动）。所以后文「15 份 / 11 个扩展名」「16 份 / 12 个」以及
+> `15 行 declared / measured` 这类实测记录全是**更早时点值**，原样保留、不回改；复核时按 20 行重跑。
+>
 > **矩阵在 2026-12-12 加过一行**（[#518](https://github.com/wt159/SoundBridge/issues/518)）：`.aif` 与
 > `music-aif.aif`（2 s / 16 kHz / 单声道，由 `music.wav` 截 2 s 转大端 PCM 并插入 `FLLR` 4033 B 生成）。
 > 下表与后文里「15 份 / 11 个扩展名」的实测记录都是 **#518 之前**的时点值，原样保留、不回改；

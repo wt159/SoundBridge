@@ -357,4 +357,31 @@ TEST_SUITE("ExtractorIsolated")
             ExtractorFactory::createExtractor(source.get(), ".aif", true));
         CHECK(extractor == nullptr); // 工厂在 init 失败时释放对象并返回空
     }
+
+    /* #519 / #523：`.wsig` 明确不扩支持——ffmpeg 4.4.4 无 `wsig` demuxer（探针报 `Invalid data`）。
+       两份判据分开锁：
+         1. 查询口 `isSupportedExtension` 说不支持（大小写两种写法，走同一归一化口径）；
+         2. 即便把 sniff 打开，工厂也拿不到提取器——这份素材的头是 `RIFF` + `WSIG`，
+            **不是** `WAVE`，所以 WAVExtractor 的 sniff 不命中，兜底循环全表拒绝。
+       命门在「内容像 RIFF 也不放行」：把 `.wsig` 注册进工厂注册表或 `defaultExtractorMap`
+       任一处，本条立刻红——这也是本票的变异证据之一。 */
+    TEST_CASE("wsig stays unsupported even with sniffing enabled")
+    {
+        RealMediaFixture fixture;
+        // real-media: wsig
+        if (!fixture.exists("music-wwsig.wsig")) {
+            skipCase("real-media: music-wwsig.wsig 未随仓库下发");
+            return;
+        }
+
+        CHECK_FALSE(ExtractorFactory::isSupportedExtension(".wsig"));
+        CHECK_FALSE(ExtractorFactory::isSupportedExtension("WSIG"));
+
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = fixture.create("music-wwsig.wsig", ".wsig", source);
+        REQUIRE(source != nullptr);
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        CHECK(extractor == nullptr);
+    }
 }

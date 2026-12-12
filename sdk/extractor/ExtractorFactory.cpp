@@ -328,6 +328,14 @@ REGISTER_EXTRACTOR_WITH_SNIFF(".asf", ASFExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".ape", APEExtractor);
 REGISTER_EXTRACTOR_WITH_SNIFF(".mkv", MKVExtractor);
 REGISTER_EXTRACTOR(".wma", ASFExtractor);
+// 四项 avformat 面扩展名（#519 / #523）。**必须不带 sniffer**：`MKVExtractor::sniff` 只认
+// EBML（`1A 45 DF A3`），挂到这些非 EBML 条目上以后，「未注册扩展名 + EBML 内容」的文件
+// 会在下方兜底循环里按 `unordered_map` 的迭代序随机命中其中一条，日志 `sniffer hit:` 不可复现。
+// 扩展名命中注册表时不校验 sniff，容器由 demuxer 按内容判定。
+REGISTER_EXTRACTOR(".mka", MKVExtractor);
+REGISTER_EXTRACTOR(".au", MKVExtractor);
+REGISTER_EXTRACTOR(".w64", MKVExtractor);
+REGISTER_EXTRACTOR(".nsp", MKVExtractor);
 // P2-1（issue #144 / #143 契约 §2）：HLS VOD 直通。只注册进工厂注册表、
 // 不进 defaultExtractorMap（FileSearch 本地扫描白名单不动，受支持格式清单不扩）。
 // 无 sniff：URL 直通分派在 MusicPlayList::_addMusic 按清单内容判定，扩展名仅作出口。
