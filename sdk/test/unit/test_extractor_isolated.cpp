@@ -275,9 +275,9 @@ TEST_SUITE("ExtractorIsolated")
        真实 AIFF/AIFC 常带 `FLLR`（填充）、`CHAN`（通道布局）这类块；旧实现只累加计数、
        不推进 offset，于是 payload 被当成下一个 chunk 头继续读，累计超限后整份文件判 NO_INIT——
     `.aif` / `.aiff` 都中招。两条合成块一起覆盖判据的两半：
-       4033 = TagLib `noise.aif` 里 `FLLR` 的声明长度（奇数 ⇒ 文件里另有 1 字节 padding），
-       12   = mutagen 素材里 `CHAN` 的长度（偶数 ⇒ 无 padding）。
-       能红变异：把 AIFFExtractor 的 `if ((skip & 1) != 0) skip += 1;` 删掉 ⇒ 本条红。 */
+       4033 = 奇数长度未知块（文件里另有 1 字节 padding），
+       12   = mutagen `8k-4ch-1s-silence.aif` 里 `CHAN` 的长度（偶数 ⇒ 无 padding）。
+       能红变异：把 AIFFExtractor 循环尾部的 `offset += 1;` 删掉 ⇒ 本条红。 */
     TEST_CASE("AIFF unknown chunks are skipped with even padding")
     {
         synthetic_aiff::AiffLayout layout;
@@ -363,6 +363,104 @@ TEST_SUITE("ExtractorIsolated")
         CHECK(static_cast<int>(second[0]) == 0x00);
         CHECK(static_cast<int>(second[1]) == 0xC0);
         CHECK(static_cast<int>(second[2]) == 0xE0);
+    }
+
+    /* #521：`SSND` 的 chunkSize 为奇数时，数据之后还有 1 字节 padding（不计入 chunkSize）。
+       TagLib `tests/data/noise.aif` 的实测布局正是这一种：COMM 18（1ch / 101 帧 / 24-bit /
+       44.1kHz）+ `FLLR` 4034（偶）+ `SSND` 311（8 B 头 + 101 × 3 B，奇）⇒ 数据止于 4399、
+       文件 4400。旧实现只在**未知块**上补 padding，于是 offset 停在最后那一字节，下一轮把它
+       当 chunk 头读、`readAt` 不足 8 字节 ⇒ `m_validFormat = false` ⇒ `createExtractor` 返回
+       空，整个 `.aif` 打不开（现场就是「文件是好的，界面说坏了」）。
+       合成素材的数据段恒为偶数，这一格此前一直是空的——两个真实上游文件才把它逼出来。
+       能红变异：删掉 AIFFExtractor 循环尾部的 `offset += 1;` ⇒ 本条在 `REQUIRE` 处红。
+       顺带锁两件真实世界的事实：FLLR 是 4034（偶数、无 padding，与合成素材的 4033 互补）；
+       FORM size 比「文件长 − 8」少 1（4391 vs 4392）——解析器不读 formSize，所以不该受影响。 */
+    TEST_CASE("AIFF odd-sized SSND consumes its trailing pad byte")
+    {
+        synthetic_aiff::AiffLayout layout;
+        layout.sampleRate        = 44100;
+        layout.channels          = 1;
+        layout.bitsPerSample     = 24;
+        layout.framesOverride    = 101; // 101 × 3 B = 303 ⇒ SSND chunkSize 311（奇数）
+        layout.formSizeShortByOne = true; // TagLib 那份的 formSize = 4391（文件 4400）
+        layout.unknownChunkSizes.push_back(4034);
+
+        const std::vector<char> bytes = synthetic_aiff::makeAiffBytes(layout);
+        // 与上游那份逐字节同长：布局若漂移（多加/少加 padding），这里先红。
+        CHECK(bytes.size() == 4400u);
+        // formSize 字段也被复刻成 4391（body − 1，奇数）：解析器若按 chunkSize 奇偶给 FORM
+        // 补字节，头部就错位——「FORM 例外」这条规则由此可判（变异 M2）。
+        CHECK(static_cast<int>(static_cast<unsigned char>(bytes[7])) == (4391 & 0xFF));
+
+        TempMediaDir temp("aifOddSsnd");
+        const std::string path = temp.write("odd.aif", bytes);
+        REQUIRE_FALSE(path.empty());
+
+        std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extractor(
+            ExtractorFactory::createExtractor(source.get(), ".aif", true));
+        REQUIRE_MESSAGE(extractor != nullptr, "尾部 padding 没被跳过：工厂在 init 失败时返回空");
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+
+        const AudioSpec spec = extractor->getAudioSpec();
+        CHECK(spec.sampleRate == 44100);
+        CHECK(spec.numChannel == 1);
+        CHECK(spec.bitsPerSample == 24);
+        CHECK(spec.bytesPerSample == 3);
+        CHECK(spec.samples == 101); // 标称帧数取自 COMM，不被尾部 padding 影响
+
+        AudioBuffer::AudioBufferPtr packet = extractor->packetAt(0);
+        REQUIRE(packet != nullptr);
+        REQUIRE(packet->size() >= 3);
+        const uint8_t *first = reinterpret_cast<const uint8_t *>(packet->data());
+        CHECK(static_cast<int>(first[0]) == 0x00);
+        CHECK(static_cast<int>(first[1]) == 0x40);
+        CHECK(static_cast<int>(first[2]) == 0x1F);
+    }
+
+    /* mutagen `8k-4ch-1s-silence.aif` 的形状：`CHAN` 12 B **在 COMM 之前** + COMM
+       （4ch / 8000 帧 / 16-bit / 8 kHz）+ `SSND` 64008（8 + 8000 × 8）。4 声道是本仓库
+       此前零素材的一档，压的是 `PcmPacketReader` 的 `frameBytes = channels × bytesPerSample`
+       = 8：按 2 或 4 算都会让包边界错位、产出量与 durationMs 对不上。
+       上游那份是全网零样本，这里写成方波，好让首样本断言与 16-bit 档共用同一条口径。
+       能红变异：把 `frameBytes` 里的 `numChannel` 换成常数 1 ⇒ 包大小不再是 8 的倍数。 */
+    TEST_CASE("AIFF 4-channel 8 kHz keeps 8 bytes per frame")
+    {
+        synthetic_aiff::AiffLayout layout;
+        layout.sampleRate             = 8000;
+        layout.channels               = 4;
+        layout.seconds                = 1;
+        layout.unknownChunksBeforeComm = 1;
+        layout.unknownChunkSizes.push_back(12); // CHAN：4 × 2 字节标签 + 4 字节位深表
+
+        const std::vector<char> bytes = synthetic_aiff::makeAiffBytes(layout);
+        // 与上游那份同长：64074 = 8 + 4 + (8+12) + (8+18) + (8+64000)
+        CHECK(bytes.size() == 64074u);
+
+        TempMediaDir temp("aif4ch");
+        const std::string path = temp.write("four.aif", bytes);
+        REQUIRE_FALSE(path.empty());
+
+        std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extractor(
+            ExtractorFactory::createExtractor(source.get(), ".aif", true));
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+
+        const AudioSpec spec = extractor->getAudioSpec();
+        CHECK(spec.sampleRate == 8000);
+        CHECK(spec.numChannel == 4);
+        CHECK(spec.bytesPerSample == 2);
+        CHECK(spec.durationMs == 1000);
+
+        AudioBuffer::AudioBufferPtr packet = extractor->packetAt(0);
+        REQUIRE(packet != nullptr);
+        CHECK(packet->size() % 8 == 0); // 帧对齐：4ch × 2 B
+        int16_t firstSample = 0;
+        std::memcpy(&firstSample, packet->data(), sizeof(firstSample));
+        CHECK(firstSample == 8000);
     }
 
     /* chunkSize == 0 的未知块：8 字节头本身仍被消耗，offset 一定前进。

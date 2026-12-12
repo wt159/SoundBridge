@@ -201,16 +201,24 @@ status_t AIFFExtractor::init()
                 m_validFormat = false;
                 break;
             }
-            // chunk 按偶字节边界对齐，padding 字节**不计入** chunkSize：漏掉它在奇数长度块上差
-            // 1 字节，其后所有头都错位（TagLib `noise.aif` 的 `FLLR` 声明 4033 B）。
             // 头已在上面消耗 8 字节，故 `chunkSize == 0` 时 offset 仍前进、不会原地打转；
             // 上面的上限保留，它挡的是「连续十几个 0 长块」这类病态输入。
-            off64_t skip = static_cast<off64_t>(ck.chunkSize);
-            if ((skip & 1) != 0) {
-                skip += 1;
-            }
-            LOGI("skip unknown chunkID=%#x, bytes=%lld", ck.chunkID, (long long)skip);
-            offset += skip;
+            // padding 不在这里加：它与块的种类无关，统一交给循环尾部的规则（见下）。
+            LOGI("skip unknown chunkID=%#x, bytes=%u", ck.chunkID, (unsigned)ck.chunkSize);
+            offset += static_cast<off64_t>(ck.chunkSize);
+        }
+
+        // chunk 一律在**偶字节边界**上对齐：`chunkSize` 为奇数时，其后还有 1 字节 padding，
+        // 而 padding **不计入** chunkSize。这条对已知块同样成立——旧实现只在未知块上补，
+        // 于是尾部带 padding 的 `SSND` 会把 offset 停在最后一个 padding 字节上，下一轮拿它
+        // 当 chunk 头读、`readAt` 不足 8 字节 ⇒ 整份文件判 NO_INIT。真实素材 TagLib
+        // `tests/data/noise.aif`（1ch / 24-bit / 44.1kHz，101 帧）正是这种形状：`SSND`
+        // 声明 311 B（8 B 头 + 101 × 3 B，奇数），文件末尾多 1 字节 padding，曾让 `.aif`
+        // 完全打不开（#521）。合成素材的 `SSND` 恒为偶数，长期绕过了这一格。
+        // FORM 是唯一例外：它的「payload」就是后续所有 chunk，跳过它等于跳过整个文件。
+        // 只对 FORM 放行不是「宽松」而是必需的语义区分。
+        if (ck.chunkID != kChunkID_FORM && (ck.chunkSize & 1) != 0) {
+            offset += 1;
         }
     }
 
