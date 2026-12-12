@@ -253,3 +253,16 @@ $ grep -rn --include=*.h --include=*.hpp --include=*.cpp --include=*.txt --inclu
 4. **`SOUNDBRIDGE_ABI_VERSION` 零运行时校验**（§4.3）：升版号不产生任何机械保护；(a) 需要 +1 这件事**只能靠人守**，没有任何构建/运行时门禁会提醒。
 5. **「所有扫描必经的一行」不存在**（§2）：最小契约变更不是「插一行」，取消路径要么保持静默要么需要改 ADR。`#511` 若假设「一行可挂」，要先纠正。
 6. **`ScanExecutor` 会静默丢弃未开始的旧作业**（`ScanExecutor.h:21-24`）：连提交过的扫描任务都可能一次都不执行 ⇒ 任何「每次提交必有一次终态」的契约都做不到，只能承诺「执行过的扫描」。
+
+## 11. 收口后更正（2026-12-12，审计 [#515](https://github.com/wt159/SoundBridge/issues/515)）
+
+> 本节是**事后追加**，§1–§10 一字未动。快照的义务是记「当时的量测」；但下表这一行不只是量测口径问题，它给出的**结论是错的**，留在 master 里会被当成可用依据，故在此显式更正。
+
+**(c) 行的「判死 = 否」不成立。** §7 候选表把「放开 `_updateList` 的 `size() > 0` 门禁」记为「删/改 1 行、编译点 0、现有断言 0 条会失败、文档 1~2 处」，判死列写 **否**（即成本最低、可行）。复核后该判定应反过来：
+
+- 它撞的是**契约层的成文承诺**，不是「文档顺手补一笔」：`doc/player-state-contract.md` §4.1 的「空列表的可观测性」段明写空列表守卫**不放开**，并把命名用例 `updateList with empty playlist does not call callback`（`sdk/test/unit/test_playlist.cpp:515`）列为既有契约；`sdk/MusicPlayList.h:408` 的注释同义（「扫描路径仍走 `_updateList()` 的空列表守卫」）。
+- 「现有断言 0 条会失败」技术上成立（该用例确实只 `REQUIRE(getMusicCount()==0)`、不调 `updateList`），但**恰恰因此不等于成本低**：放开守卫会把一条名字正确的契约用例变成名字撒谎的用例，改动面是「用例 + 契约文档 + 头文件意图」，不是「1 行」。**教训：以「没有测试会红」推断「改动便宜」，只在被测行为与承诺一致时成立。**
+- 裁决见 [#511](https://github.com/wt159/SoundBridge/issues/511)（关门，ABI 维持 2）；规格落点见 `doc/app-ui-spec.md` §8.13 的 [#509](https://github.com/wt159/SoundBridge/issues/509) 注记。
+
+**顺带更正一处跨文档引用**：`doc/player-state-contract.md` 的同一段把守卫括注成 `MusicPlayList.cpp:564-569`，该区间现在落在 `MusicPlayList::seatingOrder()`（补位序的 `count == 0` 早退）内。守卫的实证位置是 `_updateList():1328-1333`，调用点 `:441`（`updateList()` 经 `asyncRunTask`）与 `:1168`（`maybeFinishScan` 尾部）；契约文档已就地追加更正注记（原文不动）。
+

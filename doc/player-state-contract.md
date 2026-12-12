@@ -165,6 +165,8 @@ void clearPlaylist();
 
 **空列表的可观测性**：`MusicPlayList::updateList()` 的空列表守卫（`MusicPlayList.cpp:564-569`）**不放开**——「空目录扫描不发载荷」与既有用例 `updateList with empty playlist does not call callback` 是既有契约。列表编辑命令走**独立的无条件发布路径**：`addMusicDirectory` 扫到 0 个文件仍是 0 次 `PL`，`removeTrack` / `clearPlaylist` 清到 0 条**必须**发 1 次 `PL(0)`。
 
+**注（2026-12-12，收口后审计 [#515](https://github.com/wt159/SoundBridge/issues/515)）**：上一段的**承诺原文一字不动**，只更正它的括注引用——`MusicPlayList.cpp:564-569` 现已落在 `MusicPlayList::seatingOrder()`（补位序的 `count == 0` 早退）之内，**不是发布守卫**。守卫的实证位置是 `_updateList()`（`sdk/MusicPlayList.cpp:1328-1333`）；调用点两处：`updateList()` 经 `asyncRunTask` 投递（`:439-442`），以及 `maybeFinishScan` 尾部（`:1168`）。被取消或被换代（`isCurrentScan` 为假）的请求在 `:1153-1158` 提前返回，「空目录扫描不发载荷」因此只在**正常完成**路径上成立。命名用例位置：`sdk/test/unit/test_playlist.cpp:515`。
+
 **ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**。`Player` 无虚成员、析构非虚、只有 `std::unique_ptr<Impl>` 一个数据成员 ⇒ 新增非虚成员函数不改对象布局、不改 vtable、不改任何既有符号的修饰名；`PlayerCallbacks` 与 `TrackInfo` 一字未动。ADR 0014 的 1 → 2 由 `TrackInfo` 加字段（布局变化）驱动，同批加入的四个音量方法并未单独成为升版理由。
 
 **播放期重开失败（2026-11-22，地图 [#273](https://github.com/wt159/SoundBridge/issues/273) / [#276](https://github.com/wt159/SoundBridge/issues/276)）**
