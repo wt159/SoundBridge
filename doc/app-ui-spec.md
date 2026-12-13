@@ -76,12 +76,22 @@
 | `btn_urlCancel` | `QPushButton` | 新增 | URL 浮层的取消按钮（§8.11） |
 | `mLyricsView` | `QWidget` 子类（`LyricsView`，自绘） | 新增 | 歌词区，占原封面位（§8.12） |
 | `mEmptyHint` | `QLabel` | 新增 | 空列表的状态标识，叠层于 `mListWidget` 视口内居中（§8.13） |
+| `mSearchEdit` | `QLineEdit` | 新增 | 列表过滤的查询输入，列表上方常驻（§8.15） |
+| `btn_sort` | `QPushButton` | 新增 | 列表排序的入口与唯一指示，搜索行右端（§8.16） |
+| `btn_moveUp` | `QPushButton` | 新增 | 面板底部操作条「上移一行」（§8.14） |
+| `btn_moveDown` | `QPushButton` | 新增 | 面板底部操作条「下移一行」（§8.14） |
 
 **注（2026-11-21，地图 [#235](https://github.com/wt159/SoundBridge/issues/235)）**：`btn_favorite` / `btn_menu` / `btn_volume` 三行的「角色」列保留时点原文（占位），现行角色以 §8.4–§8.6 为准；`mListMask` 行随死代码删除作废，见 §7 更正四。
 
 「待补」由图外执行票补齐；补齐前，依赖这四个锚点的判据标「未满足」。
 
 **注（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498)）**：末行 `mEmptyHint` 标「新增」是**登记在先、实现随后**——本图零生产代码，锚点由图表外的执行票落地。落地前 `UI-L12` 标「未满足」、`UI-A1`（锚点集合比对）必然红，属预期；`AppUiTests.cpp` 的 `kAnchors` 常量同批追加。现役锚点计数 **34 → 35**。
+
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541) / [#542](https://github.com/wt159/SoundBridge/issues/542) / [#539](https://github.com/wt159/SoundBridge/issues/539)）**：上表末尾四行（`mSearchEdit` / `btn_sort` / `btn_moveUp` / `btn_moveDown`）为列表视图能力批量登记，现役锚点 **35 → 39**。上条（2026-12-12）的「末行 `mEmptyHint`」是**时点表述**，本批起表末为该四行，原文保留。
+
+- 处理方式与 `mEmptyHint` 同批：**登记在先、实现随后**。本图零生产代码，四个锚点由图表外的执行票落地；落地前 `UI-A1`（锚点集合比对）必然红，`AppUiTests.cpp` 的 `kAnchors` 常量须**同批**由 35 追加到 39，属预期。
+- 四条均**不新增注入缝**：`mSearchEdit` 是非模态 `QLineEdit`（`findChild` + `setText` 可驱动，与 §8.11 `mUrlEdit` 同理），三个按钮走 `click()`。`AppUiPorts` 仍四字段。
+- 归属：`mSearchEdit` / `btn_sort` 在**主列表上方**（视图操作轴：过滤、排序）；`btn_moveUp` / `btn_moveDown` 在**面板底部操作条**（条目编辑轴：重排、删除、清空）。两轴各自成组，不混排（§8.14 / §8.15 / §8.16）。
 
 ### 1.4 文案语言
 
@@ -94,6 +104,11 @@
 - **歌词文案（2026-12-06，地图 [#427](https://github.com/wt159/SoundBridge/issues/427) / 执行票 [#438](https://github.com/wt159/SoundBridge/issues/438)）**：`NO LYRICS`（`mLyricsView` 在「有当前曲目但无可读歌词」档的占位，全大写、无标点，与 `IDLE` / `NOW PLAYING` / `SWITCHING` 同一大小写档）。无当前曲目时**不显示任何文案**，对齐 §2.5 的沉默口径。歌词正文与行文本逐字来自 `.lrc` 文件，属用户数据，不属锁定文案。
 - **网络音频源入口文案（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：`Open URL`（`btn_addUrl` 文本，与 `Open files` 同一句式）、`OPEN`（`btn_urlConfirm` 文本）、`CANCEL`（`btn_urlCancel` 文本）。后两条取**已在大写动作词表内**的 `OPEN` / `CANCEL`（`CANCEL` 与 `btn_cancelClear` 同词同写法），不引入第二套大小写词汇。`mUrlEdit` 的占位提示不属锁定文案。
 - **空态文案（2026-12-12，地图 [#498](https://github.com/wt159/SoundBridge/issues/498)）**：`NO LIBRARY FOLDER`（档 1：未配置曲库根）、`LIBRARY FOLDER MISSING`（档 2：配置的目录不可用），分档与逐字见 §8.13。全大写、无标点、无连字符，与 `IDLE` / `NOW PLAYING` / `SWITCHING` / `NO LYRICS` 同一大小写档；名词取 `library folder`，与 §8.10 的 `Set library folder` 同词，不引入 `music folder` 第二套词汇。两档互斥，数据态**不显示任何文案**。属**状态标识**，不带动作指向（§10 第 9 条不解除，边界见 §7 更正十）。
+- **列表视图文案（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#539](https://github.com/wt159/SoundBridge/issues/539) / [#540](https://github.com/wt159/SoundBridge/issues/540) / [#541](https://github.com/wt159/SoundBridge/issues/541)）**：
+  - `NO MATCHES`（`mEmptyHint` 的第四档，判定见 §8.15）：全大写、无标点、无连字符，与 `NO LIBRARY FOLDER` / `LIBRARY FOLDER MISSING` / `NO LYRICS` / `IDLE` 同一大小写档。**只用于「曲库非空且查询零命中」**，不得复用于曲库为空的配置档（全量为空时「没有匹配」是假陈述）。
+  - `SORT` / `SORT ASC` / `SORT DESC`（`btn_sort` 的三态文本）：全大写、无标点、**不用箭头字形**（`↑` / `↓` 不在本词表内，字体覆盖与 offscreen 文本断言都会多一条不确定项），不设 tooltip。三态是必要的：只有两态时第一下必须预先声称 `ASC`，而初始态无处安放。
+  - `MOVE UP` / `MOVE DOWN`（`btn_moveUp` / `btn_moveDown`）：取**已在大写动作词表内**的动词式（`CLEAR` / `CANCEL` / `OPEN` / `MUTE` 同档），不引入 `UP` / `DOWN` 两字短式——短式会与排序方向指示（`SORT ASC` / `SORT DESC`）撞词，把「移动条目」与「排列顺序」两个概念混成一个词。
+  - `mSearchEdit` 的占位符**不属锁定文案**（`mUrlEdit` 先例）：取值自由，判据不锁其文本；但不得写下一步建议、快捷键提示或按钮名（§10 第 9 条不解除）。搜索框**不设 tooltip**。
 
 ### 1.5 新增控件流程
 
@@ -312,11 +327,25 @@
 - 点击当前正在播放的行 = 从头重播（裁定：与 `selectTrack` 语义一致，用户可用来重听）。
 - 越界索引（`< 0` 或 `>= trackCount()`）由控制器忽略，界面无可见变化。
 
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#540](https://github.com/wt159/SoundBridge/issues/540)）**：上列三条在**过滤态**下有两处必须按本节读，非过滤态（查询为空）逐字不变——
+
+1. 「点击任意行 = `selectTrack(row)`」中的 `row` 先经 `rowToGlobal(row)` 换算成**全局下标**，再走同一条 `stop()` → `setCurrentTrack(global)` → `play()`。传行号会在过滤态下选错曲目（行号与全局下标已分离，§3.8）。
+2. 过滤态的 `next()` / `previous()` 落点在**命中集**内推进（§3.8 的「显式走命中集」），不再是全体顺序的下一条；SDK 自动推进仍走全体顺序。
+3. 「越界由控制器忽略」不变：`rowToGlobal` 返回 `-1` 时等同越界。
+
 ### 3.4 刷新与滚动
 
 - `onPlaylistChanged`：全量重建（`clear()` + 逐项 `addItem`）；重建期间禁用重绘，结束后恢复并重排。
 - `onTrackChanged`：清除全部播放中标记与选择，设置当前行、选中它，并滚动到**居中**。
 - 列表重建与曲目变化同时发生时，以一次重绘完成，不出现中间空列表闪烁。
+
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#538](https://github.com/wt159/SoundBridge/issues/538) / [#540](https://github.com/wt159/SoundBridge/issues/540) / [#539](https://github.com/wt159/SoundBridge/issues/539)）**：上列三条只定「重建怎么做」与「`onTrackChanged` 时居中」，没有定「**重建之后选中行落在哪**」——排序与重排都是「列表数据变了但当前曲目可能没变」的命令，这一面必须补齐。本注不是新机制，是同一条规则的三处落点：
+
+1. **任何列表重建后按 `currentTrackIndex` 恢复选中并居中**。扫描帧、排序帧、重排帧、删除帧、过滤重投一律同此；计算只经唯一映射 `globalToRow(currentTrackIndex)`。返回 `-1`（当前曲目不在命中集）时 `currentRow == -1`，**不代选邻近行**、**不插伪行**（伪行方案已由 [#500](https://github.com/wt159/SoundBridge/issues/500) 判死）。
+2. **重建后按 `mSearchEdit->text()` 重新投影**（§8.15）。过滤态不因重建丢查询，也不另存一份查询副本——投影时读 `text()`，两份真源就是 [#474](https://github.com/wt159/SoundBridge/issues/474) 那类漂移的入口。
+3. **不恢复重建前的滚动偏移**。[#536](https://github.com/wt159/SoundBridge/issues/536) 实测重建后位置本就不复位（100 行处的行重建后落到 86 行、首条命中 `y=-1462`）；硬恢复会引入第二套几何状态。
+4. 本条是「不新增无条件补发 `onTrackChanged`」的**兜底**：`moveTrack` / `setPlaylistOrder` 只在当前曲目下标**真的变了**时补发（ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 的 R2），下标未变时旧值本就正确——界面靠本条复位，SDK 不因此长出「按命令分叉的第二条语义」。
+5. 删除命令的落点（`min(p, n-1)`）是**另一个量**，仍按 §8.9 执行；本注只管「不来自列表编辑命令的重建」。面板侧的编辑落点见 §8.14。
 
 ### 3.5 曲目来源
 
@@ -359,6 +388,61 @@
 3. **「行宽」在本节与 §9.7.2 的 `UI-L8` 行里一律读作 `viewport()->width()`**，不由控件宽推导（§7 更正九）。⇒ 名称区 = `viewport()->width()` − 行内边距 − 槽宽。
 4. **竖条不占名称区**：`kBarWidth` 画在左内边距之内，名称区不让位（研究快照 §2 实测：把竖条算进减法是低估 3 px）。上文「名称区 = 行宽 − 槽宽 − 行内边距」即按此读，不减竖条。
 5. **代价不变**：改截断方式不占任何布局宽度（槽宽、行高、行宽全不动），代价全在信息——超长名的中段丢失、头部可见字数略少于 `ElideRight`，兜底仍是 `toolTip` 首行原文（§3.1）。上文「名称区变窄」的代价行与本注无关，仍然成立。
+
+### 3.8 过滤态与排序态（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#537](https://github.com/wt159/SoundBridge/issues/537) / [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539) / [#540](https://github.com/wt159/SoundBridge/issues/540)）
+
+本节只定「列表处于过滤态或已排序时，顺序、行号、切歌分别怎么解释」。§3.3 与 §3.4 原文不动，边界以本节为准；UI 载体与入口见 §8.14–§8.16。
+
+#### 3.8.1 顺序的唯一真源
+
+- 顺序的唯一真源是 SDK `Player` 内部列表。排序与重排都是 **SDK 命令**，成功后各发**一次** `onPlaylistChanged`（新序全量），app 侧只做一次全量重建（§3.4 的路径）。
+- 过滤是 app 的**纯视图投影**：命中集是全序的子集，**绝不改写 SDK 顺序**。app 不留列表副本——副本就是双序。
+- 因此过滤态下 `row ≠ globalIndex`，两套下标由唯一一对函数承担：`rowToGlobal(int row)` / `globalToRow(int global)`，参数不合法时返回 `-1`。**禁止任何调用点自算**；必须逐处改用的五条路径见 §8.15。
+
+#### 3.8.2 匹配规则
+
+- **字段**：只匹配 `TrackInfo::name`（已是「基名 + 最后一个扩展名」，§3.1）。不匹配目录——目录不在行上可见，匹配不可见字段会产生「看不见为何命中」的结果。
+- **方式**：子串、**大小写不敏感**；不做前缀、不做分词、不做拼音 / 音形归一。
+- **不得复用 `id` 的归一化**：它的 Windows 大小写折叠是平台条件行为（`player.h` 的 `id` 注释），拿它做匹配会让同一查询在两端命中不同集合。**匹配规则不得依赖 `#ifdef`**。
+- **空查询（或纯空白）= 不过滤**，等价于全量。
+
+#### 3.8.3 切歌：显式走命中集，自动推进走全体（有意非对称）
+
+- **用户显式切歌**（`btn_next` / `btn_previous` / 点击行）⇒ **在命中集内推进**。实现上**不得只转发 `next()`**：SDK 不知道过滤，app 要在命中集里算出下一个全局下标，再走 §3.3 同一条命令链 `stop()` → `setCurrentTrack(global)` → `play()`。命中集边界按当前 `PlaybackMode` 收束：`Sequential` 停命中集末尾、`Loop` 绕回命中集首、`Random` 在命中集内取、`Single*` 按单曲语义。
+- **SDK 自动推进**（播完自动下一首）⇒ **保持全体顺序语义，不做过滤内跳转**。理由：自动推进时 SDK 只认下标，app 事后改写会触发「重建 → 再切歌 → 再重建」的连锁，且用户并未表达意图。
+- **这条非对称是有意设计**，不是缺陷。把它「修」成对称（让自动推进也走命中集）即违反本节；反之让显式切歌走全体顺序则会让过滤态下的「下一首」跳到不可见的位置。
+
+#### 3.8.4 当前曲目不在命中集
+
+- **保持播放**；主列表**无播放标记**（`kRolePlaying` 整列不写，§8.15 的映射表）；`currentRow == -1`（无选中行）。
+- **不插伪行**（[#500](https://github.com/wt159/SoundBridge/issues/500) 已判死、[#536](https://github.com/wt159/SoundBridge/issues/536) 复核）；**不代选邻近行**——代选会让「下一首从哪开始」不可预测。
+- 过滤发生时**不主动移动 `currentRow`**：原选中行被过滤掉即为 `-1`。
+
+#### 3.8.5 排序态
+
+- **键只有 `name`**。目录键否决（行内不可见 ⇒ 排完的顺序无法核对），时长键否决（`0` 既可能是未知也可能是真 0 ⇒ 一排 `--:--` 按 0 聚顶是假陈述）。**不做复合键**（不可见的第二键塞进可见的第一键）。`artist` / `album` 是 §10 判死的字段。
+- **比较器**：`toCaseFolded()` 后的**码点序**（折叠串上 `QString::compare(..., Qt::CaseSensitive)`）。**否决 `localeAwareCompare`**：判定值随系统 locale 变——CI 是 C/POSIX、开发机是 zh-CN，同一条判据会变成「在谁的机器上绿」；且 glibc 的 zh_CN collation 也不做拼音，换来的只是平台漂移。**同键不追加大小写 tiebreak**（大小写不同即同键，由稳定排序保持入列序；加 tiebreak 等于「大小写敏感」，与「大小写不敏感」自相矛盾）。
+- **必须稳定**（同键保持入列序）：同 `name` 的两条（同路径可入列两次，`TrackInfo::id` 不唯一）若每次排序互换位置，判据无法断言、`Random` 基线的复现也失去意义。
+- **降序在比较器层取反**，**不得**对升序结果 `reverse()`：后者会把同键组的内部相对序一起翻掉，降序不再是升序的镜像，且不再稳定。
+- **排序计算留在 app**：`name` 的形态（基名 + 扩展名）是呈现层定义（§3.1），「名字怎么比」不下沉 SDK；SDK 只接收结果排列。`sortTracks(key, ascending)` 因此否决。
+- **手动一次、不自动重放**；新入列条目**追加尾部**；**不可撤销**（会话内不留扫描序副本）；**不持久化、不加文案**（整个列表连同顺序都是会话态，不存在被违反的预期；「排序不会保存」属 §10 第 9 条的引导文案，不解除）。
+- **已知代价（接受，不修）**：`Track 10` 先于 `Track 2`（非自然序，需分段数字解析且对 CJK 混排无统一答案）；排完再拖入 / 扫描，新条目挂在末尾（**排序衰减**）。
+
+#### 3.8.6 排序与过滤的组合
+
+- 排序作用于**全序**（SDK），过滤是它的**投影** ⇒ 命中集自动按新序重投。**不存在「命中集内单独排序」**这回事。
+- 排序成功仍是一次 `onPlaylistChanged` 全量重建，走 §8.15 的同一入口：按 `mSearchEdit->text()` 重投、`currentRow` 按 `globalToRow(currentTrackIndex)` 重算（§3.4 注）。
+- 当前曲目不在命中集时，排序后仍为 `currentRow == -1`，不代选（§3.8.4）。
+
+#### 3.8.7 与既有条款的关系（逐条）
+
+| 既有条款 | 过滤 / 排序态下的读法 |
+|---|---|
+| §3.2 选中态与播放中 | 不变。播放标记经 `globalToRow` 写；返回 `-1` 时整列不写 |
+| §3.3 点击语义 | 行号先过 `rowToGlobal`（该节注） |
+| §3.4 刷新与滚动 | 重建后按 `currentTrackIndex` 恢复并居中（该节注） |
+| §3.5「扫描顺序即列表顺序」 | 会话初态仍成立；用户排序后会话内不再成立（不可撤销，重启恢复） |
+| §3.7 行内布局 | 不变。过滤只改「有哪些行」，不改行宽、槽宽、行高 |
 
 ## 4. 传输控制与播放模式
 
@@ -718,6 +802,10 @@
 
 **注（2026-11-22，地图 [#260](https://github.com/wt159/SoundBridge/issues/260)）**：上一条「不做」中的「增删」「清空」已被本图**部分解除**——删除单条与清空纳入，语义见 §8.9；**重排、搜索、拖放、多选仍属界外**。同时，「面板条目文本不显示序号、标记」与「点任意行 = `selectTrack(row)`」两条不变：编辑能力只通过键盘手势与底部操作条进入，**不给列表行增加任何控件或装饰**。
 
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541) / [#540](https://github.com/wt159/SoundBridge/issues/540) / [#542](https://github.com/wt159/SoundBridge/issues/542)）**：正文「不做：增删、重排、清空、搜索、拖放、多选」中的**「重排」「搜索」两格**已由本图纳入——重排见 §8.14（面板底部操作条的 `MOVE UP` / `MOVE DOWN`），搜索见 §8.15（主列表上方常驻输入框）。**「拖放」「多选」仍在界外**；「增删」「清空」由 §8.9 部分解除。上条（2026-11-22）的「重排、搜索、拖放、多选仍属界外」因此只剩后半。
+
+同时登记一条**刻意单向不同构**（后续审计不得当缺陷报）：**面板不参与过滤**。本节「与主列表同源」的「同源」指 `viewState.playlist`（数据源），**不是**主列表的视图态——面板的 row 恒等于全局下标，因此面板**不设第二只搜索框**（与「重排只在面板」同向：一条能力只落一处，判据才不需要两套映射）。
+
 **注（2026-11-22，地图 [#273](https://github.com/wt159/SoundBridge/issues/273)）**：本节「规模：千曲量级可接受，约数十毫秒」的**前置限制已解除**——入列的探测租约在 `getAudioSpec()` 之后即释放（[`streaming-playback-spec.md`](streaming-playback-spec.md) §4.5），列表条目不再每曲常驻一个打开的文件句柄，因此 [#270](https://github.com/wt159/SoundBridge/issues/270) 取证的「第 509 条起 `fopen` 失败」不再成立。面板填充本身仍是 UI 侧全量填充，既有数值与措辞一字不动；本注记只登记「千曲可入列」这一前提已由 SDK 侧满足。
 
 **注（2026-12-10，地图 [#442](https://github.com/wt159/SoundBridge/issues/442) / 执行票 [#445](https://github.com/wt159/SoundBridge/issues/445)：面板同步时长槽）**：本节「不显示序号、时长、收藏标记、失败标记」一句中的**「时长」按本注收窄**——面板显示与主列表**同一时长槽、同一口径**（§3.1 注、§3.7），其余三项（序号 / 收藏标记 / 失败标记）仍不显示。
@@ -853,6 +941,15 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **「有列表就一定有当前曲目」不成立**：删除到空时 SDK 会置空当前曲目（ADR [0018](../docs/adr/0018-playlist-edit-contract.md)），UI 不得假设两者同生同灭。
 
 **与 `GLOSSARY.md` 的冲突（只登记，不改词条）**：`GLOSSARY.md:147` 写「同一份曲目数据、同一点击语义，**不支持增删或重排**」。本节解除了其中「增删」的一半（删除单条 + 清空），`GLOSSARY.md` 受「一字不动」约束，词条保留时点原文，以本节为准。规格内的「补位」是就地定义的一次性术语（见 ADR 0018），**不登记进 `GLOSSARY.md`**。
+
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541)）**：上段登记的「增删」一半之外，词条中「**或重排**」的一半亦已由 §8.14 解除。`GLOSSARY.md:147` 同受「一字不动」约束，判定仍以规格为准；上段原文保留，本条只补登记另一半。
+
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541)）：底部操作条由单按钮扩为一整行**。本节「清空的确认形态」只画了 `btn_clear` 一个控件；重排入口与它共用同一行后，布局与确认态的处置是——
+
+1. **一行 `QHBoxLayout`**：`btn_moveUp`、`btn_moveDown` 在左，`btn_clear` 靠右（破坏性操作与移动操作分离，误点代价不同）。
+2. **确认态隐藏整行**，不止 `btn_clear`：否则 `Clear all <n> tracks?` 挂着时还能点移动，`<n>` 立即过期。`mPanelConfirm` 在同一位置顶替整行。
+3. `CANCEL` / 面板关闭**恢复整行**（沿用本节的复位规则：面板关闭即复位，下次打开必为常态）。
+4. 本条的按钮语义、禁用表与落点见 §8.14；本节上文的三态示意保留时点原样。
 
 **判据**：`UI-D1`–`UI-D8`，分级与判别式见 §9.7.2。
 
@@ -1096,6 +1193,170 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注（2026-12-12，执行票 [#504](https://github.com/wt159/SoundBridge/issues/504)）**：`UI-L12` 的判别式除 §9.7.2 已列的三档现场与三条关系式外，另含一条**反面断言**——同一窗口注入一行播放列表后，空态文案必须隐藏（即上面「档位以列表零行为前提」这条的守卫）。它不新增判据条目，计数不变（在册仍 **103**），判别式全文以 §9.7.2 该行为准、本条只补它的边界。
 
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#540](https://github.com/wt159/SoundBridge/issues/540) / [#542](https://github.com/wt159/SoundBridge/issues/542)）**：本节三档的判定、呈现与「不做」四条**一字不动**。本图只在同一载体 `mEmptyHint` 上加**第四档** `NO MATCHES`（全量非空且过滤命中集为空），判定与三行真值表登记在 §8.15：
+
+- 它属**用户显式动作产生的视图态**，不是配置态，因此**不并入本节的三档判定轴**（本节的「判定输入只有两项，都取配置层」不变）。
+- 优先级仍由数据态天然决定，**不新增优先级规则**：曲库为空 ⇒ 配置档；曲库非空但命中 0 行 ⇒ `NO MATCHES`；错误呈现（§5）压过两者。
+- 载体、几何、字号、鼠标穿透、宽度五条**逐条沿用本节**（`mListWidget->viewport()` 上的居中叠层 `QLabel`）；零新增锚点。
+
+### 8.14 播放列表重排（MOVE UP / MOVE DOWN）（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541)）
+
+**能力边界**：只暴露「上移一行」「下移一行」两条命令，改的是 `Player` 持有的列表顺序。**不提供**列表内拖放重排、键盘手势、菜单项、多选与批量移动（各自理由见本节末）。
+
+**入口**
+
+| 能力 | 入口 | 作用视图 |
+|---|---|---|
+| 上移一行 | 面板底部操作条 `btn_moveUp`（文本 `MOVE UP`） | 仅面板 |
+| 下移一行 | 面板底部操作条 `btn_moveDown`（文本 `MOVE DOWN`） | 仅面板 |
+
+- **主列表不设入口（刻意）**。面板 `mPanelList` 的 row **恒等于全局下标**（面板不参与过滤，§8.15）。主列表在过滤态 row ≠ global，重排若从主列表进入，`(from, to)` 必须先过 `rowToGlobal`，于是「相邻」立刻二义——是命中集里的邻居，还是全量序里的邻居？两个答案都能自圆其说，且都要求重排对象与视觉邻居脱钩。面板把这个二义整条消掉。
+- **操作对象 = 面板 `currentRow`**，与 `Delete` 是**同一个量**（§8.9 / [#468](https://github.com/wt159/SoundBridge/issues/468)）。不另立「光标下标」，也不以播放行为对象（两者可以不同）。
+- **不用 `QShortcut` / `QAction`**：`PlaylistPopup::keyPressEvent` 的方向键语义已定死为「定位 `Delete` 目标」（[#468](https://github.com/wt159/SoundBridge/issues/468)），加修饰键等于在同一组键上长出第二个只在本控件成立的含义。
+- **按钮行**：一行 `QHBoxLayout`，`btn_moveUp` / `btn_moveDown` 在左、`btn_clear` 靠右（§8.9 注）。
+- **不给条目行加任何控件或装饰**；移动完成后**不做**「刚移动」的装饰（无动画、无拖影、无第三标记，§8.6 / [#478](https://github.com/wt159/SoundBridge/issues/478) 的装饰白名单不变）。
+
+**命令**：`Player::moveTrack(int from, int to)`，`to` = 移动完成后的**最终下标**（0 基，以「移除该条之后」的序列解释）：`[A,B,C]` 上 `moveTrack(0, 2)` ⇒ `[B,C,A]`、`moveTrack(2, 0)` ⇒ `[C,A,B]`。契约全集（入队语义、静默丢弃清单、回调序、播放不中断）见 [`player-state-contract.md`](player-state-contract.md) §4.5。
+
+**边界行为**
+
+| 场景 | 行为 |
+|---|---|
+| 首行 | `MOVE UP` **禁用**（不环绕） |
+| 末行 | `MOVE DOWN` **禁用**（不环绕） |
+| `trackCount() < 2` | 两条均**禁用** |
+| `currentRow < 0` | 两条均**禁用** |
+| 空列表 | **不可达**：`trackCount()==0` ⇒ 面板必须关闭（§8.9 空列表不变量） |
+| 过滤态 | **无此场景**：面板不参与过滤（§8.15），面板 row 永远是全局下标 |
+
+- **不做环绕**的理由不是手感：环绕把「一格移动」变成「跨整个列表的跳变」，千曲列表上一次单击改 999 个位置，而 `moveTrack` 无撤销。
+- 禁用按钮 `click()` ⇒ **零命令**（不得靠「命令被 SDK 丢弃」兜底）。
+
+**选中落点**
+
+- 面板**不关闭**、可连点（与 §8.9 单条删除同型）；重建沿用 §3.4 的 `setUpdatesEnabled(false)` 包裹，无中间空帧。
+- 重建后 `currentRow = to` 并 `EnsureVisible`——这是连点的前提：不复位的话，第二次点的是「原来那一行的邻居」。
+- **落点通道**：`PlaylistPopup::setTracks(..., preferredRow)` 的既有 `preferredRow` 参数（`-1` = 跟播放行，`popuppanel.h` / `popuppanel.cpp` 的语义已是「放到 `min(p, n-1)` 并 `EnsureVisible`」），面板侧落点代码**无需改动**。
+- **新增面板专用 pending，禁复用 `mPendingSelectCount`**：后者是删除的守卫（本帧条数 == 恰好少一条）。**重排条数不变**，这个守卫恒真，会把任何一次同条数的列表帧（重扫、换根后的部分扫描帧）都当成落点帧。新 pending **只喂面板那一支**，主列表 `setCurrentRow(pendingRow)` 仍只服务删除。
+- **消费一次、不设条数守卫**：`moveTrack` 无失败分支（无文件系统访问 ⇒ 不发 `onError`），UI 侧边界已由禁用按钮挡住，因此「命令被丢弃 ⇒ 不该落点」这个删除专有的场景在重排上不存在。**接受代价**：若重排期间恰有扫描帧插入，光标会落到 `to`（一个位置，不是数据），随后被移动帧的重建覆盖。
+- **不采用内容守卫**（「`to` 行名称 == 命令时 `from` 行名称」）：名称可重复（同路径可入列两次，`TrackInfo::id` 不唯一），守卫会假过，而两套守卫形态正是「同一件事两份实现」的种子。
+- **主列表不参与落点**：重排不从主列表发起，主列表光标不得跟着跳。当前曲目下标若因重排而变，由 SDK 的 `onTrackChanged`（真变必补发，ADR [0018](../docs/adr/0018-playlist-edit-contract.md) R2）驱动 §3.4 既有路径居中。
+
+**按钮可用态**
+
+- 单一函数 `updateMoveButtons()` 重算，**三个调用点**：`currentRowChanged`、`setTracks` 末尾、`setConfirmVisible`。
+- 只挂 `currentRowChanged` 不够：条数 5 → 1 而 row 仍是 0 时信号不发，`MOVE DOWN` 会留着上一次的启用态。
+- 判定式只有一条：`up = row > 0`、`down = row >= 0 && row < count - 1`。**不为「播放行」加任何条件**。
+
+**确认态**
+
+- 确认态（`Clear all <n> tracks?`）下**隐藏整行**（不止 `btn_clear`）：否则 `<n>` 过期后还能点移动。`mPanelConfirm` 在同一位置顶替整行，`CANCEL` / 面板关闭恢复整行（§8.9 注）。
+
+**为什么否决另外三个入口**
+
+1. **列表内拖放重排**：`QListWidget` 走 `InternalMove` 时是**视图自己改 item 顺序**（`rowsMoved` 先于任何命令发生），那一瞬行号与 playlist 下标已经分叉——等于把双序从后门放回来，而且是一条不经过命令口、不经过 `onPlaylistChanged` 的序。且现有拖入准入谓词 `hasOnlyDroppableUrls` 对内部 MIME 必然 `ignore()`；offscreen 下 `QTest::mouseMove` 不产生 `QDrag`，判据只能退化成「测 `dragDropMode` 有没有设」，属 §9.7.4 禁止的伪判据。
+2. **`Ctrl+↑/↓`**：撞 [#468](https://github.com/wt159/SoundBridge/issues/468) 已闭合的方向键语义，且 §10「键盘快捷键」整条界外。
+3. **面板 / 菜单项**：`btn_menu` 的作用是打开面板，它没有菜单，`mPlaylistPopup` 里也没有菜单容器。加「上移 / 下移」等于先造一个菜单，比按钮多一层浮层、多一套锚点。
+
+**多选：不进本图**。`currentRow` 是单值（Qt 侧）且 `selectionMode` 为 `SingleSelection`；§3.3「点行即播」让「选中」与「播放行」同源，第二集合立刻要回答「点第二行时播放谁」；#540 刚把 `rowToGlobal` / `globalToRow` 收敛成一对一映射，多选会让它变一对多；批量重排的契约形态已在 [#538](https://github.com/wt159/SoundBridge/issues/538) 被否（相对序 / 重叠 / 去重三条歧义）。**另开图**。
+
+**判据**：`UI-D9`–`UI-D11`，判别式见 §9.7.2。
+
+### 8.15 列表过滤 / 搜索（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#542](https://github.com/wt159/SoundBridge/issues/542) / [#540](https://github.com/wt159/SoundBridge/issues/540)）
+
+**能力边界**：只过滤**主列表**；面板不参与过滤（刻意单向不同构，§8.6 注）。过滤不改 SDK 顺序、不改条目内容、不匹配目录与元数据、不改变行内布局（§3.7）。
+
+**载体与几何**
+
+- `mSearchEdit`（`QLineEdit`）在**左栏 `mNowPlayingTitle` 与 `mListWidget` 之间**，**恒可见、恒可用**（空列表下输入零命中、零写入；隐藏会让「为什么搜索框不见了」变成第二个需要解释的状态）。
+- 与排序按钮**同一行**：`btn_sort` 在右端，`mSearchEdit` 吃剩余宽度（§8.16）。⇒ 垂直增量只有「一行输入框」。
+- **几何门槛只有一条可判的**：960×540 下 `UI-V2` 仍**无重叠、无裁切**，且 `mListWidget` 高度 **≥ 150**（`kListMinHeight`，其来历就是「按最小窗口反算」）。**不锁像素高度**（§7 更正七）。不足时**只允许压 `vSpacer0` / `vSpacer1`（10 / 30，最低到 0）**；**不得**压低 `kListMinHeight`、**不得**改成「滚动时才显示搜索框」、**不得**把搜索框移进滚动区。压到 0 仍不足 ⇒ **回本图重裁**，不在执行票里改 §7。
+- 构造顺序沿用 §7 更正九第 6 条：**先 `setObjectName`、再进布局**（否则 `QLineEdit#mSearchEdit` 的 ID 选择器在首次 polish 前匹配失败并被缓存）。qss 若给字号，则**不得**再 `setFont`（[#474](https://github.com/wt159/SoundBridge/issues/474)）。
+- **不带清除按钮**：`setClearButtonEnabled(true)` 会引入一个未登记的内部子控件（`qt_clear_button`），`UI-A1` 的锚点集合比对与 qss 各多一条路径，offscreen 下对它的点击判据也不稳。清除 = 删空文本（标准编辑手势）或 `Esc`。
+
+**接线与查询生命周期**
+
+| 事件 | 行为 |
+|---|---|
+| 每键入一个字符（`textChanged`） | 立即重投影，**不防抖** |
+| `Esc`（`mSearchEdit` 持焦点） | **清空查询**并恢复全量（`QLineEdit` 不处理 Esc，事件自然上抛到 `MainWindow::keyPressEvent`，与 §8.9 的 `Delete` 同一管道；**不注册 `QShortcut`**） |
+| 删空文本 | 等同清空查询（同一个入口，不另立「清除」命令） |
+| 回车 | **无动作**（过滤已即时生效，不引入「应用」这第二个触发路径） |
+| 列表重建（扫描帧 / 排序帧 / 重排帧 / 删除帧） | 查询**保持**，重建后按 `text()` 重新投影（§3.4 注） |
+| 关闭窗口重开 | 查询**不持久化**（不写 `QSettings`） |
+
+- **必须接 `textChanged`，不得接 `textEdited`**：`setText` 只发 `textChanged`，而 `Esc` 清空与判据驱动都走 `setText`；接 `textEdited` 会让「程序化写入」与「用户输入」分叉成两条投影路径。
+- **不防抖**：千条全量重建实测 **2.44 ms / 固定 1 帧**（[#536](https://github.com/wt159/SoundBridge/issues/536)），远低于键间隔。防抖只会多出一个中间态，并在判据上表现为「按键后要看时钟」。
+- **单一重建入口 `applyFilter()`**：读 `text()` + `viewState.playlist`，产出命中集后走 §3.4 的既有全量重建（`clear()` + 逐项 `addItem`）。键入、清空、重建后重投、`onPlaylistChanged` 到达时的重投**全走它**——因此过滤期间到达的列表帧自动落在同一路径上，不需要额外合并逻辑。
+- **不缓存查询**：投影时读 `text()`，不另存 `mActiveQuery`（两份真源就是 [#474](https://github.com/wt159/SoundBridge/issues/474) 那类漂移的入口）。
+- **不新增注入缝**：`QLineEdit` 非模态，判据可 `findChild` + `setText` / `keyClicks` 直接驱动（与 §8.11「不新增注入缝」同理）。
+
+**行号映射：五处必须改用**
+
+| 路径 | 过滤态处置 |
+|---|---|
+| 点击行（§3.3） | `rowToGlobal(row)` → `setCurrentTrack(global)` |
+| 删除单条（§8.9） | 映射后删除；删除后重算命中集并重建 |
+| `kRolePlaying` 写入（§3.2 / [#478](https://github.com/wt159/SoundBridge/issues/478)） | `globalToRow(currentTrackIndex)`；**返回 -1 时整列不写** |
+| `currentRow` 的恢复 | 只经 `globalToRow` 计算，不得拿 row 当 index |
+| 面板 `mPanelList` | **不参与过滤**；面板 row 仍等于全局下标 |
+
+**空结果呈现（三行真值表）**
+
+| 全量列表 | 命中集 | `mEmptyHint` |
+|---|---|---|
+| 空（无根 / 根缺失） | 空 | 配置档（`NO LIBRARY FOLDER` / `LIBRARY FOLDER MISSING`）——**不是** `NO MATCHES` |
+| 非空 | 空 | **`NO MATCHES`** |
+| 非空 | 非空 | 隐藏 |
+
+- 判定输入 = 「查询非空 ∧ 命中数 == 0」；载体仍是 §8.13 的 `mEmptyHint`（**零新增锚点**）。
+- 全量为空时写 `NO MATCHES` 是**假陈述**（没有可匹配的对象），与 [#499](https://github.com/wt159/SoundBridge/issues/499)「空态只陈述配置事实」同一条纪律。错误呈现（§5）压过两者。
+- 文案之外**不新增**任何元素：不显示命中计数、不加「清除搜索」按钮、不加提示图标。
+
+**清空查询后的恢复**：重建全量 ⇒ 按 §3.4 注「任何重建后按 `currentTrackIndex` 恢复选中并居中」执行；**不恢复过滤前的滚动偏移**。
+
+**为什么不是浮层（否决记录）**：`Qt::Popup` 带鼠标 grab——**点浮层外部只关闭浮层，事件被吞掉、不会送达下面的控件**。过滤是即时生效的，于是「输入查询 → 点结果行」这个主交互变成两次点击，第一次永远打空。两条补丁都更糟：保留查询 ⇒ 列表静默显示子集而搜索框不在屏幕上；清空查询 ⇒ 列表在光标下换了一批行，第二次点到的已不是看到的那一条。要救只能把结果列表也搬进浮层，那是第二个列表视图。「列表区域内浮层搜索条」等于在 viewport 里手写几何（[#501](https://github.com/wt159/SoundBridge/issues/501) 已裁）；「复用 URL 浮层」是改生命周期相反的控件（§8.11 的浮层是一次性命令面，三种终态都关闭、不保留输入）。
+
+**判据**：`UI-L13`–`UI-L17`，判别式见 §9.7.2。
+
+### 8.16 列表排序（SORT / SORT ASC / SORT DESC）（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#539](https://github.com/wt159/SoundBridge/issues/539)）
+
+**能力边界**：只按 `name` 升 / 降序**整序一次**。不提供复合键、多级排序、按目录 / 时长 / 艺术家排序，也不自动重放。
+
+**入口与呈现**
+
+- `btn_sort` 在**搜索行右端**（与 `mSearchEdit` 同一行），一个按钮**同时承担入口与唯一指示**；零垂直增量 ⇒ `UI-V2` / 列表 ≥ 150 不受影响，**主窗口按钮行不动**（§8.10 的按钮行宽度已到 96 px 量级，第 9 个传输按钮会触发裁切）。
+- **三态文案**（§1.4）：
+
+  | 状态 | 文本 | 点击后 |
+  |---|---|---|
+  | 本会话未排过序 | `SORT` | 升序 |
+  | 已按名称升序 | `SORT ASC` | 降序 |
+  | 已按名称降序 | `SORT DESC` | 升序 |
+
+- **没有第四态**（回不到 `SORT`）：扫描序已不可恢复（§3.8.5），把按钮改回 `SORT` 会是假陈述。
+- **不用箭头字形**（`↑` / `↓`）、**不设 tooltip**（文字按钮已自述；`Add music` 有 tooltip 是因为它是图标按钮）、**不给列表行加任何排序指示**（角标、序号、分组标题）：当前顺序由按钮文本表达，这是唯一指示载体。
+- **禁用态**：`trackCount() < 2` ⇒ 禁用（单条列表排序是恒等排列，`setPlaylistOrder` 会静默丢弃；让用户点了没反应不如直接禁用）；空列表同。可用态在既有渲染帧里重算，**不新开重算点**。
+
+**命令**：`Player::setPlaylistOrder(const std::vector<int> &order)`，入参必须是「现有下标的排列」（长度 == `trackCount()`、每下标恰出现一次），否则静默丢弃、零回调。契约见 [`player-state-contract.md`](player-state-contract.md) §4.5。
+
+- **这不是「app 说啥是啥」**：入参被结构性收窄为排列——SDK 仍持有「有哪些曲目、曲目是什么」，只能改顺序，`TrackInfo` 一字不进。
+- **排序计算留在 app**：`name` 的形态由 §3.1 定义在呈现层；`sortTracks(key, ascending)` 不下沉 SDK（比较规则不进契约）。
+- **为什么需要这条命令（可算）**：只用 `moveTrack` 排 1000 条 = **999 条命令 / 999 帧**，每帧一次全量重建（2.44 ms）≈ **2.4 s 主线程**；当前曲目在移动路径上时每帧还补发 `onTrackChanged`，而该分支要先把 1000 行 `kRolePlaying` 全清一遍（[#536](https://github.com/wt159/SoundBridge/issues/536) 的实现事实）⇒ 再叠 1e6 次 item 写入。`clearPlaylist()` + `addTrack()` 重建会违反「播放不中断」。而「app 抑制重建、等最后帧落一次」需要一个与命令条数对齐的计数器，错一就永久停在陈旧界面。
+
+**一次重建**：成功 ⇒ 恰一次 `onPlaylistChanged`（当前曲目下标因此变化 ⇒ 再补一次 `onTrackChanged`，`PL` 在前），app 侧一次全量重建；不出现逐条挪动的过程。
+
+**已知代价（登记，不修）**
+
+- **码点序 ⇒ 非自然序**：`Track 10` 排在 `Track 2` 之前。自然序需分段数字解析，且对 CJK 混排无统一答案，另开。
+- **不自动重放 ⇒ 排序衰减**：扫描是逐条增量入列，自动重放会把每条入列变成一次全序命令 + 一次重建（O(n²)）。代价是排完再拖入 / 扫描，新条目挂在末尾。
+- **不可撤销**：排序一旦下发，扫描序在会话内已不存在（留副本即双序）；重启是唯一撤销。
+- **不持久化、不加说明文案**：整个列表连同顺序都是会话态，界面从未承诺持久化，不存在被违反的预期；「排序不会保存」属 §10 第 9 条的引导文案，**不解除**。
+
+**与过滤的组合**：见 §3.8.6；本条不另立规则（排序作用于全序、过滤是投影，命中集自动按新序重投）。
+
+**判据**：`UI-L18`–`UI-L20`（`UI-L20` 的 SDK 半边落在 `sdk_player_tests`），判别式见 §9.7.2。
+
 ## 9. 判据与验收
 
 ### 9.1 编号与两类判据
@@ -1140,6 +1401,12 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注（2026-12-02，地图 [#390](https://github.com/wt159/SoundBridge/issues/390)）**：`UI-A14` 行的「三级顺序」**仅在便携态成立**。安装态只有前两级（`AppUiPorts::musicDirectory` > `library/music_root`），第三级默认探测不存在，空根即终态；行的其余部分（默认探测结果**不写键**）两形态都成立。形态判定见 [`distribution-spec.md`](distribution-spec.md) §4。
 
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539)）**：`UI-A15` 行的「`PlayerCommandPort` 共 **20** 个方法」是**时点值**，原文保留；本图登记目标值 **22**（新增 `moveTrack(int, int)` 与 `setPlaylistOrder(const std::vector<int> &)`，§4.5）。
+
+- 落地前 `audit_invariants.py` 的端口读数为 20、`UI-A15` 标「未满足」——与 §1.3 末条「登记在先、实现随后」同型，属预期，**不得**据 20 反推「规格写错」。
+- 该行其余要求不变：`addTrack(const std::string &)` 三处同名同签名；`AppUiPorts` 仍四字段；`SOUNDBRIDGE_ABI_VERSION` 仍 **2**（两条新命令都是 `Player` 的**非虚**成员，不改布局与 vtable）。
+- `UI-A1` 行（锚点集合）的计数同步 **35 → 39**（§1.3 末四条），落地前同样必红。
+
 ### 9.3 B 类冒烟清单
 
 前置：`music/` 下有可播放素材；准备一个坏文件（复制任意非音频文件并改成 `.mp3`）用于错误场景。
@@ -1177,6 +1444,9 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | 29 | 打开播放列表面板，按方向键把当前行移到非播放行，再对比两处列表 | 面板播放行与主列表播放行**同形**（左侧竖条 + 加粗 + 背景）；面板当前行与主列表选中行**同背景、无竖条、常规字重**；两处竖条宽度目视一致 | `UI-M2`（人工半边）、`UI-M7` |
 | 30 | 载入 `music/` 全部素材，不悬停地看三首同曲变体（`小镇姑娘-陶喆.flac` / `.128.mp3` / `.96.amr`）与最长条目 `俱乐部音乐循环-Freesound.aiff` 的**行尾**；再把窗口缩到 960×540 重复一次，并打开播放列表面板看同一批行 | 每条行尾的格式段（最后一个 `.` 之后那段）**无需悬停即可辨**；三变体三行互不相同；最小窗口与面板里同样成立 | `UI-L8`（自动半边）+ 人工 |
 | 31 | 清空 QSettings 后启动（安装态、无根）→ 记录列表区与底部按钮行；再把 `library/music_root` 指向一个**不存在**的目录 → 重启；最后指向一个有素材的目录 → 重启 | 三态依次为：列表区居中显示 `NO LIBRARY FOLDER` / 显示 `LIBRARY FOLDER MISSING` / **不显示任何文案**；三次都确认下方 `Add music` 可见可点、点开三项菜单可操作；文案不遮挡滚动条与行 | `UI-L12`（半自动半边）+ 人工 |
+| 32 | 5 首素材，打开面板，连点 `MOVE DOWN` ×3；再把光标移到首行 / 末行 | 行在同一位置连续下移、面板不关闭、播放不中断；到末行后 `MOVE DOWN` 变禁用、首行 `MOVE UP` 禁用；确认态（点 `CLEAR`）下整行三个按钮**都不见**，`CANCEL` 后恢复 | `UI-D9`–`UI-D11` |
+| 33 | 千曲列表上在搜索框逐字输入 4 个字符，再按 `Esc`；另输入一串必然无匹配的字符 | 每次击键即时收窄、无卡顿、无中间空帧；`Esc` 后回到全量且当前曲目重新居中；无匹配时列表区居中显示 `NO MATCHES`（**不是** `NO LIBRARY FOLDER`），清空后该文案消失 | `UI-L13`–`UI-L17` |
+| 34 | 千曲列表点 `SORT`，再点一次，重启应用 | 一次重建内完成（**不出现逐条挪动**）、当前曲目保持播放、按钮变 `SORT ASC`；再点变 `SORT DESC` 且同键条目（`a.flac` / `A.flac`）相对序与升序一致；重启回到扫描序、按钮回到 `SORT` | `UI-L18`–`UI-L20` |
 
 **注（2026-12-11，地图 [#487](https://github.com/wt159/SoundBridge/issues/487) / 裁决 [#489](https://github.com/wt159/SoundBridge/issues/489) / [#490](https://github.com/wt159/SoundBridge/issues/490)）**：步骤 30 为本图新增，判的是**行内格式段是否可见**，与步骤 29（两处同构的饰形）、步骤 28（歌词悬停）都不合并。分工写死：**`UI-L8` 算「将画出的串」，本步确认「屏幕上确实如此」**——不重复逐条断言，也不承担 `toolTip` 兜底验收（兜底由 §3.1 注第 6 条的既有通道负责，本步只判「不悬停时能否读到」）。**本步不新增人工判据条目**（人工仍 3 条）：它是 `UI-L8` 自动断言的人眼复核，性质是「自动判据的冒烟伴随项」，与 `UI-V3`（判据本身即目视）不同档，故不进 §9.7.5 的永久人工清单。「缩窗口」一项针对的是 §3.1 注第 5 条的锁宽承诺（主列表栏 min = max 310、面板 `popup()` 锁宽 300），行宽本不该随窗口变化，**若缩窗口后格式段消失，说明锁宽点被破坏**，按缺陷报而不是按布局调整报。
 
@@ -1204,6 +1474,10 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 **注（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：步骤 22–25 为本图新增。步骤 23 的「重启后自动扫该目录」是人工半边，自动半边（根解析三级）由 `UI-LIB10` 承担。
 
 **注（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：步骤 26–27 为本图新增。步骤 27 的「可播放 / LIVE 呈现」是人工半边（真实公网，**不进 CI 门禁**），自动半边（URL 原样下发、恰一次命令）由 `UI-LIB13` 承担。
+
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541) / [#542](https://github.com/wt159/SoundBridge/issues/542) / [#539](https://github.com/wt159/SoundBridge/issues/539)）**：步骤 32–34 为本图新增，判的是三件事**互相不合并**——32 是重排的三处可见后果（连续下移、边界禁用、确认态整行隐藏），33 是过滤的即时性与空结果档，34 是排序的一次重建与「不可撤销」。三者与步骤 18–20（删除 / 清空）、步骤 29（两处同构）、步骤 30（行内格式）都不重叠。
+
+**本批不新增人工判据条目（人工仍 3 条）**：三步都是 `UI-D9`–`UI-D11` / `UI-L13`–`UI-L17` / `UI-L18`–`UI-L20` 自动断言的人眼复核，性质同步骤 29–31，不进 §9.7.5 的永久人工清单。步骤 34 的「重启回扫描序」是**唯一无法自动化的断言**（跨进程），但它是「不持久化」这一条的反面取证，不是新判据——`UI-L20` 只判禁用态与命令次数，持久化仍属 §10 界外（§6.1 的键表不含排序键）。
 
 ### 9.4 取证
 
@@ -1279,6 +1553,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 > **注记（2026-11-30，地图 [#374](https://github.com/wt159/SoundBridge/issues/374)）**：`AppUiPorts` 再增一个**选择器注入**字段（文件/目录选择结果的提供者；为空 ⇒ 生产路径弹 `QFileDialog`），实为**四字段**。注入形状与既有两缝同构，不新增构造参数；`soundbridge::Player` 公开面与 `SOUNDBRIDGE_ABI_VERSION` 仍不动。
 
 > **注记（2026-12-06，地图 [#417](https://github.com/wt159/SoundBridge/issues/417)）**：URL 输入（§8.11）**不新增注入缝**——`AppUiPorts` 保持**四字段**、注入缝保持**三条**。理由：`mUrlEdit` 是非模态控件，判据可 `findChild` + `setText` + 点按钮直接驱动；选择器缝的存在理由是 native `QFileDialog` 在 offscreen 下不可驱动，URL 输入没有这个问题。ADR [0016](../docs/adr/0016-app-ui-test-injection-seams.md) 不追加注记。
+
+> **注记（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539)）**：端口 **20 → 22**——新增 `moveTrack(int, int)` 与 `setPlaylistOrder(const std::vector<int> &)`（§4.5 / §8.14 / §8.16）。`AppUiPorts` 保持**四字段**、注入缝仍三条；`SOUNDBRIDGE_ABI_VERSION` 保持 **2**。落地前端口读数是 20，本注记登记**目标值**（先例：§8.10 的「19 → 20」注记早于实现）。
 
 ### 9.7.2 判据分级（在册 57 条）
 
@@ -1400,6 +1676,20 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 3. **锚点与落点**：新增锚点 1 个（`mEmptyHint`，§1.3 **34 → 35**），`AppUiTests.cpp` 的 `kAnchors` 常量在图外实现票同步追加；落在既有 `sdk_app_ui_tests`（第 15 个目标），**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)）、不改 `TIMEOUT`、不动 `AppUiPorts` 四字段。
 4. **承重性验证（变异，图外票执行）**：① 把档 2 的判定改成恒假（永不进入档 2）→ 红在 `LIBRARY FOLDER MISSING` 的逐字断言；② 去掉 `WA_TransparentForMouseEvents` → 红在属性断言；③ 用「往 `QListWidget` 塞占位行」替代叠层 label → 红在 `count()` 相关既有判据（该载体已被实测判死，[#500](https://github.com/wt159/SoundBridge/issues/500)，不得作为备选）。三条各红一次，缺一条即视为判据未承重。
 
+**注记（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#541](https://github.com/wt159/SoundBridge/issues/541) / [#542](https://github.com/wt159/SoundBridge/issues/542) / [#539](https://github.com/wt159/SoundBridge/issues/539) / [#540](https://github.com/wt159/SoundBridge/issues/540)）**：上表新增 **11 条**，全部为**自动**分级——`D` 区 `UI-D9`–`UI-D11`（重排入口，§8.14）、`L` 区 `UI-L13`–`UI-L17`（过滤，§8.15）、`L` 区 `UI-L18`–`UI-L20`（排序，§8.16）。在册总数 **103 → 114**，自动 **90 → 101**，半自动 10、人工 3 不变（合计行与标题计数保留时点原文）。
+
+| 区 | 判据 | 分级 | 判别式 |
+|---|---|---|---|
+| D | `UI-D9`–`UI-D11` | 自动 | **重排入口（§8.14）**。`UI-D9`：点 `btn_moveUp` / `btn_moveDown` ⇒ `moveTrack(from, to)` **恰一次**且 `(from, to)` 逐值；**连点两次**时第二次的 `from` 等于第一次的 `to`（锁的是落点已复位）；点后 `isVisible()` 仍为真。`UI-D10`：禁用表——首行 `MOVE UP` 禁用、末行 `MOVE DOWN` 禁用、`count < 2` 两条禁用、`currentRow == -1` 两条禁用；对**禁用**按钮 `click()` ⇒ **零命令**。`UI-D11`：确认态下 `btn_moveUp` / `btn_moveDown` / `btn_clear` 三者 `isVisible()` **全假**且零命令；`CANCEL` 后三者恢复可见。 |
+| L | `UI-L13`–`UI-L17` | 自动 | **过滤（§8.15）**。`UI-L13` 命中集：`setText("abc")` ⇒ 可见行数 = 按 `name` 子串、大小写不敏感算出的期望值，逐行文本断言；负例两条——① 大小写混写命中一致；② **同名不同路径**的两条同进同出（证明没有拿 `id` 的 Windows 折叠当匹配键）。`UI-L14` 切歌非对称：过滤态点命中行 ⇒ 命令口记录 `stop` → `setCurrentTrack(global)` → `play` **三条**且 `global` 是全局下标（不是行号）；过滤态触发 SDK 自动推进（`next`）⇒ 命令口**零** `selectTrack` / `setCurrentTrack`。`UI-L15` 空结果 + 提示档：全量非空 + 查询零命中 ⇒ `count() == 0`、`mEmptyHint` 可见且 `text() == "NO MATCHES"`、零命令；全量为空 + 任意查询 ⇒ `mEmptyHint` 仍是配置档两条之一，**逐字不等于** `NO MATCHES`。`UI-L16` 清空查询恢复：过滤后 `setText("")` ⇒ 全量重建、`currentRow == currentTrackIndex` 且该行居中、`mEmptyHint` 隐藏；**不恢复旧滚动偏移**。`UI-L17` 载体不变量：`mSearchEdit` 恒可见且 `y() + height() <= mListWidget->y()`；空文本 `setText("")` ⇒ `item(0)` 指针不变（不触发重建）；`Esc` 清空后同一断言。 |
+| L | `UI-L18`–`UI-L20` | 自动 | **排序（§8.16）**。`UI-L18`：注入含 4 条的 `playlist`（构造大小写与同键对），点 `btn_sort` ⇒ 命令口记录 `setPlaylistOrder` **恰一次**、参数逐值等于稳定升序排列；重建后逐行文本断言；`btn_sort->text() == "SORT ASC"`；`trackCount()` 不变。`UI-L19`：再点一次 ⇒ 参数逐值等于稳定降序排列；**同键对（`a.flac` / `A.flac`）在两个方向下的相对序一致**（这条是该判据的全部意义：`reverse()` 实现会在这里红）；`text() == "SORT DESC"`；再点回到升序。`UI-L20`：`count < 2` ⇒ `btn_sort` 禁用且 `click()` 零命令；空列表同断言；`count == 2` 时可用。**SDK 半边**（`sdk_player_tests`）：`setPlaylistOrder` 的非法入参（长度不符 / 越界 / 重复下标）⇒ 零回调且列表不变；合法排列 ⇒ 恰一次 `onPlaylistChanged`，当前曲目下标变化时补一次 `onTrackChanged`，播放状态与位置不变。 |
+
+- **落点**：11 条全部落在既有 `sdk_app_ui_tests`（第 15 个目标），**不新增 ctest 目标**（ADR [0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md) 的一次性例外已用掉）、不改 `TIMEOUT`；`UI-L20` 的 SDK 半边落在 `sdk_player_tests`，**不另立判据条目**（引用既有目标的先例：`VOL` 行的 `MusicPlayerVolume` / `PcmGain`）。⇒ 判据计数 **114**（自动 101 / 半自动 10 / 人工 3）。
+- **锚点**：**35 → 39**（§1.3 末四条）。`AppUiTests.cpp` 的 `kAnchors` 常量由执行票同步追加；落地前 `UI-A1` 必红，属预期（与 `mEmptyHint` 同批的处理方式）。
+- **为什么 11 条都是自动**：没有一条需要人眼、人耳或真实文件——注入 `playlist` / 快照即可构造全部前置，判定值是命令口记录、`count()`、行文本、`text()`、`isVisible()` 与属性位。工具提示、像素色值、动画都不在本批判据内（§9.7.4 的「能红」由「禁用按钮 `click()` ⇒ 零命令」「`reverse()` ⇒ 同键序反转」两条变异直接承接）。
+- **不新开编号区段**：过滤与排序作用于**主列表自身**（`L` 区）；重排与删除同属**列表编辑**（`D` 区，§9.1 已裁「不并入 `M` 区」——`M` 区判据多数作用于主列表，并入会误导）。⇒ 无新增区、`UI-A1` 的锚点集合是唯一新增的 A 类核对对象。
+- **两条观测点禁令**：不得用 `model()->rowCount()` 与 `count()` 交叉验证（两者同源，`count()` 已是唯一量）；不得用 `viewport()->grab()` 采像素（offscreen 下取不到 QSS 背景，已由 [#466](https://github.com/wt159/SoundBridge/issues/466) 实测）。
+
 ### 9.7.3 环境与隔离
 
 1. **offscreen 插件必须随测试 exe 部署**。2026-11-22 实测：把 `platforms/qoffscreen.dll` 拷到 exe 同目录后，`SoundBridge.exe` 才能在 `QT_QPA_PLATFORM=offscreen` 下建窗并写出 `render state=` 日志；缺它时进程停在 `Could not find the Qt platform plugin "offscreen"` 的致命对话框上，不返回、不写日志，`timeout` 只能看到退出码 `124`。`windeployqt` 的默认部署不含 offscreen，必须显式拷。
@@ -1513,6 +1803,18 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 4. **「空状态引导文案」仍属界外**：`NO LYRICS` 是**状态标识**（与 `IDLE` 同档），不带操作引导、不带按钮、不带下一步建议。
 5. 其余条目（视觉重设计、快捷键、列表搜索/排序/重排、元数据编辑、多语言）一律不动。
 
+**注（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#537](https://github.com/wt159/SoundBridge/issues/537) / [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539) / [#540](https://github.com/wt159/SoundBridge/issues/540) / [#541](https://github.com/wt159/SoundBridge/issues/541) / [#542](https://github.com/wt159/SoundBridge/issues/542)）**：本图对上列条目的解除是**定向**的，其余一字不动——
+
+1. **「列表搜索」整条解除**（§8.15）：主列表按 `name` 子串、大小写不敏感过滤；面板**不参与过滤**（刻意单向不同构，§8.6 注）。**仍在界外**：模糊 / 拼音 / 音形归一、多字段检索（目录、艺术家、专辑）、检索历史与持久化、面板侧搜索、命中计数与高亮。
+2. **「SDK 公开契约」第四次被覆盖**：`Player` 新增两个**非虚**成员 `void moveTrack(int from, int to)` 与 `void setPlaylistOrder(const std::vector<int> &order)`（§4.5），`PlayerCommandPort` **20 → 22**，`SOUNDBRIDGE_ABI_VERSION` **保持 2**——`Player` 无虚成员、析构非虚、只有 `std::unique_ptr<Impl>` 一个数据成员 ⇒ 新增非虚成员不改对象布局、vtable 与既有符号修饰名；`PlayerCallbacks` 与 `TrackInfo` **一字未动**。
+   - **显式记账（本条必须留）**：[#538](https://github.com/wt159/SoundBridge/issues/538) 否决 `setPlaylistOrder` 的理由是「把『唯一真源』掏空成『app 说啥是啥』」，那针对的是**任意列表替换**。[#539](https://github.com/wt159/SoundBridge/issues/539) 把入参**结构性收窄**为「现有下标的排列」（长度 == `trackCount()`、每下标恰一次，否则静默丢弃）后，「SDK 只抄写 app 的顺序」不再成立——SDK 仍持有「有哪些曲目、曲目是什么」，只能改顺序。这是本图唯一一处**推翻既有裁决**，不作登记会被读成「规格自相矛盾」。
+   - `sortTracks(key, ascending)` **仍然否决**（#538 的这条否决成立）：姓名比较规则不下沉 SDK，排序计算留在 app。
+3. **「播放列表面板」的「重排」解除一半**：只增「上移一行 / 下移一行」两条**按钮命令**（§8.14），解除的是 §8.6「不做」中的「重排」一格。**不增**拖放、快捷键、菜单项、多选、批量移动；「拖放」与「多选」仍在界外。
+4. **「曲库扫描策略与排序」的「排序」解除两格**：排序 UI（`btn_sort` 三态，§8.16）与排序规则（只有 `name`、码点序 + `toCaseFolded`、稳定、降序取反）。**仍在界外**：目录键 / 时长键 / 复合键 / 多级排序、自然序（`Track 10` < `Track 2` 已登记为已知代价）、排序持久化与自动重放。**扫描策略本身（根配置 / 重扫）的既有边界不变**。
+5. **「键盘快捷键」仍属界外**：本图未注册任何 `QShortcut`、未新增全局快捷键。`Esc` 清空查询与方向键定位都走既有上抛管道（§8.9 / §8.15），不是快捷键；§10 第 9 条（空状态引导）**同样不解除**——`NO MATCHES` 是状态标识（与 `IDLE` / `NO LYRICS` 同档），不带动作指向。
+6. **「拖放」「播放列表内部拖放重排」仍属界外**：§8.10 的「仍在界外：…播放列表内部拖放重排」原句继续为真（本图的入口不是拖放，见 §8.14 的否决记录）。
+7. 其余条目（视觉重设计、元数据编辑、封面、多语言、关于对话框、自动化 UI 测试目标与 CI、打包）一律不动。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。
@@ -1558,3 +1860,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-12（缺陷修复，[#521](https://github.com/wt159/SoundBridge/issues/521)：AIFF 已知块也按奇偶补 padding）：`AIFFExtractor::init` 把「奇数 chunkSize 后跟 1 字节 padding」从未知块分支提到循环尾部统一处理（FORM 例外——它的 payload 就是后续所有 chunk）。修掉的是「尾部带 padding 的 `SSND` 让整份 `.aif` 判 NO_INIT」：`SSND` 的 `chunkSize = 8 + 数据字节`，24-bit 单声道配奇数帧即为奇数，少补 1 字节后 `offset` 停在 padding 上、下一轮当 chunk 头读、`readAt` 不足 8 字节 ⇒ `m_validFormat = false` ⇒ 上层只能报「文件损坏」。由真实上游素材逼出：TagLib `noise.aif`（1ch / 24-bit / 44.1 kHz / 101 帧 / `FLLR` 4034 + `SSND` 311）此前在提取器构造期即失败，mutagen `8k-4ch-1s-silence.aif`（`CHAN` 在 COMM 之前、4ch / 8kHz）同时验证 `frameBytes = channels × bytesPerSample`；两份均**未入库**（许可与体积），库内等价形状由 `music-aif-24bit.aif`（44.1 kHz / 24-bit / 44101 帧）承担并进覆盖度矩阵（21 → 22 行，扩展名仍 16）。`SyntheticAiff` 补三个开关（`framesOverride` 造奇数长度 SSND、`unknownChunksBeforeComm` 复刻 CHAN 位置、`formSizeShortByOne` 复刻 TagLib 少算的 formSize）；§3.1 与 §9.7.2 各增一条**纯新增**注记（样本批 24 → 25，扩展名仍 17）。判据 **103**（自动 90 / 半自动 10 / 人工 3）、锚点 **35**、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；`sdk_app_ui_tests` 样本常量 24 → 25、注册表常量仍 17。两条变异各红一次（删统一 padding 规则、去掉 FORM 例外）。格式面细节见 `doc/format-support.md` 的「chunk 对齐」一节。
 - 2026-12-13（格式面执行之四，素材票 [#527](https://github.com/wt159/SoundBridge/issues/527)：`.amr` / `.opus` 从「明确摘除」转为受支持）：两个扩展名都注册到 `MKVExtractor`（通用 avformat 读取器，同 #523 的形状、不带 sniffer），`defaultExtractorMap` 16 → 18、工厂注册表 17 → 19。三处代码点都不新增读取代码——① `AudioCommon.hpp` 补 ffmpeg `AVCodecID` 的 `0x12000` 段锚点（`AUDIO_CODEC_ID_AMR_NB = 0x12000` / `AMR_WB`）并加一条**字面值**判据锁住「枚举与 ffmpeg 逐位对齐」（值只经 `static_cast` 来回传递，写错不编译失败、也不改任何运行期行为）；② `AudioDecode` 不再为 `AV_CODEC_ID_OPUS` 建 parser——ffmpeg 4.4 的 opus parser 对**完整包一包都不吐**（实测 41 包 / 9338 B 整块喂入，`av_parser_parse2` 全部消耗、输出 0 包 ⇒ 解出 0 帧），修前 `.opus` 的仪器路径是 `mergeDecodeBuffer size: 0`；③ 素材入库 `music-amr.amr`（AMR-NB 裸流 8 kHz 单声道 5.68 s）与 `music-opus.opus`（Ogg Opus 48 kHz 立体声 0.807 s），源头为 ffmpeg fate-suite 的 `amrnb/12.2k.amr` 与 `ogg/intro-partial.opus`（**`fate-suite.ffmpeg.org` 实为可直连**，旧记载的「TLS 握手失败」实际是 schannel 吊销检查，`curl --ssl-no-revoke` 即可）。覆盖度基线 22 → 24 行 / 16 → 18 个扩展名（`declared/measured` 为 5680/5680ms 与 807/812ms）；`doc/format-support.md` 受支持表加 2 行、不支持表头两行补**作废注**、补「最后六行」说明；§3.1 与 §9.7.2 各增一条**纯新增**注记（样本批 25 → 27、扩展名 17 → 19）。`test_extractor.cpp` 里 `.amr` / `.opus` 的反向断言翻成正向（原断言挡的是「注册了却解不出来」，该职责现由覆盖度矩阵承担）；`test_stream_decoder.cpp` 新增 `avformat-sourced Opus and AMR play through the ffmpeg packet loop`（spec + `start()` + 产出量三段）。判据 **103**（自动 90 / 半自动 10 / 人工 3）、锚点 **35**、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；`sdk_app_ui_tests` 样本常量 25 → 27、注册表常量 17 → 19。三条变异各红一次（撤掉 Opus 的 parser 豁免、AMR 枚举锚点写错、白名单漏 `.opus`）。AMR-WB 仍未纳入：fate-suite 的 `amrwb/*.awb` 实测是 3GP 容器而非裸 `.awb`。
 - 2026-12-13（收口后审计，[#529](https://github.com/wt159/SoundBridge/issues/529)）：格式面四张票（[#518](https://github.com/wt159/SoundBridge/issues/518) / [#523](https://github.com/wt159/SoundBridge/issues/523) / [#520](https://github.com/wt159/SoundBridge/issues/520) / [#521](https://github.com/wt159/SoundBridge/issues/521)）与素材票 [#527](https://github.com/wt159/SoundBridge/issues/527) 全部合并、地图 open 票归零之后的独立复核，**零代码改动**（`sdk/**` 下唯一改动是 `sdk/extractor/asf/AGENTS.md` 这份知识库文档，`app/` 的 diff 为零）。查出两处文档漂移：① `sdk/extractor/asf/AGENTS.md` 仍把 `.amr` 记为 ASF 目录的自有扩展名（5 处：OVERVIEW / 扩展名入口 / 回归入口 / ANTI-PATTERNS / NOTES），而该目录 `.cpp` / `.hpp` 里 `grep -i amr` **零命中**、`ExtractorFactory.cpp:342` 自 #527 起为 `REGISTER_EXTRACTOR(".amr", MKVExtractor)`、运行期日志亦为 `[MKVExtractor] initWithFFmpegDemux ok, codec=0x12000` + `amr_nb` ⇒ 五处全部收窄为 `.asf` / `.wma` 两扩展，并把「`.amr` 已转给通用 avformat 读取器」写成可检索的一句，防止再被写回来；② §9.3 步骤 30 的 #495 更正注前提失效（四个扩展名已注册、只剩 `.wsig` 未注册），增一条**纯新增**注记（原文与 #495 注一字不动）登记「三变体形态恢复 / 两变体读法仍成立 / `.96.amr` 行尾格式段来自文件名而非内容 / `music/` 27 个文件里 26 个可入列」。复核同时补上 `doc/format-support.md` 那句「按内容解复用成 WMA 播放」的实证证据（`SB_MEDIA_FILTER=.amr` 跑 `TestSdkSuite media`：`MediaSmoke decoded files: 2`，后者 `codec=0x15008` / `wmav2` / `audioPackets=802`）。判据 **103**（自动 90 / 半自动 10 / 人工 3）、锚点 **35**、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；不新增判据 / 锚点 / ctest 目标，不新建 ADR。
+- 2026-12-13（地图 [#535](https://github.com/wt159/SoundBridge/issues/535) 收口，裁决 [#537](https://github.com/wt159/SoundBridge/issues/537) / [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539) / [#540](https://github.com/wt159/SoundBridge/issues/540) / [#541](https://github.com/wt159/SoundBridge/issues/541) / [#542](https://github.com/wt159/SoundBridge/issues/542)，研究 [#536](https://github.com/wt159/SoundBridge/issues/536)）：列表视图能力（搜索 / 排序 / 重排与顺序真源）。§1.3 增 4 个锚点（`mSearchEdit` / `btn_sort` / `btn_moveUp` / `btn_moveDown`，**35 → 39**）；§1.4 增列表视图文案（`NO MATCHES` / `SORT` / `SORT ASC` / `SORT DESC` / `MOVE UP` / `MOVE DOWN`，占位符不属锁定文案、不用箭头字形、不设 tooltip）；§3.3 增注（过滤态行号先过 `rowToGlobal`、显式切歌走命中集）；§3.4 增注（任何重建后按 `currentTrackIndex` 恢复并居中、重建后按 `text()` 重投影、不恢复滚动偏移，并写明这是「不新增无条件补发 `onTrackChanged`」的兜底）；新增 §3.8（唯一顺序真源 / 匹配规则 / 「显式走命中集、自动推进走全体」的非对称 / 当前曲目不在命中集 / 排序态 / 排序与过滤组合 / 与既有条款的关系表）；§8.6 增注（「重排」「搜索」纳入、拖放与多选仍界外、面板不参与过滤的刻意单向不同构）；§8.9 增两条注（`GLOSSARY.md` 的「重排」一半已解除；底部操作条扩为整行、确认态隐藏整行）；§8.13 增注（第四档 `NO MATCHES` 属视图态、不并入三档判定轴、零新增锚点）；新增 §8.14（重排入口 `MOVE UP` / `MOVE DOWN`：入口表、`moveTrack` 的 `to` 语义、边界表、落点通道**禁复用** `mPendingSelectCount`、可用态三处重算、确认态整行隐藏、三个被否决入口、多选另开图）、§8.15（过滤载体 `mSearchEdit`：几何门槛只锁 `UI-V2` 与列表 ≥150、`textChanged` 接线、查询生命周期表、五处行号映射、空结果三行真值表、浮层否决记录）、§8.16（排序 `btn_sort` 三态、`setPlaylistOrder` 的排列收窄与「999 帧 × 2.44 ms」的量化理由、一次重建、四条已知代价）；§9.2 增注（`UI-A15` 端口目标值 **20 → 22**、`UI-A1` 锚点 **35 → 39**）；§9.3 增步骤 32–34（重排 / 过滤 / 排序，不新增人工判据条目，人工仍 3）；§9.7.1 增注（端口 20 → 22）；§9.7.2 增 `D` 区 `UI-D9`–`UI-D11`、`L` 区 `UI-L13`–`UI-L17` 与 `UI-L18`–`UI-L20`（11 条全部自动）及计数注记（**103 → 114**，自动 **90 → 101**，半自动 10 / 人工 3 不变）；§10 增定向解除注记（搜索整条解除、SDK 公开契约第四次覆盖并**显式记账**「`setPlaylistOrder` 的否决被收窄为排列后推翻」、重排解除一半、排序解除两格、快捷键 / 拖放 / 多选 / 空状态引导仍界外）；[`player-state-contract.md`](player-state-contract.md) 增 §4.5（`moveTrack` / `setPlaylistOrder` 的入参语义、静默丢弃清单、回调序、播放不中断、`Random` 袋口径、不新开 ADR 的理由与 ABI 结论）；ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 追加注记（**原文一字不动**）。**零代码、零 ABI 变更**：`PlayerCallbacks` / `TrackInfo` / `PlayerViewState` 一字未动，`SOUNDBRIDGE_ABI_VERSION` **2**、`AppUiPorts` 四字段、ctest **15** 目标、工厂注册表 19 / 白名单 18 均不变；`app/` 与 `sdk/` 的 diff 归零，端口 22 与锚点 39 为**目标值**，实现走图外执行票。研究快照 [`docs/research/list-view-filter-facts.md`](../docs/research/list-view-filter-facts.md) 随本批归档进 master（[#442](https://github.com/wt159/SoundBridge/issues/442) / [#487](https://github.com/wt159/SoundBridge/issues/487) 先例）。判据 **114**（自动 101 / 半自动 10 / 人工 3）、锚点 **39**；不新建 ADR（同族命令的机械延伸，唯一新决策是可逆的入参收窄，已记账）。

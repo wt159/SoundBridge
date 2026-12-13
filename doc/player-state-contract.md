@@ -268,6 +268,43 @@ void clearPlaylist();
 - **快照时效**：调用方必须以 `onPlaylistChanged` 为准判断快照是否过期，列表变化后旧下标无意义。
 - **相对化归调用方**：把绝对目录剥成「相对曲库根」是**呈现层**职责（基准只有它有）。剥根失败（根外瞬态条目）时呈现层回落绝对目录，属可见降级；本契约不规定该策略。
 
+### 4.5 列表重排与整序命令（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539)）
+
+本节新增**两条命令**（`sdk/include/soundbridge/player.h`），同属 §4.1 的列表编辑命令族；ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 原文不动，文末追加注记。
+
+```cpp
+void moveTrack(int from, int to);                     // to = 移动完成后的最终下标
+void setPlaylistOrder(const std::vector<int> &order); // 必须是「现有下标的排列」
+```
+
+**`moveTrack`：单条移动**
+
+| 维度 | 裁定 |
+|---|---|
+| 入参语义 | `from` / `to` 按**执行时刻**解释（与 `removeTrack` 同口径）。`to` 以「**移除该条之后**的序列」解释：`[A,B,C]` 上 `moveTrack(0, 2)` ⇒ `[B,C,A]`；`moveTrack(2, 0)` ⇒ `[C,A,B]` |
+| 静默丢弃（零回调） | 空列表、`from` / `to` 越界（`< 0` 或 `>= trackCount()`）、`from == to`、`trackCount() == 1` |
+| 失败分支 | **无**（零文件系统访问）⇒ 不发 `onError`、不新增错误码 |
+| 回调序 | 成功 ⇒ 恰一次 `PL(新序全量)`；当前曲目下标因此变化（含移动的正是当前曲目）⇒ 再补 `TC(新下标)`，**`PL` 在前**（R1 / R2） |
+| 播放 | **不中断、不重开解码**、位置不回零（移动当前曲目仍保持 `Playing`，对齐「删除当前曲目」的口径）；移动其他条目对解码链零影响 |
+| 批量形态 | **不提供**（`moveTracks(vector<int>, int)` 要额外定「`fromIndices` 是否保相对序、是否允许重叠、是否去重」三条新歧义，而它省的只是 N 次入队） |
+
+**`setPlaylistOrder`：整序一次**
+
+| 维度 | 裁定 |
+|---|---|
+| 合法性 | `order.size() == trackCount()`，每个元素在 `[0, n)` 内且**恰出现一次**；否则 ⇒ **静默丢弃、零回调**（与 `moveTrack` 同口径） |
+| 能力边界 | 只能改**顺序**：不能改「有哪些曲目」、不能改任何条目内容；`TrackInfo` 一字不进 |
+| 回调序 | 成功 ⇒ 恰一次 `PL(新序全量)`；当前曲目下标因此变化 ⇒ 再补 `TC(新下标)`（R1 / R2）；下标未变时**不补发** |
+| 播放 | 不中断、不重开解码；位置不回零 |
+| `Random` | 洗牌袋以 `uid` 记账，整序**不改变袋内成员**；「重洗集合 = 重洗时刻列表全集减当前」按 ADR [0022](../docs/adr/0022-random-shuffle-bag.md) 决策 4 / 8 执行，**不新增分支** |
+| 用途约束 | UI 侧只用于「整序」（§8.16 的按名排序）。**禁止**当作「app 持有列表」的通用替换口——SDK 仍是唯一顺序真源，入参收窄正是为守住这一点 |
+
+**为什么不新开 ADR**（ADR 编号不推进）：两条命令是 ADR 0018 同一契约族的第四条与第五条，**没有新的取舍面**——`void` + 纯入队（§4 首行）、执行时刻下标（§4.1 第 2 条）、静默丢弃零回调（§4 命令门槛）、`PL` 先于 `TC`（R1）、非虚成员不改 ABI 全部沿用既有成文条款。唯一的新决策是 `setPlaylistOrder` 的**入参收窄**（先否决、后收窄），它以「推翻记账 + 边界声明」的形式落在裁决 [#539](https://github.com/wt159/SoundBridge/issues/539)、本文本节与 `doc/app-ui-spec.md` §10 的定向解除注记里，属**可逆**的接口边界而非难逆转的架构选择。ADR 三条件（难逆转 / 无上下文会惊讶 / 有真实取舍）因此不满足。
+
+**ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**。`Player` 无虚成员、析构非虚、只有 `std::unique_ptr<Impl>` 一个数据成员 ⇒ 新增非虚成员函数不改对象布局、不改 vtable、不改任何既有符号的修饰名；`PlayerCallbacks` 与 `TrackInfo` **一字未动**（同批先例见 §4.3）。app 侧接缝 `PlayerCommandPort` **20 → 22**（两条命令各一个纯虚方法）。
+
+**不做**：不加 `moveTrack` 的返回值（§4 首行的 `bool` 论证同源）、不加批量移动、不加 `sortTracks(SortKey, bool)`（姓名比较规则是呈现层的事，不下沉 SDK）、不加「回到扫描序」命令（扫描序在会话内已不存在，留副本即双序）。
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。

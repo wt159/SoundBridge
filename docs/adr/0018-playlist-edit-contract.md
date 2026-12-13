@@ -83,3 +83,13 @@ uid 只保证「进程内、对象生命周期内」唯一：不跨启动、不�
 
 - 若将来出现「十万级列表 + 高频删除」的真实场景，`O(n)` 重编号需要重新评估；在此之前不预先优化。
 - 若将来要让客户端持有跨命令稳定的曲目身份，应给 `TrackInfo` 加字段而不是让客户端缓存 `index`——那是一次 ABI 变更，须另开 ADR。
+
+## 追加注记（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539)）
+
+本 ADR 的决策、备选与后果**原文一字不动**。同族新增两条命令（`moveTrack` / `setPlaylistOrder`），契约全文见 [`player-state-contract.md`](../../doc/player-state-contract.md) §4.5；**不新开 ADR**，理由见该节末段（同族机械延伸、无新取舍面、唯一新决策是可逆的入参收窄且已记账）。
+
+1. **五条骨架全部沿用**：`void` + 纯入队、下标按执行时刻解释、被丢弃的命令零回调零查询值变化、`PL` 先于 `TC`、新增**非虚**成员不改布局与 vtable ⇒ `SOUNDBRIDGE_ABI_VERSION` 仍 2（原文的论证在此逐字复用）。
+2. **「位置不是身份」是本条的前提**：`moveTrack` 只搬位置、不改任何条目的 `uid`，因此删除补位（本文主决策）与洗牌袋（ADR [0022](0022-random-shuffle-bag.md)）都不需要新分支；反过来，若位置曾被当作身份，重排会同时改身份——这正是本文把它判死的理由之一。
+3. **`setPlaylistOrder` 的入参被结构性收窄为「现有下标的排列」**：本 ADR 后果段与规格 §10 都记过「否决 `setPlaylistOrder`」的形态——那是**任意列表替换**（SDK 退化成抄写 app 的顺序）。收窄后长度必须等于 `trackCount()`、每下标恰出现一次，SDK 仍持有「有哪些曲目、曲目是什么」，只能改顺序。这条推翻已按「先否决、后收窄」显式记账，后续读者不得读成规格自相矛盾。
+4. **仍然不做**：批量移动、`sortTracks(SortKey, bool)`、「回到扫描序」。理由分别是三条新歧义 / 比较规则下沉 / 扫描序在会话内已不存在（留副本即双序）。
+
