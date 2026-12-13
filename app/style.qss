@@ -32,6 +32,25 @@ QLineEdit#mSearchEdit:focus {
 border-color: #5edcf3;
 }
 
+/* 排序按钮（规格 §8.16）：与搜索框同一行，文字三态由代码写。 */
+QPushButton#btn_sort {
+color: #5edcf3;
+background: transparent;
+border: 1px solid rgba(255,255,255,60);
+border-radius: 2px;
+font-size: 10px;
+padding: 2px 6px;
+}
+
+QPushButton#btn_sort:hover {
+border-color: #5edcf3;
+}
+
+QPushButton#btn_sort:disabled {
+color: rgba(255,255,255,70);
+border-color: rgba(255,255,255,25);
+}
+
 QListWidget#mListWidget::item {
 background: transparent;
 padding: 4px 8px;

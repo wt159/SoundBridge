@@ -81,6 +81,16 @@ public:
         calls.append(FakeCall{"moveTrack", {QString::number(from), QString::number(to)}});
     }
 
+    /* 整序：把排列拼成单个逗号分隔的参数，便于断言「发给 SDK 的就是这一串」。 */
+    void setPlaylistOrder(const std::vector<int> &order) override
+    {
+        QStringList parts;
+        for (int index : order) {
+            parts.append(QString::number(index));
+        }
+        calls.append(FakeCall{"setPlaylistOrder", {parts.join(',')}});
+    }
+
     void playPause() override { calls.append(FakeCall{"playPause", {}}); }
 
     void nextTrack() override { calls.append(FakeCall{"nextTrack", {}}); }

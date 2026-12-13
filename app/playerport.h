@@ -5,7 +5,7 @@
 // 本头文件是接缝的唯一声明点：
 // 1. `PlayerViewState`：三层真相源的唯一状态事实（ADR 0012），从 playercontroller.h
 //    上移至此——命令口与渲染入口都以它为载体，放在一起避免循环包含。
-// 2. `PlayerCommandPort`：纯虚命令口，20 个公开方法与 `PlayerController` 同名同签名
+// 2. `PlayerCommandPort`：纯虚命令口，22 个公开方法与 `PlayerController` 同名同签名
 //    （app/playercontroller.h）。`MainWindow` 只依赖本接口；生产实现是
 //    `PlayerController`，测试注入记录型 fake（QObject + 同签名信号，
 //    复用既有 `SLOT()` 字符串连接）。
@@ -24,6 +24,7 @@
 #include <QVector>
 
 #include <functional>
+#include <vector>
 
 #include "soundbridge/sdk.h"
 
@@ -55,7 +56,7 @@ struct PlayerViewState {
 
 Q_DECLARE_METATYPE(PlayerViewState)
 
-/* 命令口（ADR 0016）：21 个方法与 PlayerController 公开面逐一对应。
+/* 命令口（ADR 0016）：22 个方法与 PlayerController 公开面逐一对应。
    列表编辑三条（removeTrack / clearPlaylist / moveTrack，地图 #260 / #535）与单文件加入
    （addTrack，地图 #374 / 规格 §8.10）都只覆盖 UI 真正有的入口。 */
 class PlayerCommandPort {
@@ -71,6 +72,8 @@ public:
     virtual void clearPlaylist()                                 = 0;
     /* 上移 / 下移一行（规格 §8.14）：`to` = 移动完成后的最终下标，与 SDK 同语义。 */
     virtual void moveTrack(int from, int to)                     = 0;
+    /* 整序（规格 §8.16）：入参必须是现有下标的排列；否则 SDK 静默丢弃、零回调。 */
+    virtual void setPlaylistOrder(const std::vector<int> &order) = 0;
     virtual void playPause()                                     = 0;
     virtual void nextTrack()                                     = 0;
     virtual void previousTrack()                                 = 0;

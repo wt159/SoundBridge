@@ -99,6 +99,13 @@ void PlayerController::moveTrack(int from, int to)
     m_player->moveTrack(from, to);
 }
 
+/* 整序（规格 §8.16 / 契约 §4.5）：合法性判定在 SDK；界面只保证入参是「当前列表的排列」，
+   排序计算留在 app（比较规则是呈现层的事，不下沉 SDK）。 */
+void PlayerController::setPlaylistOrder(const std::vector<int> &order)
+{
+    m_player->setPlaylistOrder(order);
+}
+
 void PlayerController::playPause()
 {
     switch (m_player->state()) {

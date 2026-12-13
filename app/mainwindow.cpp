@@ -6,6 +6,7 @@
 #include "lyricsview.h"
 #include "runtimeshape.h"
 #include <QApplication>
+#include <algorithm>
 #include <QBoxLayout>
 #include <QCoreApplication>
 #include <QDir>
@@ -24,6 +25,7 @@
 #include <QSettings>
 #include <QStyledItemDelegate>
 #include <QThread>
+#include <vector>
 
 namespace {
 constexpr const char *kTag = "MainWindow";
@@ -280,6 +282,7 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
 
     /* 搜索（§8.15）：`textChanged` 而非 `textEdited`——程序化 `setText` 只发前者。 */
     connect(mSearchEdit, SIGNAL(textChanged(QString)), this, SLOT(searchTextChanged(QString)));
+    connect(mSortButton, SIGNAL(clicked()), this, SLOT(btn_sort_clicked()));
 
     /* Slider signals */
     connect(mDurationSlider, SIGNAL(sliderReleased()), this, SLOT(durationSliderReleased()));
@@ -456,10 +459,17 @@ void MainWindow::musicLayout()
         searchPalette.setColor(QPalette::PlaceholderText, QColor(255, 255, 255, 100));
         mSearchEdit->setPalette(searchPalette);
     }
+    /* 排序按钮在搜索行右端（§8.16）：一个按钮同时承担入口与唯一指示，零垂直增量。 */
+    mSortButton = new QPushButton(QStringLiteral("SORT"));
+    mSortButton->setObjectName("btn_sort");
+    mSortButton->setMinimumSize(0, 24);
+    mSortButton->setMaximumHeight(28);
+
     QHBoxLayout *searchRow = new QHBoxLayout();
     searchRow->setContentsMargins(0, 0, 0, 0);
     searchRow->setSpacing(4);
     searchRow->addWidget(mSearchEdit, 1);
+    searchRow->addWidget(mSortButton);
 
     mVBoxLayout[0]->addWidget(mLabel[0]);
     mVBoxLayout[0]->addWidget(mNowPlayingSubtitle);
@@ -1292,6 +1302,61 @@ void MainWindow::searchTextChanged(const QString &text)
     applyFilter();
 }
 
+void MainWindow::updateSortButton()
+{
+    if (mSortButton == nullptr) {
+        return;
+    }
+    switch (mSortState) {
+    case SortState::None:
+        mSortButton->setText(QStringLiteral("SORT"));
+        break;
+    case SortState::Ascending:
+        mSortButton->setText(QStringLiteral("SORT ASC"));
+        break;
+    case SortState::Descending:
+        mSortButton->setText(QStringLiteral("SORT DESC"));
+        break;
+    }
+}
+
+/* 整序一次（§8.16 / §3.8.5）：键只有 `name`，比较器 = `toCaseFolded()` 后的码点序。
+   否决 `localeAwareCompare`（判定值随系统 locale 变）；同键不追加大小写 tiebreak；
+   降序在比较器层取反、**不得** `reverse()` 升序结果（那会把同键组内部序一起翻掉）。
+   计算留在 app，SDK 只收「现有下标的排列」。 */
+void MainWindow::btn_sort_clicked()
+{
+    const PlayerViewState &viewState = m_commands->viewState();
+    const int count                  = viewState.playlist.size();
+    /* 只对「已渲染的全量」排序：列表仍在变化（命令在途）时不下发，避免排列长度失配。 */
+    if (count < 2 || m_commands->trackCount() != count) {
+        return;
+    }
+    const bool descending = (mSortState == SortState::Ascending);
+
+    QVector<QString> folded;
+    folded.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        folded.append(viewState.playlist.at(i).toCaseFolded());
+    }
+
+    std::vector<int> order(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        order[static_cast<size_t>(i)] = i;
+    }
+    std::stable_sort(order.begin(), order.end(), [&folded, descending](int a, int b) {
+        const int cmp = QString::compare(folded.at(a), folded.at(b), Qt::CaseSensitive);
+        if (cmp == 0) {
+            return false; /* 同键：稳定排序保持入列序，两个方向都是 */
+        }
+        return descending ? (cmp > 0) : (cmp < 0);
+    });
+
+    mSortState = descending ? SortState::Descending : SortState::Ascending;
+    updateSortButton();
+    m_commands->setPlaylistOrder(order);
+}
+
 QString MainWindow::resolveMusicRoot(const QString &injected) const
 {
     /* 规格 §8.10 三级：注入 > `library/music_root` > 默认探测。默认探测结果不写键
@@ -1600,6 +1665,11 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     if (mPushButton[5] != nullptr) {
         mPushButton[5]->setEnabled(!viewState.playlist.isEmpty());
     }
+    /* 排序按钮可用态在既有渲染帧里重算，不新开重算点（§8.16）：单条 / 空列表都禁用
+       ——单条排序是恒等排列，SDK 会静默丢弃。 */
+    if (mSortButton != nullptr) {
+        mSortButton->setEnabled(viewState.playlist.size() >= 2);
+    }
 
     /* 空列表不变量（§8.9）：只禁用按钮会留下一个空面板，必须顺手关掉。 */
     if (mPlaylistPopup != nullptr && viewState.playlist.isEmpty()
@@ -1610,9 +1680,6 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     const bool playlistChanged = (mRenderedPlaylist != viewState.playlist)
                                  || (mRenderedDirectories != viewState.playlistDirectories);
     const bool trackChanged    = (mRenderedTrackIndex != index);
-    /* 本帧的列表编辑落点（两个视图共用，§8.9）：-1 = 本帧不是「删完那一帧」。
-       值是未钳制的删除行，各视图按自己的条数取 min(p, n-1)。 */
-    int editAnchorRow = -1;
     /* 重排落点（§8.14）：条数不变 ⇒ 不设条数守卫，消费一次即清零；**只喂面板**。 */
     int panelMoveRow = -1;
     if (playlistChanged) {
@@ -1635,7 +1702,6 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
             /* 条数不是「恰好少一条」⇒ 这次重建不是本命令的结果（命令被丢弃或期间重扫），
                不做落点，避免选中跳到与编辑无关的行。 */
             if (mListWidget->count() == expected) {
-                editAnchorRow = pendingRow;
                 if (pendingRow >= 0 && mListWidget->count() > 0) {
                     mListWidget->setCurrentRow(qMin(pendingRow, mListWidget->count() - 1),
                                                QItemSelectionModel::ClearAndSelect);

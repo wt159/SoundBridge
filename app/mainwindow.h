@@ -93,6 +93,13 @@ private:
        `mPendingSelectCount` 是删除后的预期条数，只有「恰好少一条」的重建才消费锚点。 */
     int mPendingSelectRow   = -1;
     int mPendingSelectCount = -1;
+    /* 排序态（§8.16）：三态循环 `SORT → SORT ASC → SORT DESC → SORT ASC …`，
+       没有第四态（回不到 `SORT`：扫描序在会话内已不存在）。只表达**已下发的整序**，
+       不持久化。 */
+    enum class SortState { None, Ascending, Descending };
+    SortState mSortState     = SortState::None;
+    QPushButton *mSortButton = nullptr;
+
     /* 面板落点（§8.9 / §8.14，**全局下标**）：重排与面板内删除共用。只用一次、
        对重排**不设条数守卫**（重排条数不变，「恰好少一条」的守卫在那里恒真）。
        只喂面板——面板 row 恒等于全局下标，主列表光标不跟着跳。 */
@@ -219,6 +226,9 @@ protected:
     /* 过滤态的显式切歌（§3.8.3）：在命中集内推进一步。返回 true = 已处理
        （含「边界处零命令」），false = 未过滤，调用方走 SDK 的整序推进。 */
     bool stepWithinHits(int delta);
+    /* 整序（§8.16）：按 `name` 的 `toCaseFolded()` 码点序稳定排序，降序在比较器层取反；
+       计算留在 app，只把「现有下标的排列」交给 SDK。 */
+    void updateSortButton();
     /* 清空 + 重扫的链式第一步（§8.10）：列表非空时等空帧，空列表直接扫。 */
     void restartLibraryScan(const QString &root);
     /* 曲库根三级解析（§8.10）：注入 > `library/music_root` > 默认探测。 */
@@ -287,6 +297,8 @@ private slots:
     /* 搜索框文本变化（§8.15）：必须接 `textChanged`——`setText` 只发它，
        而 `Esc` 清空与判据驱动都走 `setText`。 */
     void searchTextChanged(const QString &text);
+    /* 排序按钮（§8.16）：一次点击 = 一次整序命令。 */
+    void btn_sort_clicked();
 
     /* Duration slider released. */
     void durationSliderReleased();

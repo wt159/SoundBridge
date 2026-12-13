@@ -55,6 +55,7 @@
 #include <QSlider>
 #include <QXmlStreamReader>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -81,7 +82,7 @@ const QStringList kAnchors = {
     "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
     "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
     "btn_urlCancel",   "mLyricsView",     "mEmptyHint",         "btn_moveUp",
-    "btn_moveDown",    "mSearchEdit",
+    "btn_moveDown",    "mSearchEdit",      "btn_sort",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -390,6 +391,11 @@ private slots:
     void l15_no_matches_uses_view_state_hint();
     void l16_clearing_query_restores_full_list();
     void l17_search_edit_stays_visible_and_idle_settext_is_noop();
+
+    /* L 区（续）：列表排序（规格 §8.16，地图 #535 / 裁决 #539）。 */
+    void l18_sort_ascending_orders_once_and_rebuilds_rows();
+    void l19_sort_toggle_descending_keeps_tie_order();
+    void l20_sort_button_disabled_below_two_tracks();
 
     /* LIB 区：曲库入口与文件接入（规格 §8.10 / §9.7.2，地图 #374）。 */
     void lib1_add_button_enabled_and_menu_visible();
@@ -2784,6 +2790,39 @@ QStringList lastMoveArgs(const FakeCommandPort &fake)
     return QStringList();
 }
 
+/* 排序命令口按「逗号串」记录排列（`FakeCommandPort::setPlaylistOrder`）：逐值比对的
+   两个小工具，替代人眼读串。 */
+QStringList orderArgs(const FakeCommandPort &fake)
+{
+    QStringList orders;
+    for (const FakeCall &call : fake.calls) {
+        if (call.name == "setPlaylistOrder") {
+            orders.append(call.args.value(0));
+        }
+    }
+    return orders;
+}
+
+int positionOfIndex(const QString &orderArg, int index)
+{
+    return orderArg.split(',').indexOf(QString::number(index));
+}
+
+/* 模拟 SDK 半边「按排列重建」：还原下标序列并重排，用来断言重建后的行文本。
+   不做越界/重复校验——本测试只喂 app 算出来的排列。 */
+QStringList applyOrder(const QStringList &playlist, const QString &orderArg)
+{
+    QStringList result;
+    const QStringList parts = orderArg.split(',', Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const int index = part.toInt();
+        if (index >= 0 && index < playlist.size()) {
+            result.append(playlist.at(index));
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 void AppUiTests::d9_panel_move_down_moves_row_and_keeps_panel_open()
@@ -3118,6 +3157,134 @@ void AppUiTests::l17_search_edit_stays_visible_and_idle_settext_is_noop()
     QTest::qWait(10);
     QCOMPARE(search->text(), QString());
     QCOMPARE(list->count(), 2);
+}
+
+// ============ L 区（续）：列表排序（规格 §8.16） ============
+
+/* UI-L18：一次点击 = 一次排列命令，升序排列逐值正确，重建后逐行文本对得上。
+   素材含同键对（`A.flac` / `a.flac` 折叠后同键）与大小写混写（`b` / `C`）。 */
+void AppUiTests::l18_sort_ascending_orders_once_and_rebuilds_rows()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
+    fake.state.currentTrackIndex = 0; /* 播的是 b.flac ⇒ 排完落到第 3 行 */
+    inject(w.get(), &fake);
+
+    QPushButton *sort = btnOf(w.get(), "btn_sort");
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(sort != nullptr);
+    QVERIFY(sort->isEnabled());
+    QCOMPARE(sort->text(), QString("SORT"));
+
+    sort->click();
+
+    /* 恰一次命令，且参数就是稳定升序排列：A / a 同键，按入列序 1 → 2；`C.mp3` 折成 `c` 收尾。 */
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 1);
+    QCOMPARE(fake.lastArgOf("setPlaylistOrder"), QString("1,2,0,3"));
+    /* 指示随命令走，不需要等 SDK 帧（命令被丢弃的窗口不存在：入参是本帧全量）。 */
+    QCOMPARE(sort->text(), QString("SORT ASC"));
+    QCOMPARE(fake.trackCount(), 4);
+
+    /* SDK 帧：按排列重建（模拟 `onPlaylistChanged` 的一次全量），逐行文本断言。 */
+    fake.state.playlist          = applyOrder(fake.state.playlist, QString("1,2,0,3"));
+    fake.state.currentTrackIndex = 2; /* b.flac 的新下标 */
+    inject(w.get(), &fake);
+
+    QCOMPARE(list->count(), 4);
+    QCOMPARE(list->item(0)->text(), QString("A.flac"));
+    QCOMPARE(list->item(1)->text(), QString("a.flac"));
+    QCOMPARE(list->item(2)->text(), QString("b.flac"));
+    QCOMPARE(list->item(3)->text(), QString("C.mp3"));
+    /* 播放标记与 currentRow 按全局下标重算（§3.4 注），不是沿用旧行号。 */
+    QCOMPARE(list->currentRow(), 2);
+    /* 重建不重发命令（排序不是「每次刷新都做一次」的口径）。 */
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 1);
+    QCOMPARE(sort->text(), QString("SORT ASC"));
+}
+
+/* UI-L19：三态循环 ASC → DESC → ASC，且**同键对在两个方向下的相对序一致**。
+   后者是本判据的全部意义：`reverse()` 实现会把同键组内部序一起翻掉，在这里红。 */
+void AppUiTests::l19_sort_toggle_descending_keeps_tie_order()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+
+    QPushButton *sort = btnOf(w.get(), "btn_sort");
+    QVERIFY(sort != nullptr);
+
+    /* 同一份未重建的全量连点两次：两次排列可直接逐值对比（不掺 SDK 帧的影响）。 */
+    sort->click();
+    sort->click();
+
+    const QStringList orders = orderArgs(fake);
+    QCOMPARE(orders.size(), 2);
+    QCOMPARE(orders.at(0), QString("1,2,0,3")); /* 升序 */
+    QCOMPARE(orders.at(1), QString("3,0,1,2")); /* 降序：C, b, A, a */
+    QCOMPARE(sort->text(), QString("SORT DESC"));
+
+    /* 同键对（A.flac = 1 / a.flac = 2）：两个方向下都是 1 在前。 */
+    QVERIFY(positionOfIndex(orders.at(0), 1) < positionOfIndex(orders.at(0), 2));
+    QVERIFY(positionOfIndex(orders.at(1), 1) < positionOfIndex(orders.at(1), 2));
+
+    /* 反面判别：把升序结果整体反转会得到 3,0,2,1 —— 与实测降序不同。 */
+    QStringList reversedOrder = orders.at(0).split(',');
+    std::reverse(reversedOrder.begin(), reversedOrder.end());
+    QVERIFY(reversedOrder.join(',') != orders.at(1));
+
+    /* 第三次点击回到升序（三态循环；没有第四态、回不到 `SORT`）。 */
+    sort->click();
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 3);
+    QCOMPARE(fake.lastArgOf("setPlaylistOrder"), QString("1,2,0,3"));
+    QCOMPARE(sort->text(), QString("SORT ASC"));
+}
+
+/* UI-L20：`count < 2` 一律禁用（单条排序是恒等排列，SDK 会静默丢弃），
+   禁用态程序化 `click()` 必须零命令；`count == 2` 恢复可用。SDK 半边在 `sdk_player_tests`。 */
+void AppUiTests::l20_sort_button_disabled_below_two_tracks()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    QPushButton *sort = btnOf(w.get(), "btn_sort");
+    QVERIFY(sort != nullptr);
+
+    /* 空列表。 */
+    inject(w.get(), &fake);
+    QVERIFY(!sort->isEnabled());
+    sort->click();
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 0);
+
+    /* 单条：恒等排列，禁用而不下发。 */
+    fake.state.playlist          = (QStringList() << "only.flac");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(!sort->isEnabled());
+    sort->click();
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 0);
+    QCOMPARE(sort->text(), QString("SORT")); /* 禁用期间指示不得前移 */
+
+    /* 两条：可用，且排列就是这一次反转。 */
+    fake.state.playlist = (QStringList() << "b.flac" << "a.flac");
+    inject(w.get(), &fake);
+    QVERIFY(sort->isEnabled());
+    sort->click();
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 1);
+    QCOMPARE(fake.lastArgOf("setPlaylistOrder"), QString("1,0"));
 }
 
 // ============ LIB 区（曲库入口与文件接入，规格 §8.10） ============

@@ -29,6 +29,7 @@ public:
     void removeTrack(int index) override;
     void clearPlaylist() override;
     void moveTrack(int from, int to) override;
+    void setPlaylistOrder(const std::vector<int> &order) override;
     void playPause() override;
     void nextTrack() override;
     void previousTrack() override;
