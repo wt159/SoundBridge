@@ -147,7 +147,7 @@ def audit_criteria() -> None:
     ok("表展开实测", f"{len(unique)} = {auto}/{semi}/{human}")
 
     for label, want, got in (
-        ("判据总数", total_c, len(unique)),
+        ("总数", total_c, len(unique)),
         ("自动", auto_c, auto),
         ("半自动", semi_c, semi),
         ("人工", human_c, human),
