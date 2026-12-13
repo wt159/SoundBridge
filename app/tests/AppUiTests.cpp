@@ -1730,6 +1730,51 @@ void AppUiTests::v2_minimum_size_scrollbar_and_bounds()
     const QRect frame = w->rect();
     const QRect listRect(list->mapTo(w.get(), QPoint(0, 0)), list->size());
     QVERIFY(frame.contains(listRect)); /* 列表完整落在最小窗口内 */
+
+    /* 搜索行（§8.15 的 `mSearchEdit` / §8.16 的 `btn_sort`）在最小尺寸下的几何：
+       「零垂直增量」不是免检理由——搜索行吃掉的是**列表**高度，控件自己若被裁掉，
+       列表反而更「完整」，上面那条断言看不出来。这里把三个量分别锁住：
+       整行在窗口内、同一行内互不重叠、整行在列表之上且不压列表。 */
+    QLineEdit *search   = w->findChild<QLineEdit *>("mSearchEdit");
+    QPushButton *sort   = w->findChild<QPushButton *>("btn_sort");
+    QVERIFY(search != nullptr && sort != nullptr);
+    QVERIFY(search->isVisible() && sort->isVisible());
+    const QRect searchRect(search->mapTo(w.get(), QPoint(0, 0)), search->size());
+    const QRect sortRect(sort->mapTo(w.get(), QPoint(0, 0)), sort->size());
+    QVERIFY2(frame.contains(searchRect),
+             qPrintable(QString("search box clipped: %1x%2+%3+%4 in %5x%6")
+                            .arg(searchRect.width())
+                            .arg(searchRect.height())
+                            .arg(searchRect.x())
+                            .arg(searchRect.y())
+                            .arg(frame.width())
+                            .arg(frame.height())));
+    QVERIFY2(frame.contains(sortRect),
+             qPrintable(QString("sort button clipped: %1x%2+%3+%4 in %5x%6")
+                            .arg(sortRect.width())
+                            .arg(sortRect.height())
+                            .arg(sortRect.x())
+                            .arg(sortRect.y())
+                            .arg(frame.width())
+                            .arg(frame.height())));
+    /* 同一行：竖向区间相交即可（两者高度不必相等），横向不得相交。 */
+    QVERIFY2(searchRect.top() <= sortRect.bottom() && sortRect.top() <= searchRect.bottom(),
+             "search box and sort button must share one row");
+    QVERIFY2(!searchRect.intersects(sortRect), "search box and sort button overlap");
+    /* `btn_sort` 在右端：它的右边缘不得落在搜索框内。 */
+    QVERIFY2(sortRect.right() >= searchRect.right(), "sort button must sit right of the search box");
+    /* 整行在列表之上，且不与列表相交（否则「无重叠」不成立）。 */
+    QVERIFY2(searchRect.bottom() <= listRect.top(), "search row must sit above the list");
+    QVERIFY2(!searchRect.intersects(listRect) && !sortRect.intersects(listRect),
+             "search row must not overlap the list");
+
+    /* 同时也是「这真的是最小尺寸」的自检：若新增控件把布局最小尺寸顶过 960×540，
+       `resize` 会被夹住，上面所有 contains 断言就会在**更大的窗口**里通过——
+       那就成了用「窗口没缩到位」证明「缩到位也没裁切」。 */
+    QVERIFY2(frame.width() == 960 && frame.height() == 540,
+             qPrintable(QString("window clamped to %1x%2 by minimum size")
+                            .arg(frame.width())
+                            .arg(frame.height())));
 }
 
 void AppUiTests::v4_state_channels_pairwise_distinct()
