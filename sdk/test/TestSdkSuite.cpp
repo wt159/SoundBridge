@@ -509,6 +509,102 @@ bool test_player_api()
                         "Public Player forwards moveTrack and setPlaylistOrder");
             ok &= check(player.trackCount() == countBeforeOrder,
                         "Public Player keeps the track count across reorder commands");
+
+            // 契约 §4.5 / `UI-L20` 的 SDK 半边：入参被结构性收窄为「现有下标的排列」。
+            // 非法排列必须原地静默丢弃（零回调、列表与当前曲目都不动）；合法排列恰一次
+            // `onPlaylistChanged`，当前下标因此变化时补一次 `onTrackChanged`（PL 在前），
+            // 播放状态与位置不回零。
+            {
+                // 从已知下标出发：reverse 后 0 一定落到 count-1，TC 的期望值可算成 1。
+                player.setCurrentTrack(0);
+                ok &= check(wait_for_condition([&probe]() { return probe.last_track_index.load() == 0; },
+                                               3000),
+                            "Public Player settles on track 0 before the order contract probe");
+
+                const int count         = player.trackCount();
+                const int playlistBase  = probe.playlist_change_count.load();
+                const int trackBase     = probe.track_changed_count.load();
+                const soundbridge::PlayerState stateBefore = player.state();
+                const uint64_t positionBefore              = player.position();
+
+                std::vector<int> tooShort;  // 长度不符
+                for (int i = 0; i + 1 < count; ++i) {
+                    tooShort.push_back(i);
+                }
+                std::vector<int> outOfRange;  // 越界：末位替换成 count
+                for (int i = 0; i < count; ++i) {
+                    outOfRange.push_back(i == count - 1 ? count : i);
+                }
+                std::vector<int> duplicated;  // 重复下标：末位替换成 0
+                for (int i = 0; i < count; ++i) {
+                    duplicated.push_back(i == count - 1 ? 0 : i);
+                }
+                player.setPlaylistOrder(tooShort);
+                player.setPlaylistOrder(outOfRange);
+                player.setPlaylistOrder(duplicated);
+                // 零回调的强判据在下一段：三条非法命令与那条合法命令排在同一条 FIFO
+                // 队列上，合法命令的第一次回调到达即证明三条都已处理完；这里先取一次
+                // 静默窗口的读数。
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                ok &= check(probe.playlist_change_count.load() == playlistBase
+                                && probe.track_changed_count.load() == trackBase,
+                            "Public Player drops non-permutation orders without callbacks");
+                ok &= check(player.trackCount() == count && probe.last_track_index.load() == 0,
+                            "Public Player keeps the list and the current track after a dropped order");
+
+                std::vector<int> reversed;  // 合法排列
+                for (int i = count - 1; i >= 0; --i) {
+                    reversed.push_back(i);
+                }
+                /* 按位置记下当前名单：一次整序之后逐位比对，可以同时证「合法排列整条生效」
+                   与「三条非法命令没有部分生效」——只要有一条被半途接受，逐位就对不上。 */
+                std::vector<std::string> namesBefore(static_cast<size_t>(count));
+                {
+                    std::lock_guard<std::mutex> lock(probe.mutex);
+                    for (int i = 0; i < count; ++i) {
+                        const auto iter = probe.track_names.find(i);
+                        namesBefore[static_cast<size_t>(i)] =
+                            iter == probe.track_names.end() ? std::string() : iter->second;
+                    }
+                }
+                player.setPlaylistOrder(reversed);
+                ok &= check(wait_for_condition(
+                                [&probe, playlistBase]() {
+                                    return probe.playlist_change_count.load() == playlistBase + 1;
+                                },
+                                3000),
+                            "Public Player publishes exactly one playlist callback per order");
+                ok &= check(wait_for_condition(
+                                [&probe, trackBase]() {
+                                    return probe.track_changed_count.load() == trackBase + 1;
+                                },
+                                3000),
+                            "Public Player supplies one track callback when the index moves");
+                ok &= check(probe.last_track_index.load() == count - 1,
+                            "Public Player remaps the current index through the new order");
+                // 观测窗：多等一拍再核一次「没有第二次」——「恰一次」的真正判据。
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                ok &= check(probe.playlist_change_count.load() == playlistBase + 1
+                                && probe.track_changed_count.load() == trackBase + 1,
+                            "Public Player does not repeat callbacks after a single order");
+                ok &= check(player.state() == stateBefore && player.position() == positionBefore,
+                            "Public Player keeps playback state and position across an order");
+                ok &= check(player.trackCount() == count,
+                            "Public Player keeps the track count across a legal order");
+                bool orderApplied = true;
+                {
+                    std::lock_guard<std::mutex> lock(probe.mutex);
+                    for (int i = 0; i < count; ++i) {
+                        const auto iter = probe.track_names.find(i);
+                        const std::string expected = namesBefore[static_cast<size_t>(count - 1 - i)];
+                        if (iter == probe.track_names.end() || iter->second != expected) {
+                            orderApplied = false;
+                        }
+                    }
+                }
+                ok &= check(orderApplied,
+                            "Public Player applies the whole order, nothing from the dropped ones");
+            }
         }
     }
 
