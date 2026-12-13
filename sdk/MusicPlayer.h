@@ -17,6 +17,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <vector>
 
 class IAudioDevice;
 
@@ -84,6 +85,10 @@ public:
     void addTrack(const std::string &path);
     void removeTrack(int index);
     void clearPlaylist();
+    // 重排 / 整序（契约 §4.5，同属 ADR 0018 命令族）：`void` + 纯入队，
+    // 静默丢弃零回调；成功发一次 PL，当前下标变化再补 TC（PL 在前）。
+    void moveTrack(int from, int to);
+    void setPlaylistOrder(const std::vector<int> &order);
     void setPlaybackMode(MusicPlaybackMode mode);
     MusicPlaybackMode playbackMode() const;
     void setAutoSkipOnError(bool enabled);

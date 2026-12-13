@@ -245,6 +245,11 @@ public:
     bool addTrackSync(const std::string &musicPath);
     PlaylistEditOutcome removeTrackSync(int index);
     bool clearPlaylistSync();
+    // 重排 / 整序（契约 §4.5）：合法则改序、重编 index、发一次 PL 并返回 true；
+    // 入参不合法、空列表、from == to 一律丢弃（零回调、返回 false）。
+    // 不碰当前曲目对象、不碰洗牌袋成员；TC 由 MusicPlayer 层按 before/after 下标补发。
+    bool moveTrackSync(int from, int to);
+    bool setPlaylistOrderSync(const std::vector<int> &order);
     void next();
     void pervious();
     void setCurrentIndex(int index);

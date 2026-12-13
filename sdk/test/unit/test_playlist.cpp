@@ -889,4 +889,108 @@ TEST_SUITE("DataSource Lifecycle")
         playlist->reportScanSummary();
         CHECK(callback.errors.size() == errorsBefore);
     }
+
+    // 契约 §4.5：`to` 以「移除该条之后」的序列解释，只改顺序、不改成员，index 恒等于位置。
+    TEST_CASE("moveTrackSync reorders the payload and keeps indexes consecutive")
+    {
+        TempMediaDir temp("editMove");
+        const std::vector<char> tone = makeToneWavBytes(1);
+        for (int i = 0; i < 4; ++i) {
+            REQUIRE(writeBytes(temp.file("m" + std::to_string(i) + ".wav"), tone));
+        }
+
+        EditRecordingCallback callback;
+        std::shared_ptr<MusicPlayList> playlist = makeEditPlayList(callback);
+        for (int i = 0; i < 4; ++i) {
+            playlist->addMusic(temp.dir() + "/m" + std::to_string(i) + ".wav");
+        }
+        REQUIRE_MESSAGE(waitForCount(*playlist, 4), "四条曲目没有入列完成");
+
+        std::vector<uint64_t> before;
+        for (size_t i = 0; i < 4; ++i) {
+            before.push_back(playlist->trackUidForTest(i));
+        }
+
+        const size_t payloadsBefore = callback.payloadIndices.size();
+        CHECK(playlist->moveTrackSync(0, 2));
+        REQUIRE(callback.payloadIndices.size() == payloadsBefore + 1);
+        CHECK(callback.payloadSizes.back() == 4);
+        CHECK(indicesConsecutive(callback.payloadIndices.back()));
+        // [A,B,C,D] 上 move(0,2) ⇒ [B,C,A,D]
+        CHECK(playlist->trackUidForTest(0) == before[1]);
+        CHECK(playlist->trackUidForTest(1) == before[2]);
+        CHECK(playlist->trackUidForTest(2) == before[0]);
+        CHECK(playlist->trackUidForTest(3) == before[3]);
+        CHECK(playlist->getMusicCount() == 4);
+    }
+
+    TEST_CASE("moveTrackSync drops illegal requests with zero callbacks")
+    {
+        TempMediaDir temp("editMoveDrop");
+        const std::string path = temp.file("one.wav");
+        REQUIRE(writeBytes(path, makeToneWavBytes(1)));
+
+        EditRecordingCallback callback;
+        std::shared_ptr<MusicPlayList> playlist = makeEditPlayList(callback);
+        const size_t payloadsOnEmpty = callback.payloadIndices.size();
+        CHECK_FALSE(playlist->moveTrackSync(0, 0));
+        CHECK(callback.payloadIndices.size() == payloadsOnEmpty);
+
+        playlist->addMusic(path);
+        REQUIRE_MESSAGE(waitForCount(*playlist, 1), "单条曲目没有入列完成");
+        const size_t payloadsOnSingle = callback.payloadIndices.size();
+        CHECK_FALSE(playlist->moveTrackSync(0, 0)); // 单条列表必然 from == to，不得发回调
+        CHECK(callback.payloadIndices.size() == payloadsOnSingle);
+
+        for (int i = 0; i < 2; ++i) {
+            playlist->addMusic(path);
+        }
+        REQUIRE_MESSAGE(waitForCount(*playlist, 3), "三条曲目没有入列完成");
+        const size_t payloadsOnThree = callback.payloadIndices.size();
+        CHECK_FALSE(playlist->moveTrackSync(1, 1));
+        CHECK_FALSE(playlist->moveTrackSync(-1, 0));
+        CHECK_FALSE(playlist->moveTrackSync(0, 3));
+        CHECK(playlist->getMusicCount() == 3);
+        CHECK(callback.payloadIndices.size() == payloadsOnThree);
+    }
+
+    // 契约 §4.5：入参必须是「现有下标的排列」，否则静默丢弃、零回调。
+    TEST_CASE("setPlaylistOrderSync applies a permutation and drops non-permutations")
+    {
+        TempMediaDir temp("editOrder");
+        const std::vector<char> tone = makeToneWavBytes(1);
+        for (int i = 0; i < 4; ++i) {
+            REQUIRE(writeBytes(temp.file("o" + std::to_string(i) + ".wav"), tone));
+        }
+
+        EditRecordingCallback callback;
+        std::shared_ptr<MusicPlayList> playlist = makeEditPlayList(callback);
+        for (int i = 0; i < 4; ++i) {
+            playlist->addMusic(temp.dir() + "/o" + std::to_string(i) + ".wav");
+        }
+        REQUIRE_MESSAGE(waitForCount(*playlist, 4), "四条曲目没有入列完成");
+
+        std::vector<uint64_t> before;
+        for (size_t i = 0; i < 4; ++i) {
+            before.push_back(playlist->trackUidForTest(i));
+        }
+
+        const size_t payloadsBefore = callback.payloadIndices.size();
+        CHECK(playlist->setPlaylistOrderSync({3, 0, 2, 1}));
+        REQUIRE(callback.payloadIndices.size() == payloadsBefore + 1);
+        CHECK(callback.payloadSizes.back() == 4);
+        CHECK(indicesConsecutive(callback.payloadIndices.back()));
+        CHECK(playlist->trackUidForTest(0) == before[3]);
+        CHECK(playlist->trackUidForTest(1) == before[0]);
+        CHECK(playlist->trackUidForTest(2) == before[2]);
+        CHECK(playlist->trackUidForTest(3) == before[1]);
+
+        const size_t payloadsAfterApply = callback.payloadIndices.size();
+        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 1, 2}));    // 长度不符
+        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 0, 1, 2})); // 重复元素
+        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 1, 2, 4})); // 越界元素
+        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 1, 2, -1})); // 负下标
+        CHECK(callback.payloadIndices.size() == payloadsAfterApply);
+        CHECK(playlist->getMusicCount() == 4);
+    }
 }

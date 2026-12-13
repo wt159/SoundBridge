@@ -1290,6 +1290,64 @@ bool MusicPlayList::clearPlaylistSync()
     return true;
 }
 
+// 重排（契约 §4.5）：`to` 以「移除该条之后」的序列解释。单条列表必然 from == to，
+// 因此不需要单独的 count == 1 分支。只重编受影响区间——index 恒等于位置（ADR 0018 §1）。
+bool MusicPlayList::moveTrackSync(int from, int to)
+{
+    const size_t count = m_musicListProperties.size();
+    if (count == 0 || from < 0 || to < 0 || static_cast<size_t>(from) >= count
+        || static_cast<size_t>(to) >= count || from == to) {
+        LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, currentTraceId(),
+                           "moveTrack dropped: from=%d to=%d (size=%zu)", from, to, count);
+        return false;
+    }
+    const size_t src = static_cast<size_t>(from);
+    const size_t dst = static_cast<size_t>(to);
+    MusicPropertiesPtr moved = m_musicListProperties[src];
+    m_musicListProperties.erase(m_musicListProperties.begin() + src);
+    m_musicListProperties.insert(m_musicListProperties.begin() + dst, moved);
+    for (size_t k = (src < dst ? src : dst); k <= (src < dst ? dst : src); ++k) {
+        m_musicListProperties[k]->index = k;
+    }
+    m_count.store(count);
+    publishPlaylist();
+    return true;
+}
+
+// 整序（契约 §4.5）：入参必须是现有下标的排列。空列表上没有可发的变更，按丢弃处理
+// （零回调，与 clearPlaylist 在空列表上的幂等口径一致）。洗牌袋以 uid 记账，成员不受影响。
+bool MusicPlayList::setPlaylistOrderSync(const std::vector<int> &order)
+{
+    const size_t count = m_musicListProperties.size();
+    if (count == 0 || order.size() != count) {
+        LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, currentTraceId(),
+                           "setPlaylistOrder dropped: order size=%zu (size=%zu)", order.size(),
+                           count);
+        return false;
+    }
+    std::vector<bool> seen(count, false);
+    for (int value : order) {
+        if (value < 0 || static_cast<size_t>(value) >= count || seen[static_cast<size_t>(value)]) {
+            LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, currentTraceId(),
+                               "setPlaylistOrder dropped: order is not a permutation (value=%d)",
+                               value);
+            return false;
+        }
+        seen[static_cast<size_t>(value)] = true;
+    }
+    std::vector<MusicPropertiesPtr> reordered;
+    reordered.reserve(count);
+    for (int value : order) {
+        reordered.push_back(m_musicListProperties[static_cast<size_t>(value)]);
+    }
+    m_musicListProperties.swap(reordered);
+    for (size_t k = 0; k < count; ++k) {
+        m_musicListProperties[k]->index = k;
+    }
+    publishPlaylist();
+    return true;
+}
+
 bool MusicPlayList::selectTrack(size_t index)
 {
     if (m_count.load() == 0 || index >= m_musicListProperties.size()) {

@@ -39,6 +39,8 @@ public:
     void addTrack(const std::string &path);
     void removeTrack(int index);
     void clearPlaylist();
+    void moveTrack(int from, int to);
+    void setPlaylistOrder(const std::vector<int> &order);
     void setPlaybackMode(MusicPlaybackMode mode);
     MusicPlaybackMode playbackMode() const;
     void setAutoSkipOnError(bool enabled);
@@ -68,6 +70,8 @@ protected:
     void _addTrack(const std::string &path);
     void _removeTrack(int index);
     void _clearPlaylist();
+    void _moveTrack(int from, int to);
+    void _setPlaylistOrder(const std::vector<int> &order);
     // 列表变空（或无落点可补）后的终态：停消费线程、丢任务、关设备、清当前曲目、
     // 落 Stopped。不能复用 _stop()——后者要求 m_curMusicProperties 非空。
     void _stopAfterPlaylistEmptied();
@@ -349,6 +353,24 @@ void MusicPlayer::Impl::clearPlaylist()
         return;
     }
     m_workQueue.asyncRunTask([this]() { _clearPlaylist(); });
+}
+
+void MusicPlayer::Impl::moveTrack(int from, int to)
+{
+    LOG_INFO(LOG_TAG, "moveTrack : %d -> %d", from, to);
+    if (isShuttingDown()) {
+        return;
+    }
+    m_workQueue.asyncRunTask([this, from, to]() { _moveTrack(from, to); });
+}
+
+void MusicPlayer::Impl::setPlaylistOrder(const std::vector<int> &order)
+{
+    LOG_INFO(LOG_TAG, "setPlaylistOrder : %zu indices", order.size());
+    if (isShuttingDown()) {
+        return;
+    }
+    m_workQueue.asyncRunTask([this, order]() { _setPlaylistOrder(order); });
 }
 
 void MusicPlayer::Impl::setPlaybackMode(MusicPlaybackMode mode)
@@ -732,6 +754,41 @@ void MusicPlayer::Impl::_clearPlaylist()
         return; // 空列表上幂等：零回调、零查询值变化
     }
     _stopAfterPlaylistEmptied();
+}
+
+void MusicPlayer::Impl::_moveTrack(int from, int to)
+{
+    MusicPropertiesPtr cur;
+    {
+        std::lock_guard<std::mutex> lock(m_curMusicMutex);
+        cur = m_curMusicProperties;
+    }
+    // compaction 就地重写 index：before 值必须在调用列表层之前取（同 _removeTrack）。
+    const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
+    if (!m_musicList->moveTrackSync(from, to)) {
+        return; // 丢弃：零回调
+    }
+    // R1/R2：PL 已由列表层先发；当前下标因此变化（含移动的正是当前曲目）才补 TC。
+    // 不调 _play()、不清设备队列 ⇒ 播放不中断、不重开解码、位置不回零（契约 §4.5）。
+    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
+        m_listener->onMusicPlayerListCurrentIndexChanged(static_cast<int>(cur->index));
+    }
+}
+
+void MusicPlayer::Impl::_setPlaylistOrder(const std::vector<int> &order)
+{
+    MusicPropertiesPtr cur;
+    {
+        std::lock_guard<std::mutex> lock(m_curMusicMutex);
+        cur = m_curMusicProperties;
+    }
+    const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
+    if (!m_musicList->setPlaylistOrderSync(order)) {
+        return;
+    }
+    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
+        m_listener->onMusicPlayerListCurrentIndexChanged(static_cast<int>(cur->index));
+    }
 }
 
 void MusicPlayer::Impl::_stopAfterPlaylistEmptied()
@@ -1434,6 +1491,16 @@ void MusicPlayer::clearPlaylist()
 int MusicPlayer::getMusicCount()
 {
     return m_impl->getMusicCount();
+}
+
+void MusicPlayer::moveTrack(int from, int to)
+{
+    m_impl->moveTrack(from, to);
+}
+
+void MusicPlayer::setPlaylistOrder(const std::vector<int> &order)
+{
+    m_impl->setPlaylistOrder(order);
 }
 
 void MusicPlayer::setPlaybackMode(MusicPlaybackMode mode)

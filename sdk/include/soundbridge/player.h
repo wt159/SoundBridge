@@ -5,6 +5,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace soundbridge {
 
@@ -80,6 +81,16 @@ public:
     void addTrack(const std::string &path);
     void removeTrack(int index);
     void clearPlaylist();
+
+    // 重排与整序（契约 §4.5）：同为 `void` + 纯入队，静默丢弃零回调。
+    // - moveTrack：`to` 以「移除该条之后」的序列解释，即移动完成后的最终下标；
+    //   `[A,B,C]` 上 moveTrack(0, 2) ⇒ `[B,C,A]`。空列表 / 越界 / from == to 丢弃。
+    // - setPlaylistOrder：入参必须是「现有下标的排列」（长度 == trackCount()、每个下标
+    //   恰出现一次），否则丢弃。只能改顺序，不能改成员或条目内容。
+    // 成功各发一次 onPlaylistChanged；当前曲目下标因此变化时补发 onTrackChanged，PL 在前。
+    // 两者都不中断播放、不重开解码、位置不回零；无失败分支（零文件系统访问）。
+    void moveTrack(int from, int to);
+    void setPlaylistOrder(const std::vector<int> &order);
 
     // State queries
     PlayerState state() const;

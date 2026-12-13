@@ -191,6 +191,10 @@ public:
 
     void clearPlaylist() { m_player->clearPlaylist(); }
 
+    void moveTrack(int from, int to) { m_player->moveTrack(from, to); }
+
+    void setPlaylistOrder(const std::vector<int> &order) { m_player->setPlaylistOrder(order); }
+
     int trackCount() const { return m_player->getMusicCount(); }
 
     PlayerState state() const
@@ -338,6 +342,16 @@ void Player::removeTrack(int index)
 void Player::clearPlaylist()
 {
     m_impl->clearPlaylist();
+}
+
+void Player::moveTrack(int from, int to)
+{
+    m_impl->moveTrack(from, to);
+}
+
+void Player::setPlaylistOrder(const std::vector<int> &order)
+{
+    m_impl->setPlaylistOrder(order);
 }
 
 PlayerState Player::state() const

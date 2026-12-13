@@ -490,6 +490,25 @@ bool test_player_api()
             ok &= check(wait_for_condition([&player]() { return player.duration() > 0; }, 3000),
                         "Public Player keeps duration available after track switch");
             ok &= check(player.position() == 0, "Public Player resets position after track switch");
+
+            // 契约 §4.5：两条命令都经公开层到达列表回调，不退化成「app 自持顺序」。
+            const int countBeforeOrder      = player.trackCount();
+            const int playlistBeforeOrder   = probe.playlist_change_count.load();
+            player.moveTrack(0, countBeforeOrder - 1);
+            std::vector<int> reversedOrder;
+            reversedOrder.reserve(static_cast<size_t>(countBeforeOrder));
+            for (int i = countBeforeOrder - 1; i >= 0; --i) {
+                reversedOrder.push_back(i);
+            }
+            player.setPlaylistOrder(reversedOrder);
+            ok &= check(wait_for_condition(
+                            [&probe, playlistBeforeOrder]() {
+                                return probe.playlist_change_count.load() >= playlistBeforeOrder + 2;
+                            },
+                            3000),
+                        "Public Player forwards moveTrack and setPlaylistOrder");
+            ok &= check(player.trackCount() == countBeforeOrder,
+                        "Public Player keeps the track count across reorder commands");
         }
     }
 
