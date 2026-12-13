@@ -425,3 +425,15 @@
 时点更正 comment）。本注记只登记时点口径：**55 用例基线、所有既有数值与判定结论一字不动**；
 裁定与逐处落点见 #167 resolution，事实真源见 #165 resolution。
 > **首播门槛时点注记（2026-11-16，地图 #173）**：新增的首播门槛只作用于**播放会话冷启动**（`_play()`），LIVE 重连重开在解码线程内完成、不重复等待；§5 的重连状态机、§10.1 的三条终止路径与「重连期间零信号」不变。口径见 [`doc/buffering-switching-spec.md`](buffering-switching-spec.md) §2.5。**本节既有行与判据数值一字不动**。
+
+## 时点注记（2026-12-13，收口后审计 [#533](https://github.com/wt159/SoundBridge/issues/533)）
+
+1. **坏输入断言数 398 → 400**：`71a1bf037`（2026-11-22，播放列表编辑契约）在 `BadInput Rejection` 的
+   `auto skip skips tracks that already failed in this session` 新增 `REQUIRE(uid0 != 0)` /
+   `REQUIRE(uid2 != 0)` 两条断言（同一提交把 `isTrackFailed` 改成按 uid 查）。四段实跑
+   **203+36+57+104 = 400**，用例数仍 55、`ctest` 仍拆四个目标（2026-12-13 复测）。
+2. **`sdk_*` ctest 目标 14 → 15**：第 15 个是 `sdk_app_ui_tests`（#257 的一次性显式例外，见
+   `sdk/test/AGENTS.md`）；`ctest -N` 现列 15 个，全部以 `sdk_` 开头。
+
+以上均为时点计数口径的接续，**判据数值、阈值、`TIMEOUT`、快 / 全量集划分、用例数与全部结论一字不动**；
+原行保留不改。逐处落点见 #533 resolution。
