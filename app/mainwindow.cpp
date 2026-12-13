@@ -247,6 +247,8 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     connect(mPlaylistPopup, SIGNAL(trackActivated(int)), this, SLOT(panelTrackActivated(int)));
     connect(mPlaylistPopup, SIGNAL(trackRemoveRequested(int)), this,
             SLOT(panelTrackRemoveRequested(int)));
+    connect(mPlaylistPopup, SIGNAL(trackMoveRequested(int, int)), this,
+            SLOT(panelTrackMoveRequested(int, int)));
     connect(mPlaylistPopup, SIGNAL(clearPlaylistRequested()), this,
             SLOT(panelClearPlaylistRequested()));
     connect(mAddPopup, SIGNAL(openFilesRequested()), this, SLOT(requestOpenFiles()));
@@ -881,6 +883,21 @@ void MainWindow::requestRemoveTrack(int row)
     m_commands->removeTrack(row);
 }
 
+/* 面板重排（§8.14）：对象是面板 currentRow，也就是全局下标（面板不参与过滤）。
+   越界与 from == to 直接丢弃，不记落点——与删除同一条纪律：锚点只由真正下发的命令产生。 */
+void MainWindow::panelTrackMoveRequested(int from, int to)
+{
+    clearFilesIgnoredNotice();
+    if (from < 0 || to < 0 || from == to || from >= m_commands->trackCount()
+        || to >= m_commands->trackCount()) {
+        return;
+    }
+    /* 消费一次、不设条数守卫：重排条数不变，删除那套「恰好少一条」在这里恒真。
+       落点只喂面板；主列表光标不跟着跳（不是从主列表发起的编辑）。 */
+    mPendingMoveRow = to;
+    m_commands->moveTrack(from, to);
+}
+
 /* 切歌等待守卫（#289）：从命令提交起计时，超过 150 ms 未收到换曲结果才上屏。
    被新命令取代 = 重启计时（已上屏的 SWITCHING 保留——仍在切歌中）。 */
 void MainWindow::beginSwitchGuard()
@@ -1355,6 +1372,8 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     /* 本帧的列表编辑落点（两个视图共用，§8.9）：-1 = 本帧不是「删完那一帧」。
        值是未钳制的删除行，各视图按自己的条数取 min(p, n-1)。 */
     int editAnchorRow = -1;
+    /* 重排落点（§8.14）：条数不变 ⇒ 不设条数守卫，消费一次即清零；**只喂面板**。 */
+    int panelMoveRow = -1;
     if (playlistChanged) {
         mListWidget->setUpdatesEnabled(false);
         mListWidget->clear();
@@ -1419,6 +1438,13 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
                 }
             }
         }
+
+        /* 重排落点（§8.14）：命令无失败分支（零文件系统访问），UI 侧边界已由禁用按钮挡住，
+           所以不做内容守卫、不做条数守卫——条数在重排里恒不变。主列表光标不动。 */
+        if (playlistChanged && mPendingMoveRow >= 0) {
+            panelMoveRow    = mPendingMoveRow;
+            mPendingMoveRow = -1;
+        }
     }
 
     if (playlistChanged) {
@@ -1438,7 +1464,7 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         if (playlistChanged) {
             mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs,
                                       viewState.playlistDirectories, mMusicDirectory, index,
-                                      editAnchorRow);
+                                      panelMoveRow >= 0 ? panelMoveRow : editAnchorRow);
         } else if (trackChanged) {
             mPlaylistPopup->updateCurrentIndex(index);
         }

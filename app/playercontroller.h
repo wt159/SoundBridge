@@ -28,6 +28,7 @@ public:
     void addTrack(const std::string &path) override;
     void removeTrack(int index) override;
     void clearPlaylist() override;
+    void moveTrack(int from, int to) override;
     void playPause() override;
     void nextTrack() override;
     void previousTrack() override;

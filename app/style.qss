@@ -225,8 +225,9 @@ color: #5edcf3;
 border-color: #5edcf3;
 }
 
-/* 列表编辑（规格 §8.9）：常态入口与内嵌确认条共用一套按钮外观。 */
-QPushButton#btn_clear, QPushButton#btn_confirmClear, QPushButton#btn_cancelClear {
+/* 列表编辑（规格 §8.9 / §8.14）：常态入口、重排按钮与内嵌确认条共用一套按钮外观。 */
+QPushButton#btn_clear, QPushButton#btn_confirmClear, QPushButton#btn_cancelClear,
+QPushButton#btn_moveUp, QPushButton#btn_moveDown {
 color: #5edcf3;
 background: transparent;
 border: 1px solid rgba(255,255,255,60);
@@ -236,8 +237,16 @@ padding: 2px 6px;
 }
 
 QPushButton#btn_clear:hover, QPushButton#btn_confirmClear:hover,
-QPushButton#btn_cancelClear:hover {
+QPushButton#btn_cancelClear:hover, QPushButton#btn_moveUp:hover,
+QPushButton#btn_moveDown:hover {
 border-color: #5edcf3;
+}
+
+/* 边界可见（§8.14）：首/末行的禁用必须看得见，否则「点不动」会被当成缺陷。
+   仅这两条设禁用配色——其余按钮没有禁用态。 */
+QPushButton#btn_moveUp:disabled, QPushButton#btn_moveDown:disabled {
+color: rgba(255,255,255,70);
+border-color: rgba(255,255,255,25);
 }
 
 QWidget#mPanelConfirm QLabel {

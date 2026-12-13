@@ -80,7 +80,8 @@ const QStringList kAnchors = {
     "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",   "btn_add",
     "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
     "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
-    "btn_urlCancel",   "mLyricsView",     "mEmptyHint",
+    "btn_urlCancel",   "mLyricsView",     "mEmptyHint",         "btn_moveUp",
+    "btn_moveDown",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -379,6 +380,9 @@ private slots:
     void d6_confirm_clears_once_and_closes_panel();
     void d7_empty_playlist_closes_panel();
     void d8_selection_follows_removed_row_once();
+    void d9_panel_move_down_moves_row_and_keeps_panel_open();
+    void d10_move_buttons_disable_at_boundaries();
+    void d11_confirm_state_hides_whole_action_row();
 
     /* LIB 区：曲库入口与文件接入（规格 §8.10 / §9.7.2，地图 #374）。 */
     void lib1_add_button_enabled_and_menu_visible();
@@ -2756,6 +2760,157 @@ void AppUiTests::d8_selection_follows_removed_row_once()
     fake.state.currentTrackIndex = 1;
     inject(w.get(), &fake);
     QCOMPARE(list->currentRow(), 1);
+}
+
+// ============ D 区（续）：面板重排（规格 §8.14，地图 #535 / 裁决 #541） ============
+
+namespace {
+
+/* moveTrack 是双参命令，FakeCommandPort 的 lastArgOf 只取首个参数。 */
+QStringList lastMoveArgs(const FakeCommandPort &fake)
+{
+    for (int i = fake.calls.size() - 1; i >= 0; --i) {
+        if (fake.calls.at(i).name == "moveTrack") {
+            return fake.calls.at(i).args;
+        }
+    }
+    return QStringList();
+}
+
+} // namespace
+
+void AppUiTests::d9_panel_move_down_moves_row_and_keeps_panel_open()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist = (QStringList() << "A" << "B" << "C" << "D" << "E");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    PlaylistPopup *panel   = w->findChild<PlaylistPopup *>("mPlaylistPopup");
+    QListWidget *panelList = w->findChild<QListWidget *>("mPanelList");
+    QListWidget *list      = w->findChild<QListWidget *>("mListWidget");
+    QPushButton *up        = btnOf(w.get(), "btn_moveUp");
+    QPushButton *down      = btnOf(w.get(), "btn_moveDown");
+    QVERIFY(panel->isVisible());
+    QVERIFY(up != nullptr && down != nullptr);
+    QCOMPARE(up->text(), QString("MOVE UP"));
+    QCOMPARE(down->text(), QString("MOVE DOWN"));
+
+    panelList->setCurrentRow(1);
+    QTest::qWait(10);
+    down->click();
+
+    QCOMPARE(fake.countOf("moveTrack"), 1);
+    QCOMPARE(lastMoveArgs(fake), QStringList() << "1" << "2");
+    QVERIFY(panel->isVisible());
+
+    /* SDK 帧：B 落到第 2 行；播放行仍是 0，面板落点 = to（连点的前提）。 */
+    fake.state.playlist = (QStringList() << "A" << "C" << "B" << "D" << "E");
+    inject(w.get(), &fake);
+    QCOMPARE(panelList->currentRow(), 2);
+    QCOMPARE(panelList->item(2)->text(), QString("B"));
+    QVERIFY(panelList->item(0)->data(listrow::kRolePlaying).toBool());
+    /* 主列表不参与落点：光标仍在播放行，不跟着跳。 */
+    QCOMPARE(list->currentRow(), 0);
+
+    /* 连点：落点已复位到 2 ⇒ 第二次是 (2,3)，不是「原来那一行的邻居」。 */
+    down->click();
+    QCOMPARE(fake.countOf("moveTrack"), 2);
+    QCOMPARE(lastMoveArgs(fake), QStringList() << "2" << "3");
+    QVERIFY(panel->isVisible());
+}
+
+void AppUiTests::d10_move_buttons_disable_at_boundaries()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    QListWidget *panelList = w->findChild<QListWidget *>("mPanelList");
+    QPushButton *up        = btnOf(w.get(), "btn_moveUp");
+    QPushButton *down      = btnOf(w.get(), "btn_moveDown");
+
+    panelList->setCurrentRow(0);
+    QTest::qWait(10);
+    QVERIFY(!up->isEnabled());
+    QVERIFY(down->isEnabled());
+    up->click();
+    QCOMPARE(fake.countOf("moveTrack"), 0);
+
+    panelList->setCurrentRow(2);
+    QTest::qWait(10);
+    QVERIFY(up->isEnabled());
+    QVERIFY(!down->isEnabled());
+    down->click();
+    QCOMPARE(fake.countOf("moveTrack"), 0);
+
+    /* 无选中：两条都禁用（不代选、不环绕）。 */
+    panelList->setCurrentRow(-1);
+    QVERIFY(!up->isEnabled());
+    QVERIFY(!down->isEnabled());
+
+    /* 条数 3 → 1 而 row 仍是 0：`currentRowChanged` 不发信号，靠 `setTracks` 末尾重算。 */
+    panelList->setCurrentRow(0);
+    fake.state.playlist = (QStringList() << "A");
+    inject(w.get(), &fake);
+    QCOMPARE(panelList->count(), 1);
+    QVERIFY(!up->isEnabled());
+    QVERIFY(!down->isEnabled());
+}
+
+void AppUiTests::d11_confirm_state_hides_whole_action_row()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+
+    QListWidget *panelList = w->findChild<QListWidget *>("mPanelList");
+    QPushButton *up        = btnOf(w.get(), "btn_moveUp");
+    QPushButton *down      = btnOf(w.get(), "btn_moveDown");
+    QPushButton *clear     = btnOf(w.get(), "btn_clear");
+    QWidget *confirm       = w->findChild<QWidget *>("mPanelConfirm");
+    QPushButton *cancel    = btnOf(w.get(), "btn_cancelClear");
+
+    QVERIFY(up->isVisible() && down->isVisible() && clear->isVisible());
+    panelList->setCurrentRow(1);
+    QTest::qWait(10);
+
+    clear->click();
+    QTest::qWait(10);
+    QVERIFY(confirm->isVisible());
+    /* 整行顶替（§8.14）：`<n>` 过期后不再能点移动。 */
+    QVERIFY(!up->isVisible());
+    QVERIFY(!down->isVisible());
+    QVERIFY(!clear->isVisible());
+    up->click();
+    down->click();
+    QCOMPARE(fake.countOf("moveTrack"), 0);
+    QCOMPARE(fake.countOf("clearPlaylist"), 0);
+
+    cancel->click();
+    QTest::qWait(10);
+    QVERIFY(!confirm->isVisible());
+    QVERIFY(up->isVisible() && down->isVisible() && clear->isVisible());
 }
 
 // ============ LIB 区（曲库入口与文件接入，规格 §8.10） ============

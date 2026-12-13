@@ -76,6 +76,11 @@ public:
 
     void clearPlaylist() override { calls.append(FakeCall{"clearPlaylist", {}}); }
 
+    void moveTrack(int from, int to) override
+    {
+        calls.append(FakeCall{"moveTrack", {QString::number(from), QString::number(to)}});
+    }
+
     void playPause() override { calls.append(FakeCall{"playPause", {}}); }
 
     void nextTrack() override { calls.append(FakeCall{"nextTrack", {}}); }

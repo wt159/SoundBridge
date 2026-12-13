@@ -55,8 +55,8 @@ struct PlayerViewState {
 
 Q_DECLARE_METATYPE(PlayerViewState)
 
-/* 命令口（ADR 0016）：20 个方法与 PlayerController 公开面逐一对应。
-   列表编辑两条（removeTrack / clearPlaylist，地图 #260 / 执行票 #269）与单文件加入
+/* 命令口（ADR 0016）：21 个方法与 PlayerController 公开面逐一对应。
+   列表编辑三条（removeTrack / clearPlaylist / moveTrack，地图 #260 / #535）与单文件加入
    （addTrack，地图 #374 / 规格 §8.10）都只覆盖 UI 真正有的入口。 */
 class PlayerCommandPort {
 public:
@@ -69,6 +69,8 @@ public:
     virtual void removeTrack(int index)                          = 0;
     /* 空列表上幂等；非空则变为「无当前曲目」并停下（ADR 0018）。 */
     virtual void clearPlaylist()                                 = 0;
+    /* 上移 / 下移一行（规格 §8.14）：`to` = 移动完成后的最终下标，与 SDK 同语义。 */
+    virtual void moveTrack(int from, int to)                     = 0;
     virtual void playPause()                                     = 0;
     virtual void nextTrack()                                     = 0;
     virtual void previousTrack()                                 = 0;

@@ -89,6 +89,8 @@ signals:
     void trackActivated(int index);
     /* 面板内 Delete：删单条，面板不关闭（可以接着连删）。 */
     void trackRemoveRequested(int index);
+    /* 上移 / 下移一行（规格 §8.14）：`to` 是移动完成后的最终下标。面板不关闭。 */
+    void trackMoveRequested(int from, int to);
     /* 确认条点确认：一条命令，面板随即关闭。 */
     void clearPlaylistRequested();
 
@@ -102,6 +104,9 @@ private slots:
     void clearButtonClicked();
     void confirmClearClicked();
     void cancelClearClicked();
+    void moveUpClicked();
+    void moveDownClicked();
+    void updateMoveButtons();
 
 private:
     void setConfirmVisible(bool visible);
@@ -109,6 +114,10 @@ private:
 
 private:
     QListWidget *m_list;
+    /* 底部操作条：MOVE UP / MOVE DOWN 在左、CLEAR 靠右（§8.14）。确认态整行顶替。 */
+    QWidget *m_actionRow;
+    QPushButton *m_moveUp;
+    QPushButton *m_moveDown;
     /* 常态入口与确认条占同一格，同时只显示一个（§8.9）。 */
     QPushButton *m_clearButton;
     QWidget *m_confirm;

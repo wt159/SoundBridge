@@ -92,6 +92,10 @@ private:
        `mPendingSelectCount` 是删除后的预期条数，只有「恰好少一条」的重建才消费锚点。 */
     int mPendingSelectRow   = -1;
     int mPendingSelectCount = -1;
+    /* 重排落点（§8.14）：只用一次、**不设条数守卫**——重排条数不变，删除那套
+       「恰好少一条」的守卫在这里恒真，会把任何同条数的帧都当落点帧。
+       只喂面板，主列表光标不得跟着跳。 */
+    int mPendingMoveRow = -1;
 
     /* Music list. */
     QListWidget *mListWidget;
@@ -273,6 +277,7 @@ private slots:
 
     /* 面板内 Delete（删单条，面板不关闭）与确认条确认（清空）。 */
     void panelTrackRemoveRequested(int index);
+    void panelTrackMoveRequested(int from, int to);
     void panelClearPlaylistRequested();
 
     void handlePlayerError(int code, const QString &detail, int trackIndex, const QString &path,

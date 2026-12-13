@@ -197,6 +197,9 @@ void VolumePopup::syncFromState(int volume, bool muted)
 PlaylistPopup::PlaylistPopup(QWidget *anchor)
     : PopupPanel("mPlaylistPopup", anchor)
     , m_list(nullptr)
+    , m_actionRow(nullptr)
+    , m_moveUp(nullptr)
+    , m_moveDown(nullptr)
     , m_clearButton(nullptr)
     , m_confirm(nullptr)
     , m_confirmText(nullptr)
@@ -240,10 +243,30 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
         6, m_list));
     layout->addWidget(m_list);
 
+    /* 底部操作条（§8.14）：MOVE UP / MOVE DOWN 在左、CLEAR 靠右。
+       窗口不给这一行 objectName——§1.3 的锚点表只登记三个按钮，容器不参与锚点集合比对
+       （容器身份由同格的 mPanelConfirm 承担，见 §8.9 注）。 */
+    m_actionRow = new QWidget(this);
+    QHBoxLayout *actionLayout = new QHBoxLayout(m_actionRow);
+    actionLayout->setContentsMargins(0, 0, 0, 0);
+    actionLayout->setSpacing(4);
+
+    m_moveUp = new QPushButton("MOVE UP");
+    m_moveUp->setObjectName("btn_moveUp");
+    actionLayout->addWidget(m_moveUp);
+
+    m_moveDown = new QPushButton("MOVE DOWN");
+    m_moveDown->setObjectName("btn_moveDown");
+    actionLayout->addWidget(m_moveDown);
+
+    actionLayout->addStretch(1);
+
     /* 常态入口（§8.9）：单条删除没有确认，清空必须过确认条。 */
-    m_clearButton = new QPushButton("CLEAR", this);
+    m_clearButton = new QPushButton("CLEAR");
     m_clearButton->setObjectName("btn_clear");
-    layout->addWidget(m_clearButton);
+    actionLayout->addWidget(m_clearButton);
+
+    layout->addWidget(m_actionRow);
 
     /* 内嵌确认条：PlaylistPopup 内部的一行 QWidget，不新增浮层机制（ADR 0015）。 */
     m_confirm = new QWidget(this);
@@ -269,9 +292,15 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
 
     connect(m_list, SIGNAL(itemClicked(QListWidgetItem *)), this,
             SLOT(listItemClicked(QListWidgetItem *)));
+    connect(m_list, SIGNAL(currentRowChanged(int)), this, SLOT(updateMoveButtons()));
+    connect(m_moveUp, SIGNAL(clicked()), this, SLOT(moveUpClicked()));
+    connect(m_moveDown, SIGNAL(clicked()), this, SLOT(moveDownClicked()));
     connect(m_clearButton, SIGNAL(clicked()), this, SLOT(clearButtonClicked()));
     connect(m_confirmButton, SIGNAL(clicked()), this, SLOT(confirmClearClicked()));
     connect(m_cancelButton, SIGNAL(clicked()), this, SLOT(cancelClearClicked()));
+
+    /* 构造末尾先算一次：空列表下两条都必须是禁用的，不能等第一次信号。 */
+    updateMoveButtons();
 }
 
 void PlaylistPopup::listItemClicked(QListWidgetItem *item)
@@ -343,16 +372,58 @@ void PlaylistPopup::cancelClearClicked()
     setConfirmVisible(false);
 }
 
-void PlaylistPopup::setConfirmVisible(bool visible)
+/* 上移 / 下移（§8.14）：对象是 `currentRow`，与 Delete 同一个量；边界由按钮可用态挡住，
+   这里再判一次是为了让程序化调用也零命令（禁用按钮的 click() 本身不会发 clicked）。 */
+void PlaylistPopup::moveUpClicked()
 {
-    if (m_clearButton == nullptr || m_confirm == nullptr) {
+    if (m_list == nullptr || m_actionRow == nullptr || !m_actionRow->isVisible()) {
+        return; // 确认态整行隐藏时连程序化调用也不得下发（§8.14 的确认态条款）
+    }
+    const int row = m_list->currentRow();
+    if (row <= 0 || row >= m_list->count()) {
         return;
     }
-    m_clearButton->setVisible(!visible);
+    emit trackMoveRequested(row, row - 1);
+}
+
+void PlaylistPopup::moveDownClicked()
+{
+    if (m_list == nullptr || m_actionRow == nullptr || !m_actionRow->isVisible()) {
+        return;
+    }
+    const int row = m_list->currentRow();
+    if (row < 0 || row >= m_list->count() - 1) {
+        return;
+    }
+    emit trackMoveRequested(row, row + 1);
+}
+
+/* 可用态只用一条判定式（§8.14）：`up = row > 0`、`down = row >= 0 && row < count - 1`。
+   三个调用点缺一不可——条数 5 → 1 而 row 仍是 0 时 `currentRowChanged` 不发信号。 */
+void PlaylistPopup::updateMoveButtons()
+{
+    if (m_moveUp == nullptr || m_moveDown == nullptr || m_list == nullptr) {
+        return;
+    }
+    const int row   = m_list->currentRow();
+    const int count = m_list->count();
+    m_moveUp->setEnabled(row > 0);
+    m_moveDown->setEnabled(row >= 0 && row < count - 1);
+}
+
+void PlaylistPopup::setConfirmVisible(bool visible)
+{
+    if (m_actionRow == nullptr || m_confirm == nullptr) {
+        return;
+    }
+    /* 确认态整行顶替（§8.14）：只藏 `btn_clear` 会让 `<n>` 过期后还能点移动。 */
+    m_actionRow->setVisible(!visible);
     m_confirm->setVisible(visible);
     if (visible) {
         updateConfirmText();
     }
+    /* 隐藏 / 恢复整行会让可用态失去一次刷新机会（条数没变、row 没变都不发信号）。 */
+    updateMoveButtons();
 }
 
 void PlaylistPopup::updateConfirmText()
@@ -401,6 +472,8 @@ void PlaylistPopup::setTracks(const QStringList &names, const QVector<qulonglong
     if (m_confirm != nullptr && m_confirm->isVisible()) {
         updateConfirmText();
     }
+    /* 第三个可用态刷新点（§8.14）：全量重建后条数变了，而 currentRow 可能恰好没变。 */
+    updateMoveButtons();
 }
 
 AddPopup::AddPopup(QWidget *anchor)

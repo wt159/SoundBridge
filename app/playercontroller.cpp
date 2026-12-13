@@ -92,6 +92,13 @@ void PlayerController::clearPlaylist()
     m_player->clearPlaylist();
 }
 
+/* 重排（规格 §8.14 / 契约 §4.5）：合法性判定与静默丢弃都在 SDK，界面只挡可见的边界
+   （首/末行禁用），不做第二次越界判定。 */
+void PlayerController::moveTrack(int from, int to)
+{
+    m_player->moveTrack(from, to);
+}
+
 void PlayerController::playPause()
 {
     switch (m_player->state()) {
