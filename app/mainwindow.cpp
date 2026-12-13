@@ -19,6 +19,7 @@
 #include <QUrl>
 #include <QMessageBox>
 #include <QPainter>
+#include <QRandomGenerator>
 #include <QScreen>
 #include <QSettings>
 #include <QStyledItemDelegate>
@@ -277,6 +278,9 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     connect(mListWidget, SIGNAL(itemClicked(QListWidgetItem *)), this,
             SLOT(listItemClicked(QListWidgetItem *)));
 
+    /* 搜索（§8.15）：`textChanged` 而非 `textEdited`——程序化 `setText` 只发前者。 */
+    connect(mSearchEdit, SIGNAL(textChanged(QString)), this, SLOT(searchTextChanged(QString)));
+
     /* Slider signals */
     connect(mDurationSlider, SIGNAL(sliderReleased()), this, SLOT(durationSliderReleased()));
     connect(mAutoSkipCheck, SIGNAL(toggled(bool)), this, SLOT(autoSkipToggled(bool)));
@@ -433,9 +437,34 @@ void MainWindow::musicLayout()
     mNowPlayingSubtitle->setMaximumHeight(18);
     QSpacerItem *vSpacer0 = layoutSpacer(310, 10, QSizePolicy::Minimum, QSizePolicy::Maximum);
     QSpacerItem *vSpacer1 = layoutSpacer(310, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
+
+    /* 搜索行（§8.15 / §8.16）：`mSearchEdit` 吃剩余宽度，排序按钮（后续落在右端）与它同一行。
+       行内不起容器控件——`addLayout` 直接挂到纵向布局，锚点集合不多一个无名容器。
+       先 `setObjectName` 再进布局（§7 更正九第 6 条）：否则 ID 选择器在首次 polish 前
+       匹配失败并被缓存。不带 `setClearButtonEnabled`：那会引入未登记子控件
+       `qt_clear_button`，锚点集合与 qss 各多一条路径（§8.15）。 */
+    mSearchEdit = new QLineEdit();
+    mSearchEdit->setObjectName("mSearchEdit");
+    mSearchEdit->setPlaceholderText(QStringLiteral("Search"));
+    /* 搜索行零垂直增量承诺的上界（§8.16）：一行输入框，24–28 px。 */
+    mSearchEdit->setMinimumSize(0, 24);
+    mSearchEdit->setMaximumHeight(28);
+    {
+        /* 占位符颜色走调色板（Qt 5.12+ 的 PlaceholderText 档）：qss 没有这一项，
+           默认灰在透明底上读不出来。 */
+        QPalette searchPalette = mSearchEdit->palette();
+        searchPalette.setColor(QPalette::PlaceholderText, QColor(255, 255, 255, 100));
+        mSearchEdit->setPalette(searchPalette);
+    }
+    QHBoxLayout *searchRow = new QHBoxLayout();
+    searchRow->setContentsMargins(0, 0, 0, 0);
+    searchRow->setSpacing(4);
+    searchRow->addWidget(mSearchEdit, 1);
+
     mVBoxLayout[0]->addWidget(mLabel[0]);
     mVBoxLayout[0]->addWidget(mNowPlayingSubtitle);
     mVBoxLayout[0]->addWidget(mNowPlayingTitle);
+    mVBoxLayout[0]->addLayout(searchRow);
     mVBoxLayout[0]->addWidget(mListWidget);
     mVBoxLayout[0]->addSpacerItem(vSpacer0);
     mVBoxLayout[0]->addWidget(mAutoSkipCheck);
@@ -749,14 +778,69 @@ void MainWindow::btn_play_clicked()
 
 void MainWindow::btn_next_clicked()
 {
+    if (stepWithinHits(1)) {
+        return;
+    }
     m_commands->nextTrack();
     beginSwitchGuard();
 }
 
 void MainWindow::btn_previous_clicked()
 {
+    if (stepWithinHits(-1)) {
+        return;
+    }
     m_commands->previousTrack();
     beginSwitchGuard();
+}
+
+/* 过滤态的显式切歌（§3.8.3，有意非对称）：用户按上/下一首是在**命中集**内推进，
+   SDK 的自动推进仍走全体顺序（事后改写会触发「重建 → 切歌 → 重建」的连锁）。
+   返回 true = 已由本函数决定（含「边界处不发命令」）；false = 未过滤，走原路径。 */
+bool MainWindow::stepWithinHits(int delta)
+{
+    if (!isFilterActive()) {
+        return false;
+    }
+    const int hits = mVisibleGlobals.size();
+    if (hits == 0) {
+        return true; /* 无命中：没有可切的目标，零命令 */
+    }
+    const int cursor = globalToRow(m_commands->currentTrackIndex());
+    int targetRow    = -1;
+    switch (m_commands->playbackMode()) {
+    case PlaybackMode::Sequential:
+        /* 命中集边界按模式收束（§3.8.3）：Sequential 停在末尾，不绕回。 */
+        targetRow = (cursor < 0) ? (delta > 0 ? 0 : hits - 1) : cursor + delta;
+        if (targetRow < 0 || targetRow >= hits) {
+            return true;
+        }
+        break;
+    case PlaybackMode::Loop:
+        targetRow = (cursor < 0) ? (delta > 0 ? 0 : hits - 1)
+                                 : (cursor + delta + hits) % hits;
+        break;
+    case PlaybackMode::Random: {
+        if (hits == 1) {
+            targetRow = 0;
+            break;
+        }
+        do {
+            targetRow = QRandomGenerator::global()->bounded(hits);
+        } while (targetRow == cursor);
+        break;
+    }
+    case PlaybackMode::SingleOnce:
+        return true; /* 单曲语义：不前进 */
+    case PlaybackMode::SingleLoop:
+        targetRow = (cursor >= 0) ? cursor : 0; /* 单曲语义：重播本曲 */
+        break;
+    }
+    /* 与 §3.3 同一条命令链（`selectTrack` 内部即 stop → setCurrentTrack → play），
+       传的是**全局下标**，不是行号。 */
+    m_commands->selectTrack(mVisibleGlobals.at(targetRow));
+    beginSwitchGuard();
+    return true;
 }
 
 void MainWindow::btn_favorite_clicked()
@@ -858,7 +942,14 @@ void MainWindow::panelTrackActivated(int index)
 
 void MainWindow::panelTrackRemoveRequested(int index)
 {
-    requestRemoveTrack(index);
+    clearFilesIgnoredNotice();
+    /* 面板 row 恒等于全局下标（面板不参与过滤，§8.15）⇒ 这里不做行号映射。 */
+    if (index < 0 || index >= m_commands->trackCount()) {
+        return;
+    }
+    /* 面板落点用全局下标：重建后 `setTracks(preferredRow)` 直接钳到 n-1。 */
+    mPendingPanelRow = index;
+    m_commands->removeTrack(index);
 }
 
 void MainWindow::panelClearPlaylistRequested()
@@ -870,17 +961,21 @@ void MainWindow::panelClearPlaylistRequested()
 void MainWindow::requestRemoveTrack(int row)
 {
     clearFilesIgnoredNotice();
-    /* 行号来自某次渲染的快照，命令执行时刻列表可能已经变短（面板上一次重建之后又删过）：
+    /* 行号来自某次渲染的快照：先过唯一映射（§3.8.1），命令执行时刻列表可能已经变短，
        越界直接丢弃，也不记锚点——否则锚点会劫持之后某次重扫的 currentRow。 */
-    if (row < 0 || row >= m_commands->trackCount()) {
+    const int global = rowToGlobal(row);
+    if (global < 0 || global >= m_commands->trackCount()) {
         return;
     }
     /* 先记账再下发：命令返回时 SDK 已把列表改短，渲染帧随之到达，届时按这一行定选中。
-       同时记下预期条数——只有「恰好少一条」的重建才消费锚点；命令被丢弃（条数没变）
-       或期间发生了重扫（条数任意变）都让锚点作废，不做错误落点。 */
-    mPendingSelectRow   = row;
-    mPendingSelectCount = m_commands->trackCount() - 1;
-    m_commands->removeTrack(row);
+       记账口径是**可见行 / 可见条数**——过滤态下删除后命中集重算，条数仍是「恰好少一条」
+       （可见口径），落点仍是 `min(可见行, n-1)`。命令被丢弃或期间发生重扫都让锚点作废。 */
+    const int visibleCount = mListWidget->count();
+    mPendingSelectRow      = row;
+    mPendingSelectCount    = (visibleCount > 0 ? visibleCount : m_commands->trackCount()) - 1;
+    /* 面板（若开着）按**全局**下标落点：两个视图的坐标在过滤态下不同，不能共用一个值。 */
+    mPendingPanelRow       = global;
+    m_commands->removeTrack(global);
 }
 
 /* 面板重排（§8.14）：对象是面板 currentRow，也就是全局下标（面板不参与过滤）。
@@ -894,7 +989,7 @@ void MainWindow::panelTrackMoveRequested(int from, int to)
     }
     /* 消费一次、不设条数守卫：重排条数不变，删除那套「恰好少一条」在这里恒真。
        落点只喂面板；主列表光标不跟着跳（不是从主列表发起的编辑）。 */
-    mPendingMoveRow = to;
+    mPendingPanelRow = to;
     m_commands->moveTrack(from, to);
 }
 
@@ -930,6 +1025,16 @@ void MainWindow::playerTrackSwitchSettled()
 
 void MainWindow::keyPressEvent(QKeyEvent *event)
 {
+    /* 搜索框的 Esc（§8.15）：`QLineEdit` 不处理 Esc，事件自然上抛到这里——与 §8.9 的
+       `Delete` 同一管道，不注册 `QShortcut`（那依赖窗口激活，offscreen 判据会退化）。
+       只在搜索框持焦点且查询非空时拦截；清空即走 `textChanged` → `applyFilter` 全量重建。 */
+    if (event->key() == Qt::Key_Escape && mSearchEdit != nullptr
+        && QApplication::focusWidget() == mSearchEdit && !mSearchEdit->text().isEmpty()) {
+        mSearchEdit->clear();
+        event->accept();
+        return;
+    }
+
     /* 主列表的 Delete（§8.9）：`QListWidget` 默认不处理该键，事件自然上抛到这里。
        不用 `QShortcut`——它依赖窗口激活，offscreen 下判据会退化成「测快捷键有没有注册」。
 
@@ -955,7 +1060,12 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 
 void MainWindow::listItemClicked(QListWidgetItem *item)
 {
-    const int clickedIndex = mListWidget->row(item);
+    /* 行号 → 全局下标（§3.8.1 的唯一映射）：过滤态下两者不同。 */
+    const int row           = mListWidget->row(item);
+    const int clickedIndex  = rowToGlobal(row);
+    if (clickedIndex < 0) {
+        return;
+    }
     int selectedCount      = 0;
     if (mListWidget && mListWidget->selectionModel()) {
         selectedCount = mListWidget->selectionModel()->selectedIndexes().size();
@@ -1029,6 +1139,10 @@ void MainWindow::updateEmptyHint()
             tier = 1;
         } else if (!mRootState) {
             tier = 2;
+        } else if (isFilterActive() && !mRenderedPlaylist.isEmpty()) {
+            /* 全量非空、命中为空 ⇒ `NO MATCHES`（§8.15 三行真值表）。全量为空时写它是
+               假陈述——没有可匹配的对象，与 #499「空态只陈述配置事实」同一条纪律。 */
+            tier = 3;
         }
     }
     /* 只在档位变化时写：位置帧逐帧重写会平白带出一次 update（§8.13「呈现」）。
@@ -1044,11 +1158,138 @@ void MainWindow::updateEmptyHint()
     case 2:
         mEmptyHint->setText(QStringLiteral("LIBRARY FOLDER MISSING"));
         break;
+    case 3:
+        mEmptyHint->setText(QStringLiteral("NO MATCHES"));
+        break;
     default:
         mEmptyHint->setText(QString());
         break;
     }
     mEmptyHint->setVisible(tier != 0);
+}
+
+/* —— 列表过滤（§8.15 / §3.8）：唯一映射 + 唯一重建入口 —— */
+
+QVector<int> MainWindow::computeVisibleGlobals(const QStringList &playlist,
+                                               const QString &query) const
+{
+    /* 匹配只认 `name`、子串、大小写不敏感（§3.8.2）。不复用 `id` 的 Windows 折叠：
+       那是平台条件行为，同一查询会在两端命中不同集合。空 / 纯空白 = 不过滤。 */
+    const QString needle = query.trimmed();
+    QVector<int> visible;
+    visible.reserve(playlist.size());
+    for (int i = 0; i < playlist.size(); ++i) {
+        if (needle.isEmpty() || playlist.at(i).contains(needle, Qt::CaseInsensitive)) {
+            visible.append(i);
+        }
+    }
+    return visible;
+}
+
+bool MainWindow::isFilterActive() const
+{
+    return mSearchEdit != nullptr && !mSearchEdit->text().trimmed().isEmpty();
+}
+
+int MainWindow::rowToGlobal(int row) const
+{
+    if (row < 0 || row >= mVisibleGlobals.size()) {
+        return -1;
+    }
+    return mVisibleGlobals.at(row);
+}
+
+int MainWindow::globalToRow(int global) const
+{
+    if (global < 0 || global >= mGlobalRows.size()) {
+        return -1;
+    }
+    return mGlobalRows.at(global);
+}
+
+void MainWindow::rebuildRows(const PlayerViewState &viewState)
+{
+    /* 单一重建入口：一次算好命中集与反查表，之后所有路径只读这两张表。 */
+    mVisibleGlobals = computeVisibleGlobals(
+        viewState.playlist, mSearchEdit != nullptr ? mSearchEdit->text() : QString());
+    mGlobalRows.fill(-1, viewState.playlist.size());
+    for (int row = 0; row < mVisibleGlobals.size(); ++row) {
+        mGlobalRows[mVisibleGlobals.at(row)] = row;
+    }
+
+    mListWidget->clear();
+    for (int row = 0; row < mVisibleGlobals.size(); ++row) {
+        const int global    = mVisibleGlobals.at(row);
+        const QString &name = viewState.playlist.at(global);
+        QListWidgetItem *playlistItem = new QListWidgetItem(name, mListWidget);
+        /* 行内时长（§3.1 注记 / §3.7）：与 playlist 同序的快照，缺项按 0 = 未知，
+           委托据此渲染 `--:--`；位置帧不重写本角色（`UI-S12`）。 */
+        playlistItem->setData(listrow::kRoleDuration,
+                              viewState.playlistDurationsMs.value(global, 0));
+        /* 长名与同名出口（§3.1 注记）：组装收敛到 listrow::composeToolTip——
+           第一行条目文本原文、第二行时长、第三行相对曲库根的目录（空则两行）。 */
+        playlistItem->setToolTip(listrow::composeToolTip(
+            name, viewState.playlistDurationsMs.value(global, 0),
+            listrow::relativeDirectory(viewState.playlistDirectories.value(global), mMusicDirectory)));
+        LogPrintf(LogLevel::Debug, kTag, "onPlaylist: row=%d global=%d %s", row, global,
+                  name.toUtf8().constData());
+    }
+    /* 快照取**全量**：`playlistChanged` 判的是 SDK 列表，不是命中集——过滤变化不能
+       伪装成列表变化，否则面板 / 空态会跟着误判。 */
+    mRenderedPlaylist    = viewState.playlist;
+    mRenderedDirectories = viewState.playlistDirectories;
+}
+
+void MainWindow::applyPlayingAndSelection(int index, const QString &title, bool center)
+{
+    for (int i = 0; i < mListWidget->count(); ++i) {
+        QListWidgetItem *item = mListWidget->item(i);
+        if (item != nullptr) {
+            item->setData(kRolePlaying, false);
+        }
+    }
+    if (mListWidget->selectionModel() != nullptr) {
+        mListWidget->selectionModel()->clearSelection();
+    }
+    /* 行号只经 `globalToRow`：返回 -1（当前曲目不在命中集）⇒ 整列不写、不代选。 */
+    const int row = globalToRow(index);
+    if (row >= 0) {
+        QListWidgetItem *item = mListWidget->item(row);
+        if (item != nullptr) {
+            item->setData(kRolePlaying, true);
+            mListWidget->setCurrentItem(item);
+            item->setSelected(true);
+            if (center) {
+                mListWidget->scrollToItem(item, QAbstractItemView::PositionAtCenter);
+            }
+            mNowPlayingTitle->setText(title);
+        }
+        mListWidget->setCurrentRow(row, QItemSelectionModel::ClearAndSelect);
+    }
+    mRenderedTrackIndex = index;
+}
+
+void MainWindow::applyFilter()
+{
+    if (mListWidget == nullptr) {
+        return;
+    }
+    /* 键入 / 清空 / 重建后重投全走这里：读 `text()`（不缓存查询），全量重建，不防抖
+       （千条 2.44 ms / 固定 1 帧，§8.15）。 */
+    const PlayerViewState &viewState = m_commands->viewState();
+    mListWidget->setUpdatesEnabled(false);
+    rebuildRows(viewState);
+    applyPlayingAndSelection(viewState.currentTrackIndex, viewState.title, true);
+    mListWidget->setUpdatesEnabled(true);
+    mListWidget->doItemsLayout();
+    mListWidget->viewport()->update();
+    updateEmptyHint();
+}
+
+void MainWindow::searchTextChanged(const QString &text)
+{
+    Q_UNUSED(text);
+    applyFilter();
 }
 
 QString MainWindow::resolveMusicRoot(const QString &injected) const
@@ -1375,50 +1616,13 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     /* 重排落点（§8.14）：条数不变 ⇒ 不设条数守卫，消费一次即清零；**只喂面板**。 */
     int panelMoveRow = -1;
     if (playlistChanged) {
+        /* 重建只写「命中集」（§8.15）：过滤态下 `mVisibleGlobals` 是唯一的行号真源。 */
         mListWidget->setUpdatesEnabled(false);
-        mListWidget->clear();
-        for (int i = 0; i < viewState.playlist.size(); ++i) {
-            const QString &name = viewState.playlist.at(i);
-            QListWidgetItem *playlistItem = new QListWidgetItem(name, mListWidget);
-            /* 行内时长（§3.1 注记 / §3.7）：与 playlist 同序的快照，缺项按 0 = 未知，
-               委托据此渲染 `--:--`；位置帧不重写本角色（`UI-S12`）。 */
-            playlistItem->setData(listrow::kRoleDuration,
-                                  viewState.playlistDurationsMs.value(i, 0));
-            /* 长名与同名出口（§3.1 注记）：组装收敛到 listrow::composeToolTip——
-               第一行条目文本原文、第二行时长、第三行相对曲库根的目录（空则两行）。 */
-            playlistItem->setToolTip(listrow::composeToolTip(
-                name, viewState.playlistDurationsMs.value(i, 0),
-                listrow::relativeDirectory(viewState.playlistDirectories.value(i), mMusicDirectory)));
-            LogPrintf(LogLevel::Debug, kTag, "onPlaylist: %d %s", i, name.toUtf8().constData());
-        }
-        mRenderedPlaylist = viewState.playlist;
-        mRenderedDirectories = viewState.playlistDirectories;
+        rebuildRows(viewState);
     }
 
     if (playlistChanged || trackChanged) {
-        for (int i = 0; i < mListWidget->count(); ++i) {
-            QListWidgetItem *playlistItem = mListWidget->item(i);
-            if (playlistItem != nullptr) {
-                playlistItem->setData(kRolePlaying, false);
-            }
-        }
-        if (mListWidget->selectionModel() != nullptr) {
-            mListWidget->selectionModel()->clearSelection();
-        }
-        if (index >= 0 && index < mListWidget->count()) {
-            QListWidgetItem *item = mListWidget->item(index);
-            if (item != nullptr) {
-                item->setData(kRolePlaying, true);
-                mListWidget->setCurrentItem(item);
-                item->setSelected(true);
-                if (trackChanged) {
-                    mListWidget->scrollToItem(item, QAbstractItemView::PositionAtCenter);
-                }
-                mNowPlayingTitle->setText(viewState.title);
-            }
-            mListWidget->setCurrentRow(index, QItemSelectionModel::ClearAndSelect);
-        }
-        mRenderedTrackIndex = index;
+        applyPlayingAndSelection(index, viewState.title, trackChanged);
 
         /* 列表编辑后的选中落点（§8.9）：只有「删完那一帧」按 min(删掉的行号, n-1)，
            其余刷新仍按播放行。播放标记与加粗不受影响——它们由 kRolePlaying 与播放
@@ -1439,11 +1643,11 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
             }
         }
 
-        /* 重排落点（§8.14）：命令无失败分支（零文件系统访问），UI 侧边界已由禁用按钮挡住，
-           所以不做内容守卫、不做条数守卫——条数在重排里恒不变。主列表光标不动。 */
-        if (playlistChanged && mPendingMoveRow >= 0) {
-            panelMoveRow    = mPendingMoveRow;
-            mPendingMoveRow = -1;
+        /* 面板落点（§8.9 / §8.14）：重排与面板内删除共用，值已是全局下标；
+           重排不做条数守卫（条数恒不变），删除的守卫在主列表那一支。主列表光标不动。 */
+        if (playlistChanged && mPendingPanelRow >= 0) {
+            panelMoveRow     = mPendingPanelRow;
+            mPendingPanelRow = -1;
         }
     }
 
@@ -1462,9 +1666,11 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
        删完那一帧把同一个落点交给面板，连删才删的是邻居而不是播放行（§8.9）。 */
     if (mPlaylistPopup != nullptr && mPlaylistPopup->isVisible()) {
         if (playlistChanged) {
+            /* 面板只吃**面板口径**的落点（全局下标，列表编辑命令那一帧才有值）；
+               主列表那个落点是可见行，两个坐标系不能混用。 */
             mPlaylistPopup->setTracks(viewState.playlist, viewState.playlistDurationsMs,
                                       viewState.playlistDirectories, mMusicDirectory, index,
-                                      panelMoveRow >= 0 ? panelMoveRow : editAnchorRow);
+                                      panelMoveRow);
         } else if (trackChanged) {
             mPlaylistPopup->updateCurrentIndex(index);
         }

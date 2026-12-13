@@ -17,6 +17,21 @@ border: 1px solid rgba(255,255,255,32);
 background: transparent;
 }
 
+/* 搜索框（规格 §8.15）：与列表同一档边框，聚焦时用强调色。不设 font-size 以外的
+   字体属性——qss 的字号会覆盖 setFont，而代码侧没给这一处设字体。 */
+QLineEdit#mSearchEdit {
+color: white;
+background: transparent;
+border: 1px solid rgba(255,255,255,32);
+border-radius: 2px;
+font-size: 11px;
+padding: 2px 6px;
+}
+
+QLineEdit#mSearchEdit:focus {
+border-color: #5edcf3;
+}
+
 QListWidget#mListWidget::item {
 background: transparent;
 padding: 4px 8px;

@@ -81,7 +81,7 @@ const QStringList kAnchors = {
     "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
     "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
     "btn_urlCancel",   "mLyricsView",     "mEmptyHint",         "btn_moveUp",
-    "btn_moveDown",
+    "btn_moveDown",    "mSearchEdit",
 };
 
 // UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
@@ -383,6 +383,13 @@ private slots:
     void d9_panel_move_down_moves_row_and_keeps_panel_open();
     void d10_move_buttons_disable_at_boundaries();
     void d11_confirm_state_hides_whole_action_row();
+
+    /* L 区（续）：列表过滤 / 搜索（规格 §8.15，地图 #535 / 裁决 #540 / #542）。 */
+    void l13_filter_matches_name_substring_case_insensitive();
+    void l14_filtered_click_and_next_use_global_index();
+    void l15_no_matches_uses_view_state_hint();
+    void l16_clearing_query_restores_full_list();
+    void l17_search_edit_stays_visible_and_idle_settext_is_noop();
 
     /* LIB 区：曲库入口与文件接入（规格 §8.10 / §9.7.2，地图 #374）。 */
     void lib1_add_button_enabled_and_menu_visible();
@@ -2911,6 +2918,206 @@ void AppUiTests::d11_confirm_state_hides_whole_action_row()
     QTest::qWait(10);
     QVERIFY(!confirm->isVisible());
     QVERIFY(up->isVisible() && down->isVisible() && clear->isVisible());
+}
+
+// ============ L 区（续）：列表过滤（规格 §8.15） ============
+
+void AppUiTests::l13_filter_matches_name_substring_case_insensitive()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    /* 同名不同目录两条：证明匹配键是 `name`，不是 `id`（后者在 Windows 上会折叠）。 */
+    fake.state.playlist = (QStringList() << "Alpha.flac" << "alpha song.mp3" << "Beta.wav"
+                                          << "same.flac" << "same.flac");
+    fake.state.playlistDirectories = (QStringList() << "C:/a" << "C:/a" << "C:/a" << "C:/one"
+                                                     << "C:/two");
+    fake.state.currentTrackIndex   = 0;
+    inject(w.get(), &fake);
+
+    QLineEdit *search  = w->findChild<QLineEdit *>("mSearchEdit");
+    QListWidget *list  = w->findChild<QListWidget *>("mListWidget");
+    QVERIFY(search != nullptr);
+    QCOMPARE(list->count(), 5);
+
+    search->setText(QStringLiteral("alp"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(list->item(0)->text(), QString("Alpha.flac"));
+    QCOMPARE(list->item(1)->text(), QString("alpha song.mp3"));
+
+    /* 大小写混写命中一致（同一集合，顺序仍按全量序）。 */
+    search->setText(QStringLiteral("ALP"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(list->item(0)->text(), QString("Alpha.flac"));
+    QCOMPARE(list->item(1)->text(), QString("alpha song.mp3"));
+
+    /* 同名不同路径的两条同进同出。 */
+    search->setText(QStringLiteral("same"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(list->item(0)->text(), QString("same.flac"));
+    QCOMPARE(list->item(1)->text(), QString("same.flac"));
+}
+
+void AppUiTests::l14_filtered_click_and_next_use_global_index()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    /* 命中集 = 全局 0 / 1 / 3；全局 2（"three"）与 4（"five"）被过滤掉。 */
+    fake.state.playlist          = (QStringList() << "one" << "two" << "three" << "four" << "five");
+    fake.state.currentTrackIndex = 0;
+    fake.state.playbackMode      = static_cast<int>(soundbridge::PlaybackMode::Sequential);
+    inject(w.get(), &fake);
+
+    QLineEdit *search = w->findChild<QLineEdit *>("mSearchEdit");
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    search->setText(QStringLiteral("o"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 3);
+
+    /* 点第 3 行（"four"）⇒ 命令口拿到的是**全局** 3，不是行号 2。 */
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      list->visualItemRect(list->item(2)).center());
+    QCOMPARE(fake.countOf("selectTrack"), 1);
+    QCOMPARE(fake.lastArgOf("selectTrack"), QString("3"));
+
+    /* SDK 自动推进（渲染帧）不得被改写成命中集内跳转：零新命令。 */
+    fake.state.currentTrackIndex = 1;
+    inject(w.get(), &fake);
+    QCOMPARE(fake.countOf("selectTrack"), 1);
+
+    /* 显式「下一首」在命中集内推进：1 → 3。 */
+    QTest::mouseClick(btnOf(w.get(), "btn_next"), Qt::LeftButton);
+    QCOMPARE(fake.countOf("selectTrack"), 2);
+    QCOMPARE(fake.lastArgOf("selectTrack"), QString("3"));
+
+    /* 命中集末尾（全局 3，行 2）+ Sequential ⇒ 停在末尾，零新命令（不绕回）。 */
+    fake.state.currentTrackIndex = 3;
+    inject(w.get(), &fake);
+    QTest::mouseClick(btnOf(w.get(), "btn_next"), Qt::LeftButton);
+    QCOMPARE(fake.countOf("selectTrack"), 2);
+    QCOMPARE(fake.countOf("nextTrack"), 0);
+
+    /* 过滤态删除同样先过映射（§8.9 / §8.15 五处之一）：删的是全局 3，不是行 0。 */
+    search->setText(QStringLiteral("four"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 1);
+    list->setCurrentRow(0);
+    list->setFocus(Qt::OtherFocusReason);
+    QTest::qWait(10);
+    QTest::keyClick(list, Qt::Key_Delete);
+    QCOMPARE(fake.countOf("removeTrack"), 1);
+    QCOMPARE(fake.lastArgOf("removeTrack"), QString("3"));
+}
+
+void AppUiTests::l15_no_matches_uses_view_state_hint()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist          = (QStringList() << "A" << "B");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+
+    QLineEdit *search = w->findChild<QLineEdit *>("mSearchEdit");
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QLabel *hint      = w->findChild<QLabel *>("mEmptyHint");
+
+    search->setText(QStringLiteral("zzz"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 0);
+    QVERIFY(hint->isVisible());
+    QCOMPARE(hint->text(), QString("NO MATCHES"));
+    QCOMPARE(fake.countOf("selectTrack"), 0);
+    QCOMPARE(fake.countOf("removeTrack"), 0);
+
+    /* 全量为空 + 任意查询 ⇒ 仍是配置档，不得写成 NO MATCHES（假陈述）。 */
+    fake.state.playlist.clear();
+    fake.state.currentTrackIndex = -1;
+    inject(w.get(), &fake);
+    QTest::qWait(10);
+    QVERIFY(hint->text() != QString("NO MATCHES"));
+}
+
+void AppUiTests::l16_clearing_query_restores_full_list()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist          = (QStringList() << "one" << "two" << "three");
+    fake.state.currentTrackIndex = 1;
+    inject(w.get(), &fake);
+
+    QLineEdit *search = w->findChild<QLineEdit *>("mSearchEdit");
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QLabel *hint      = w->findChild<QLabel *>("mEmptyHint");
+
+    search->setText(QStringLiteral("two"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 1);
+    QCOMPARE(list->currentRow(), 0);
+
+    search->setText(QString());
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 3);
+    /* 任何重建后按 currentTrackIndex 恢复并居中（§3.4 注）。 */
+    QCOMPARE(list->currentRow(), 1);
+    QVERIFY(list->item(1)->isSelected());
+    QVERIFY(!hint->isVisible());
+}
+
+void AppUiTests::l17_search_edit_stays_visible_and_idle_settext_is_noop()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist          = (QStringList() << "one" << "two");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+
+    QLineEdit *search = w->findChild<QLineEdit *>("mSearchEdit");
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+
+    /* 恒可见、在列表之上（几何门槛只有这一条 + UI-V2 的整窗不裁切）。 */
+    QVERIFY(search->isVisible());
+    const QPoint searchBottom = search->mapTo(w.get(), QPoint(0, search->height()));
+    const QPoint listTop      = list->mapTo(w.get(), QPoint(0, 0));
+    QVERIFY2(searchBottom.y() <= listTop.y(), "search box must sit above the list");
+
+    /* 空文本上再 setText("") 不发信号 ⇒ 不重建（item 指针不变）。 */
+    QListWidgetItem *before = list->item(0);
+    search->setText(QString());
+    QTest::qWait(10);
+    QCOMPARE(list->item(0), before);
+
+    /* Esc 清空查询并恢复全量；清空后同一指针断言。 */
+    search->setText(QStringLiteral("two"));
+    QTest::qWait(10);
+    QCOMPARE(list->count(), 1);
+    search->setFocus(Qt::OtherFocusReason);
+    QTest::qWait(10);
+    QTest::keyClick(search, Qt::Key_Escape);
+    QTest::qWait(10);
+    QCOMPARE(search->text(), QString());
+    QCOMPARE(list->count(), 2);
 }
 
 // ============ LIB 区（曲库入口与文件接入，规格 §8.10） ============

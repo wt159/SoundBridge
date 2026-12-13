@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QPushButton>
@@ -92,13 +93,21 @@ private:
        `mPendingSelectCount` 是删除后的预期条数，只有「恰好少一条」的重建才消费锚点。 */
     int mPendingSelectRow   = -1;
     int mPendingSelectCount = -1;
-    /* 重排落点（§8.14）：只用一次、**不设条数守卫**——重排条数不变，删除那套
-       「恰好少一条」的守卫在这里恒真，会把任何同条数的帧都当落点帧。
-       只喂面板，主列表光标不得跟着跳。 */
-    int mPendingMoveRow = -1;
+    /* 面板落点（§8.9 / §8.14，**全局下标**）：重排与面板内删除共用。只用一次、
+       对重排**不设条数守卫**（重排条数不变，「恰好少一条」的守卫在那里恒真）。
+       只喂面板——面板 row 恒等于全局下标，主列表光标不跟着跳。 */
+    int mPendingPanelRow = -1;
 
     /* Music list. */
     QListWidget *mListWidget;
+    /* 搜索框（§8.15）：左栏 `mNowPlayingTitle` 与列表之间，恒可见、恒可用。
+       与排序按钮同一行（§8.16），行内不起容器控件。 */
+    QLineEdit *mSearchEdit = nullptr;
+    /* 过滤态的**唯一**行号映射（§3.8.1）：`mVisibleGlobals[row] = globalIndex`，
+       `mGlobalRows[globalIndex] = row`（不命中为 -1）。两者同批由 `rebuildRows` 写入，
+       禁止任何调用点自算。 */
+    QVector<int> mVisibleGlobals;
+    QVector<int> mGlobalRows;
 
     /* 空列表的状态标识（§8.13）：叠在 `mListWidget->viewport()` 中央的一行短句。
        档位快照 `mEmptyHintTier`：-1 = 尚未定档、0 = 沉默、1 = 未配置根、2 = 目录不可用。
@@ -192,6 +201,24 @@ protected:
     /* 空列表状态标识的定档与呈现（§8.13）：只读 `mMusicDirectory` + `mRootState`，
        并在列表帧与档位刷新处调用；不在位置帧调用。 */
     void updateEmptyHint();
+
+    /* 列表过滤（§8.15 / §3.8）：查询只做**视图投影**，绝不改写 SDK 顺序，也不留副本。
+       - `computeVisibleGlobals`：按 `name` 子串、大小写不敏感匹配；空/纯空白查询 = 全量。
+       - `rebuildRows`：唯一重建入口，写 `mVisibleGlobals` / `mGlobalRows` 与两处快照。
+       - `rowToGlobal` / `globalToRow`：全仓**唯一**一对映射，非法参数返回 -1。
+       - `applyFilter`：键入 / 清空 / 重建后重投都走它。 */
+    QVector<int> computeVisibleGlobals(const QStringList &playlist, const QString &query) const;
+    void rebuildRows(const PlayerViewState &viewState);
+    int rowToGlobal(int row) const;
+    int globalToRow(int global) const;
+    bool isFilterActive() const;
+    void applyFilter();
+    /* 播放标记与选中只在**命中集**上写（§3.2 / §3.8.1）：`globalToRow` 返回 -1 时
+       整列不写、也不动 currentRow（当前曲目不在命中集）。 */
+    void applyPlayingAndSelection(int index, const QString &title, bool center);
+    /* 过滤态的显式切歌（§3.8.3）：在命中集内推进一步。返回 true = 已处理
+       （含「边界处零命令」），false = 未过滤，调用方走 SDK 的整序推进。 */
+    bool stepWithinHits(int delta);
     /* 清空 + 重扫的链式第一步（§8.10）：列表非空时等空帧，空列表直接扫。 */
     void restartLibraryScan(const QString &root);
     /* 曲库根三级解析（§8.10）：注入 > `library/music_root` > 默认探测。 */
@@ -256,6 +283,10 @@ private slots:
 
     /* List item clicked. */
     void listItemClicked(QListWidgetItem *);
+
+    /* 搜索框文本变化（§8.15）：必须接 `textChanged`——`setText` 只发它，
+       而 `Esc` 清空与判据驱动都走 `setText`。 */
+    void searchTextChanged(const QString &text);
 
     /* Duration slider released. */
     void durationSliderReleased();
