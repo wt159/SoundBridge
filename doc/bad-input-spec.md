@@ -707,3 +707,11 @@ else:                             next = offset + declared
 **55 用例 / 398 断言**（`7e85f5f13` 新增 2 条断言，四段 201+36+57+104，见 #22 / #118 的
 时点更正 comment）。本注记只登记时点口径：**55 用例基线、所有既有数值与判定结论一字不动**；
 裁定与逐处落点见 #167 resolution，事实真源见 #165 resolution。
+
+## 时点注记（2026-12-13，收口后审计 [#533](https://github.com/wt159/SoundBridge/issues/533)）
+
+接着上一节注记往下记：`71a1bf037`（2026-11-22，播放列表编辑契约）在 `BadInput Rejection` 的
+`auto skip skips tracks that already failed in this session` 新增 `REQUIRE(uid0 != 0)` /
+`REQUIRE(uid2 != 0)` 两条断言，四段实跑变为 **55 用例 / 400 断言**（203+36+57+104，2026-12-13 复测）。
+本文所有「396 断言」与 2026-11-15 注记里的「398 断言」均为时点值，**用例数 55、判据数值与全部结论一字不动**；
+逐处落点见 #533 resolution。

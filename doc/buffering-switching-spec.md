@@ -386,3 +386,15 @@ P2 落地前必须完成 P1 的可观测性，否则无法判断软取消是否�
 - **prev/next 预解下一首**：把跨曲目预缓冲整块拉回来，内存与所有权复杂度不抵收益。
 - **`positionMs` 听感补偿**：改公开契约与全部位置判据。
 - **为欠流设数值门禁**：CI 的消费者不按实时墙钟节流，真实欠流不稳定；按 #104 只记录。
+
+## 时点注记（2026-12-13，收口后审计 [#533](https://github.com/wt159/SoundBridge/issues/533)）
+
+1. **坏输入断言数 398 → 400**：`71a1bf037`（2026-11-22，播放列表编辑契约）在 `BadInput Rejection` 的
+   `auto skip skips tracks that already failed in this session` 新增 `REQUIRE(uid0 != 0)` /
+   `REQUIRE(uid2 != 0)` 两条断言（同一提交把 `isTrackFailed` 改成按 uid 查）。四段实跑
+   **203+36+57+104 = 400**，用例数仍 55、`ctest` 仍拆四个目标（2026-12-13 复测）。
+2. **`sdk_*` ctest 目标 14 → 15**：第 15 个是 `sdk_app_ui_tests`（#257 的一次性显式例外，见
+   `sdk/test/AGENTS.md`）；`ctest -N` 现列 15 个，全部以 `sdk_` 开头。
+
+以上均为时点计数口径的接续，**判据数值、阈值、`TIMEOUT`、快 / 全量集划分、用例数与全部结论一字不动**；
+原行保留不改。逐处落点见 #533 resolution。
