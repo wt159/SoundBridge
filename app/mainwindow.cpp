@@ -1668,6 +1668,14 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     /* 排序按钮可用态在既有渲染帧里重算，不新开重算点（§8.16）：单条 / 空列表都禁用
        ——单条排序是恒等排列，SDK 会静默丢弃。 */
     if (mSortButton != nullptr) {
+        /* 列表被整体替换后顺序主张作废（§8.16 注 / #548）：空帧到达即把指示写回
+           `SORT`。§8.10 的换根 / 重扫链必经空帧（「等空帧再扫」是既有机制），逐条
+           删到空同样经过 —— 复位点因此不需要新钩子。此时列表若重新填满，顺序**就是**
+           扫描序，保持 `SORT ASC` / `SORT DESC` 才是假陈述。 */
+        if (viewState.playlist.isEmpty() && mSortState != SortState::None) {
+            mSortState = SortState::None;
+            updateSortButton();
+        }
         mSortButton->setEnabled(viewState.playlist.size() >= 2);
     }
 

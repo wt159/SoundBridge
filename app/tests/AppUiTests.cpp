@@ -396,6 +396,8 @@ private slots:
     void l18_sort_ascending_orders_once_and_rebuilds_rows();
     void l19_sort_toggle_descending_keeps_tie_order();
     void l20_sort_button_disabled_below_two_tracks();
+    /* L 区（续）：排序指示在列表被整体替换后复位（规格 §8.16 注，缺陷票 #548）。 */
+    void l21_sort_indicator_resets_when_list_is_replaced();
 
     /* LIB 区：曲库入口与文件接入（规格 §8.10 / §9.7.2，地图 #374）。 */
     void lib1_add_button_enabled_and_menu_visible();
@@ -3330,6 +3332,53 @@ void AppUiTests::l20_sort_button_disabled_below_two_tracks()
     sort->click();
     QCOMPARE(fake.countOf("setPlaylistOrder"), 1);
     QCOMPARE(fake.lastArgOf("setPlaylistOrder"), QString("1,0"));
+}
+
+/* UI-L21：列表被整体替换（换根 / 重扫 / 删到空）后，`SORT` 指示必须复位。
+   §8.16 否定第四态的论证前提是「扫描序在会话内已不可恢复」——换根与重扫造出的是一个
+   **新列表实例**，它的顺序恰好就是扫描序；此时保持 `SORT ASC` 才是假陈述（#548）。 */
+void AppUiTests::l21_sort_indicator_resets_when_list_is_replaced()
+{
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+
+    fake.state.playlist = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+
+    QPushButton *sort = btnOf(w.get(), "btn_sort");
+    QVERIFY(sort != nullptr);
+    QCOMPARE(sort->text(), QString("SORT"));
+
+    sort->click();
+    QCOMPARE(sort->text(), QString("SORT ASC"));
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 1);
+
+    /* 清空帧（§8.10 的换根 / 重扫链必经点；逐条删到空同样经过）：
+       指示写回 `SORT`，按钮同时因空列表禁用。 */
+    fake.state.playlist.clear();
+    fake.state.playlistDirectories.clear();
+    fake.state.currentTrackIndex = -1;
+    inject(w.get(), &fake);
+    QCOMPARE(sort->text(), QString("SORT"));
+    QVERIFY(!sort->isEnabled());
+
+    /* 新列表（扫描序，故意与上一次排序结果不同）：指示仍是 `SORT`——
+       此时它就是扫描序，保持 `SORT ASC` 会是假陈述。 */
+    fake.state.playlist = (QStringList() << "C.mp3" << "b.flac" << "A.flac" << "a.flac");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+    QCOMPARE(sort->text(), QString("SORT"));
+    QVERIFY(sort->isEnabled());
+    /* 复位到 `None` ⇒ 下一次点击回到升序，而不是接着上一次的降序。 */
+    sort->click();
+    QCOMPARE(sort->text(), QString("SORT ASC"));
+    QCOMPARE(fake.countOf("setPlaylistOrder"), 2);
+    /* 新列表上的升序：A / a 同键按入列序 2 → 3，`b` 次之，`C` 收尾。 */
+    QCOMPARE(fake.lastArgOf("setPlaylistOrder"), QString("2,3,1,0"));
 }
 
 // ============ LIB 区（曲库入口与文件接入，规格 §8.10） ============
