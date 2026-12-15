@@ -599,6 +599,8 @@ else:                             next = offset + declared
 
 语言沿用 app 现状（英文 subtitle），不新起一套 i18n。具体措辞归 app 层，本规格只规定「必须分档、必须不同」。
 
+**注（2026-12-14，地图 [#549](https://github.com/wt159/SoundBridge/issues/549) / 裁决 [#551](https://github.com/wt159/SoundBridge/issues/551)）**：上段「现状 `app/playercontroller.cpp:171` 只有 `"SKIPPING ERROR"` / `"PLAYBACK ERROR"` 两个串」是**时点陈述**，今日已不成立（app 已为 13 行 / 10 串的穷尽表）；原文不动。现行口径见 `doc/app-ui-spec.md` §5.2 的 2026-12-14 注与 `doc/error-and-instrumentation-spec.md` §3.3。
+
 ## 9. 不可检测清单
 
 这一节是**结论**，不是待办。每一条都锁在反向用例里（用例断言「确实检不出」），防止将来有人加假信号让它们「变绿」。

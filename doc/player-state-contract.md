@@ -332,7 +332,26 @@ void setPlaylistOrder(const std::vector<int> &order); // 必须是「现有下�
 
 **有码但不承诺上报**：`PlaylistEmpty`、`ResampleInitFailed`、`ResampleFailed` 在 `sdk/ErrorCode.cpp` 有查表项，#76 实测生产链**零上报点**（resample 初始化失败实际报 `DecodeInitFailed`，`AudioStreamDecoder.cpp:163,792`）。本规格把它们明确标为「内部查表项，调用方不得等待其回调」，**不新增上报点、不删码**（错误码体系界外）。
 
+> **注记（2026-12-14，地图 [#549](https://github.com/wt159/SoundBridge/issues/549) / 裁决 [#552](https://github.com/wt159/SoundBridge/issues/552)）——「有码但不承诺上报」的定义与再开条件。** 上段既有行一字未改，本注只补定义、更正指针、登记再开条件。
+>
+> 1. **定义**：「**有码但不承诺上报**」= 在 `sdk/ErrorCode.cpp` 有查表项、值集合冻结期内保留、生产链**零上报点**的码。它不是两种东西：① **不是「将来会报」的能力承诺**（无时间表，唯一通道是本注第 3 点）；② **不是「仅供诊断输出」的码**（今天连诊断输出也没有，`detail` 只在 `DecodeInitFailed` 的 detail 里留痕）。`doc/observability-contract.md` §3 写作「有码不承诺上报」指同一事，不另立术语、不视为第二真源。
+> 2. **行号更正**：上段所记 `AudioStreamDecoder.cpp:163,792` 是时点笔误；两处重采样初始化失败实际在 **`:184`** 与 **`:911`**（`setError(DecodeInitFailed, "resample init failed")`）。`163` 是 `shouldTrustExtractorPcmFormat` 段、`792` 是 live reconnect 段。**上段原文一字不动，判定以本注为准**——与本节 2026-11-22 行号注记同一手法。
+> 3. **再开条件（把测试注释升为条文）**：给清单内任一号新增上报点属**契约变更**，必须同批：① 重审其 `action`（`ResampleInitFailed` / `ResampleFailed` 现为 `SkipTrack`，一旦上报即自动跳轨；`PlaylistEmpty` 为 `None`）；② 补判据；③ 在本段追加更正。不得以「`test_error.cpp` 注释里早写了」为由直接加调用点。
+> 4. **上表 `Resample*` 的读法（同节内的表面冲突）**：§6.2 表「解码汇总」行的错误码列写有 `Resample*`，与下文「这两个 Resample 码零上报」表面矛盾。正确读法：该行指**重采样失败会被汇总上报为 `DecodeInitFailed`**（`AudioStreamDecoder.cpp:184` / `:911`，detail `"resample init failed"`），**不是**指 `ResampleInitFailed` / `ResampleFailed` 两个枚举值。**表行原文一字不动**，按本注读。
+> 5. **机械守卫**：`scripts/audit_invariants.py` 的 `audit_unreported_codes()`——从本段「**有码但不承诺上报**：」解析清单（脚本不写字面表）；断言每码在 `sdk/` 非 `test/`、非 `ErrorCode.{hpp,cpp}` 中只允许出现在 `sdk/include/soundbridge/error.h` 枚举行与 `sdk/error_impl.cpp` 的 `static_assert` 行（编译期对齐，不是上报点）；新增引用 ⇒ 红。
+
+
 `traceId`：一次播放会话一个 id，`play`（Stopped 时）/ `next` / `previous` / `setCurrentTrack` 刷新（`MusicPlayer.cpp:745-761`）；随 `onError` 透传。`detail` 与 `path` 在批量汇总时可为空；`trackIndex` 在批量汇总时为 `-1`，单曲错误时为具体索引。
+
+> **注记（2026-12-14，地图 [#549](https://github.com/wt159/SoundBridge/issues/549) / 裁决 [#553](https://github.com/wt159/SoundBridge/issues/553)）——`traceId` 口径补全。** 上段既有行一字未改，本注记只补定义、更正指针、记录代价。
+>
+> 1. **术语**：上段「一次播放会话」指**两个刷新点之间的一段播放**，不是「一次连续收听」。`stop` 不刷新（停止后 trace 仍是上一段的）；下一次 `play`（Stopped 起步）才开启新段。
+> 2. **刷新点仍是四个**：`play`（Stopped 时）、`next`、`previous`、`setCurrentTrack`。**切歌被拒绝时同样刷新**（`beginSegmentSwitch` 先于导航结果执行，`MusicPlayer.cpp:806-810`）——即「trace 变了」只说明「发出了切歌命令」，不说明「确实换了曲目」。
+> 3. **代价**：一次连续收听跨多个 traceId，不能按整次听歌聚合；聚合单位是段。
+> 4. **指标标签归属分两类**：`switch_open_ms` / `switch_open_pending_total` / `track_switch_ms` 携带**本次切歌开启的新 trace**；`open_file_ms` / `datasource_open_*` 携带**记录时刻的环境 trace**，与该曲是否被播放无关（`MusicPlayList.cpp:1044-1046`、`:1573-1575`、`:1633-1634`、`:1668-1669`、`:829`/`:846`）。两类不得混作同一会话聚合。
+> 5. **公开面承诺**：`onError` 的 `traceId` 非空、与其日志行一致、同段内不变（`player.h:44-47`；app 侧 `Trace:` 行见 `app-ui-spec.md:561`）。**不承诺**格式、跨进程/跨机器唯一；不是请求 ID；不新增 getter。
+> 6. **行号更正**（以上段指针为准，不当作导航）：`traceId` 刷新 `bumpTraceId` 现行 `MusicPlayer.cpp:1404-1409`（上段写 `:745-761`，`:331` 注记写 `:1244-1249`，均已漂移）；构造兜底 `:218-219`；三码上报现行 `:498`/`:519`/`:534`（`:331` 注记写 `:474`/`:495`/`:510`）。机械守卫：`scripts/audit_invariants.py` 的 `audit_trace_guard()`（`beginSegmentSwitch` 体内有 `bumpTraceId(`、`bumpTraceId` 体内有 `setTraceId(`、`Impl` 构造体内有 `m_traceId = newTraceId()`）+ `sdk_interaction_tests` 的空列表两次 `play()` 行为用例。
+
 
 ### 6.3 自动跳轨口径
 

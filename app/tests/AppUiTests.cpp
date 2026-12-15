@@ -85,8 +85,8 @@ const QStringList kAnchors = {
     "btn_moveDown",    "mSearchEdit",      "btn_sort",
 };
 
-// UI-E6 表驱动：六个文件级原因文案，与 PlayerController::errorReasonText 逐字一致
-// （app/playercontroller.cpp，措辞归 app 层、禁止共用）。
+// UI-E6 表驱动：十三个非 Ok 码的文案（9 条可达专属 + 4 条零上报共用 PLAYBACK ERROR），
+// 与 PlayerController::errorReasonText 逐字一致（app/playercontroller.cpp，措辞归 app 层）。
 const QMap<int, QString> kReasonTexts = {
     {static_cast<int>(soundbridge::ErrorCode::ExtractorUnsupported), "FORMAT NOT SUPPORTED"},
     {static_cast<int>(soundbridge::ErrorCode::ExtractorInitFailed), "FILE IS DAMAGED - CANNOT PLAY"},
@@ -94,6 +94,13 @@ const QMap<int, QString> kReasonTexts = {
     {static_cast<int>(soundbridge::ErrorCode::DecodeInitFailed), "FILE CANNOT BE DECODED"},
     {static_cast<int>(soundbridge::ErrorCode::DataCorrupted), "FILE IS CORRUPTED"},
     {static_cast<int>(soundbridge::ErrorCode::DataTruncated), "FILE MAY BE INCOMPLETE"},
+    {static_cast<int>(soundbridge::ErrorCode::PlayerNoCurrent), "NO TRACK SELECTED"},
+    {static_cast<int>(soundbridge::ErrorCode::AudioDeviceOpenFailed), "AUDIO DEVICE CANNOT BE OPENED"},
+    {static_cast<int>(soundbridge::ErrorCode::AudioDeviceStartFailed), "AUDIO DEVICE CANNOT BE STARTED"},
+    {static_cast<int>(soundbridge::ErrorCode::ResampleInitFailed), "PLAYBACK ERROR"},
+    {static_cast<int>(soundbridge::ErrorCode::ResampleFailed), "PLAYBACK ERROR"},
+    {static_cast<int>(soundbridge::ErrorCode::PlaylistEmpty), "PLAYBACK ERROR"},
+    {static_cast<int>(soundbridge::ErrorCode::Unknown), "PLAYBACK ERROR"},
 };
 
 // 四个不可恢复错误码（ErrorInfo.recoverable == false，UI-E4）。
@@ -332,7 +339,7 @@ private slots:
     void e3_recoverable_error_carries_position();
     void e4_unrecoverable_codes_never_carry_position();
     void e5_batch_summary_is_uppercase_detail_only();
-    void e6_six_reason_texts_are_distinct_and_exact();
+    void e6_reason_texts_are_distinct_and_exact();
     void e7_error_subtitle_restored_after_next_track();
 
     // ---- P 区（持久化，5 条；UI-P4 永久人工）----
@@ -1491,6 +1498,13 @@ void AppUiTests::e3_recoverable_error_carries_position()
         soundbridge::ErrorCode::DataTruncated, true, 3000, 0, QString(), QString());
     QCOMPARE(subtitle, QString("FILE MAY BE INCOMPLETE AT 00:03 - SKIPPED"));
 
+    // 规则 1 的合取项 action != None（§5.2 2026-12-14 注）：PlayerNoCurrent 的
+    // recoverable 为 true 但 action 为 None，即使用户位置残留也不得拼位置。
+    const QString noPosition = PlayerController::composeErrorSubtitle(
+        soundbridge::ErrorCode::PlayerNoCurrent, false, 5000, 0, QString(), QString());
+    QCOMPARE(noPosition, QString("NO TRACK SELECTED"));
+    QVERIFY2(!noPosition.contains(" AT "), qPrintable(noPosition));
+
     fake.state.subtitle = subtitle;
     inject(w.get(), &fake);
     QVERIFY(w->findChild<QLabel *>("mNowPlayingSubtitle")->text().contains(" AT 00:03"));
@@ -1523,7 +1537,7 @@ void AppUiTests::e5_batch_summary_is_uppercase_detail_only()
              QString("3 FILES CANNOT BE PLAYED"));
 }
 
-void AppUiTests::e6_six_reason_texts_are_distinct_and_exact()
+void AppUiTests::e6_reason_texts_are_distinct_and_exact()
 {
     QSet<QString> distinct;
     QMapIterator<int, QString> it(kReasonTexts);
@@ -1534,7 +1548,20 @@ void AppUiTests::e6_six_reason_texts_are_distinct_and_exact()
         QCOMPARE(actual, it.value());
         distinct.insert(actual);
     }
-    QCOMPARE(distinct.size(), 6);
+    QCOMPARE(distinct.size(), 10);
+
+    // 4 个零上报枚举值共用 PLAYBACK ERROR，且与 9 条可达文案两两不同。
+    QCOMPARE(PlayerController::errorReasonText(soundbridge::ErrorCode::ResampleInitFailed),
+             QString("PLAYBACK ERROR"));
+    QCOMPARE(PlayerController::errorReasonText(soundbridge::ErrorCode::ResampleFailed),
+             QString("PLAYBACK ERROR"));
+    QCOMPARE(PlayerController::errorReasonText(soundbridge::ErrorCode::PlaylistEmpty),
+             QString("PLAYBACK ERROR"));
+    QCOMPARE(PlayerController::errorReasonText(soundbridge::ErrorCode::Unknown),
+             QString("PLAYBACK ERROR"));
+    QVERIFY(!distinct.contains(QString()));
+    // Ok 不是错误：不产出文案（规格注记登记的例外）。
+    QCOMPARE(PlayerController::errorReasonText(soundbridge::ErrorCode::Ok), QString());
 }
 
 void AppUiTests::e7_error_subtitle_restored_after_next_track()

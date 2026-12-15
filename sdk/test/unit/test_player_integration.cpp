@@ -208,6 +208,37 @@ TEST_SUITE("MusicPlayer Error Handling")
         CHECK(listener.error_count > 0);
     }
 
+    // #553：traceId 的段语义（§6.2 注记）——每次从 Stopped 起步的 play 都开启新段。
+    // 空列表 play() 直接在 _play() 的 cur==nullptr 分支上报并 return，
+    // 状态停在 Stopped，不需要 stop()、不碰音频设备。变异（删 MusicPlayer.cpp 的
+    // bumpTraceId("play")）⇒ 两值相等，本用例红；构造兜底由 audit_trace_guard 守卫。
+    TEST_CASE("play without track rotates trace id on each play from stopped")
+    {
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+
+        player.play();
+        REQUIRE(waitFor([&listener]() { return listener.error_count.load() >= 1; }, 3000));
+        std::string traceA;
+        {
+            std::lock_guard<std::mutex> lock(listener.mutex);
+            traceA = listener.last_trace_id;
+        }
+
+        player.play();
+        REQUIRE(waitFor([&listener]() { return listener.error_count.load() >= 2; }, 3000));
+        std::string traceB;
+        {
+            std::lock_guard<std::mutex> lock(listener.mutex);
+            traceB = listener.last_trace_id;
+        }
+
+        CHECK(!traceA.empty());
+        CHECK(!traceB.empty());
+        CHECK(traceA != traceB);
+    }
+
     // #87 / T02：错误不进状态面（规格 §2 / §3）。无曲目时 play() 只发 onError，
     // 不产生任何 onStateChanged。注意这条走 _play() 的 cur==nullptr 分支，不经过
     // onMusicPlayListError；C1 的 error→state 顺序由生产链改动与 code-review 锁定，
