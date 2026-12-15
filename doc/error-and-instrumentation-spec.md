@@ -171,7 +171,7 @@ python scripts/metrics_report.py [paths...] [--by name|traceId] [--json] [--all-
 |---|---|---|
 | #551 | 错误文案（case 集合 / 无 `default:` / 无 `GetErrorInfo`） | 3 |
 | #552 | 有码但不承诺上报三码的引用白名单 | 1 |
-| #553 | `beginSegmentSwitch` 调 `bumpTraceId(` / `bumpTraceId` 调 `setTraceId(` | 2 |
+| #553 | `beginSegmentSwitch` 调 `bumpTraceId(` / `bumpTraceId` 调 `setTraceId(` / `Impl` 构造体内有 `m_traceId = newTraceId()` | 3 |
 | #556 | 公开与内部枚举 `(name,value)` 相等 / `GetErrorInfo` case 集合 / 兄弟枚举成员集合 | 3 |
 | #554 | 指标名集合 / type 一致 / `LogMetric` 键序 | 3 |
 

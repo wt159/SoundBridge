@@ -208,10 +208,10 @@ TEST_SUITE("MusicPlayer Error Handling")
         CHECK(listener.error_count > 0);
     }
 
-    // #553：traceId 的段语义（§6.2 注记）——构造兜底非空，且每次从 Stopped 起步的
-    // play 都刷新。空列表 play() 直接在 _play() 的 cur==nullptr 分支上报并 return，
-    // 状态停在 Stopped，不需要 stop()、不碰音频设备。两条变异各红一次：删
-    // MusicPlayer.cpp 的 bumpTraceId("play") ⇒ 两值相等；删构造兜底 ⇒ 首值空串。
+    // #553：traceId 的段语义（§6.2 注记）——每次从 Stopped 起步的 play 都开启新段。
+    // 空列表 play() 直接在 _play() 的 cur==nullptr 分支上报并 return，
+    // 状态停在 Stopped，不需要 stop()、不碰音频设备。变异（删 MusicPlayer.cpp 的
+    // bumpTraceId("play")）⇒ 两值相等，本用例红；构造兜底由 audit_trace_guard 守卫。
     TEST_CASE("play without track rotates trace id on each play from stopped")
     {
         MockMusicPlayerListener listener;

@@ -350,7 +350,7 @@ void setPlaylistOrder(const std::vector<int> &order); // 必须是「现有下�
 > 3. **代价**：一次连续收听跨多个 traceId，不能按整次听歌聚合；聚合单位是段。
 > 4. **指标标签归属分两类**：`switch_open_ms` / `switch_open_pending_total` / `track_switch_ms` 携带**本次切歌开启的新 trace**；`open_file_ms` / `datasource_open_*` 携带**记录时刻的环境 trace**，与该曲是否被播放无关（`MusicPlayList.cpp:1044-1046`、`:1573-1575`、`:1633-1634`、`:1668-1669`、`:829`/`:846`）。两类不得混作同一会话聚合。
 > 5. **公开面承诺**：`onError` 的 `traceId` 非空、与其日志行一致、同段内不变（`player.h:44-47`；app 侧 `Trace:` 行见 `app-ui-spec.md:561`）。**不承诺**格式、跨进程/跨机器唯一；不是请求 ID；不新增 getter。
-> 6. **行号更正**（以上段指针为准，不当作导航）：`traceId` 刷新 `bumpTraceId` 现行 `MusicPlayer.cpp:1404-1409`（上段写 `:745-761`，`:331` 注记写 `:1244-1249`，均已漂移）；构造兜底 `:218-219`；三码上报现行 `:498`/`:519`/`:534`（`:331` 注记写 `:474`/`:495`/`:510`）。机械守卫：`scripts/audit_invariants.py` 的 `audit_trace_guard()`（`beginSegmentSwitch` 体内有 `bumpTraceId(`、`bumpTraceId` 体内有 `setTraceId(`）+ `sdk_interaction_tests` 的空列表两次 `play()` 行为用例。
+> 6. **行号更正**（以上段指针为准，不当作导航）：`traceId` 刷新 `bumpTraceId` 现行 `MusicPlayer.cpp:1404-1409`（上段写 `:745-761`，`:331` 注记写 `:1244-1249`，均已漂移）；构造兜底 `:218-219`；三码上报现行 `:498`/`:519`/`:534`（`:331` 注记写 `:474`/`:495`/`:510`）。机械守卫：`scripts/audit_invariants.py` 的 `audit_trace_guard()`（`beginSegmentSwitch` 体内有 `bumpTraceId(`、`bumpTraceId` 体内有 `setTraceId(`、`Impl` 构造体内有 `m_traceId = newTraceId()`）+ `sdk_interaction_tests` 的空列表两次 `play()` 行为用例。
 
 
 ### 6.3 自动跳轨口径

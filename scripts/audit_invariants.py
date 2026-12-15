@@ -423,11 +423,12 @@ def audit_unreported_codes() -> None:
 
 
 def audit_trace_guard() -> None:
-    """#553：beginSegmentSwitch 调 bumpTraceId(；bumpTraceId 调 setTraceId(。"""
+    """#553：beginSegmentSwitch 调 bumpTraceId(；bumpTraceId 调 setTraceId(；Impl 构造初始化 traceId。"""
     mp = read(MUSIC_PLAYER_CPP)
     try:
         seg = strip_comments(function_body(mp, "void MusicPlayer::Impl::beginSegmentSwitch("))
         bump = strip_comments(function_body(mp, "void MusicPlayer::Impl::bumpTraceId("))
+        ctor = strip_comments(function_body(mp, "MusicPlayer::Impl::Impl("))
     except ValueError as exc:
         failures.append(f"  [FAIL] trace 守卫: {exc}")
         return
@@ -439,6 +440,10 @@ def audit_trace_guard() -> None:
         failures.append("  [FAIL] bumpTraceId 函数体内未调用 setTraceId(（MusicPlayList 侧沿用旧 trace）")
     else:
         ok("bumpTraceId 调 setTraceId", "是")
+    if "m_traceId = newTraceId();" not in ctor:
+        failures.append("  [FAIL] MusicPlayer::Impl 构造函数体内未生成 m_traceId = newTraceId()（首个 play 前上报的 traceId 为空）")
+    else:
+        ok("Impl 构造初始化 traceId", "是")
 
 
 def audit_error_codes() -> None:
