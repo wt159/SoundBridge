@@ -6,11 +6,16 @@ namespace {
 using listrow::formatTime;
 } // namespace
 
-// 文件级错误的原因文案：措辞归 app 层（规格 8.3 只规定「必须分档、必须不同」）。
-// 每个错误码一句，禁止共用——「可能不完整」与「已损坏」必须是两句不同的话。
+// 文件级错误的原因文案：措辞归 app 层（规格 §5.2 的 13 行 / 10 串穷尽表）。
+// 9 个可达码各一句专属文案；4 个零上报枚举值共用 PLAYBACK ERROR（依据是
+// player-state-contract.md §6.2）。switch 是 14 个标签的穷举、无 default：
+// 新增码缺少 case 会在构建日志里留 -Wswitch 警告，硬守卫是审计项
+// （scripts/audit_invariants.py 的 errorReasonText 集合比对）。
 QString PlayerController::errorReasonText(soundbridge::ErrorCode code)
 {
     switch (code) {
+    case soundbridge::ErrorCode::Ok:
+        return QString();
     case soundbridge::ErrorCode::ExtractorUnsupported:
         return "FORMAT NOT SUPPORTED";
     case soundbridge::ErrorCode::ExtractorInitFailed:
@@ -23,9 +28,20 @@ QString PlayerController::errorReasonText(soundbridge::ErrorCode code)
         return "FILE IS CORRUPTED";
     case soundbridge::ErrorCode::DataTruncated:
         return "FILE MAY BE INCOMPLETE";
-    default:
-        return QString::fromUtf8(soundbridge::GetErrorInfo(code).message).toUpper();
+    case soundbridge::ErrorCode::PlayerNoCurrent:
+        return "NO TRACK SELECTED";
+    case soundbridge::ErrorCode::AudioDeviceOpenFailed:
+        return "AUDIO DEVICE CANNOT BE OPENED";
+    case soundbridge::ErrorCode::AudioDeviceStartFailed:
+        return "AUDIO DEVICE CANNOT BE STARTED";
+    case soundbridge::ErrorCode::ResampleInitFailed:
+    case soundbridge::ErrorCode::ResampleFailed:
+    case soundbridge::ErrorCode::PlaylistEmpty:
+    case soundbridge::ErrorCode::Unknown:
+        return "PLAYBACK ERROR";
     }
+    // 手工 cast 出的未知数值（不属于任何枚举）：旧行为 UNKNOWN ERROR，现为 PLAYBACK ERROR。
+    return "PLAYBACK ERROR";
 }
 
 // 提示文案按「原因 + 位置 + 处置」拼：处置来自 ErrorInfo.action / autoSkip（ADR 0001），
@@ -48,7 +64,7 @@ QString PlayerController::composeErrorSubtitle(soundbridge::ErrorCode code, bool
 
     const soundbridge::ErrorInfo &info = soundbridge::GetErrorInfo(code);
     QString subtitle                   = errorReasonText(code);
-    if (info.recoverable && positionMs > 0) {
+    if (info.recoverable && info.action != soundbridge::ErrorAction::None && positionMs > 0) {
         subtitle += " AT " + formatTime(positionMs);
     }
     if (info.action == soundbridge::ErrorAction::SkipTrack) {

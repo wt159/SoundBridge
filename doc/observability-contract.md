@@ -349,3 +349,10 @@
 
 以上均为时点计数口径的接续，**判据数值、阈值、`TIMEOUT`、快 / 全量集划分、用例数与全部结论一字不动**；
 原行保留不改。逐处落点见 #533 resolution。
+
+
+## 时点注记（2026-12-15，地图 [#549](https://github.com/wt159/SoundBridge/issues/549) / 裁决 [#554](https://github.com/wt159/SoundBridge/issues/554)）
+
+1. **§5 表落点行号更正**：`open_file_ms` 行写 `sdk/MusicPlayList.cpp:288-290`、`track_switch_ms` 行写 `sdk/MusicPlayList.cpp:431` 是定稿时点指针；实测现行落点为 `:1044-1046` 与 `:1573-1575`。原文与原行一字不动，以本注为准。
+2. **观测出口口径**：`metric=` 行的必打点清单（6 指标）、字段集冻结、离线消费者 `scripts/metrics_report.py` 与审计项 `audit_metrics()` 见 `doc/error-and-instrumentation-spec.md` §4。该规格不重裁本规格的 L0–L3 / §3.1 措辞 / §3.2 五步 / §3.5 不设阈值 / O 链裁决；`scripts/metrics_report.py` 只在离线运行、不接 CI（O2 维持「CI 不可见」）。
+3. `docs/research/observability-facts.md` 是 2026-11-08 快照，不回填、不加注。

@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -269,6 +270,273 @@ def audit_ctest() -> None:
     ok("ctest 目标", m.group(1))
 
 
+# ---------------------------------------------------------------- 错误码 / 文案 / 观测出口（地图 #549）
+
+ERROR_HPP = ROOT / "sdk" / "ErrorCode.hpp"
+ERROR_CPP = ROOT / "sdk" / "ErrorCode.cpp"
+ERROR_PUBLIC_H = ROOT / "sdk" / "include" / "soundbridge" / "error.h"
+ERROR_IMPL = ROOT / "sdk" / "error_impl.cpp"
+CONTROLLER = ROOT / "app" / "playercontroller.cpp"
+PLAYER_CONTRACT = ROOT / "doc" / "player-state-contract.md"
+MUSIC_PLAYER_CPP = ROOT / "sdk" / "MusicPlayer.cpp"
+METRICS_CPP = ROOT / "sdk" / "Metrics.cpp"
+INSTR_SPEC = ROOT / "doc" / "error-and-instrumentation-spec.md"
+
+
+def strip_comments(text: str) -> str:
+    """去 C/C++ 注释（审计按代码 token 判定，注释里的关键词不算）。"""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def enum_block(text: str, name: str) -> str:
+    m = re.search(r"enum\s+class\s+" + re.escape(name) + r"\s*(?::[^{]+)?\{(.*?)\}\s*;", text, re.S)
+    if not m:
+        raise ValueError(f"未找到 enum class {name}")
+    return m.group(1)
+
+
+def enum_pairs(text: str, name: str) -> list:
+    body = enum_block(text, name)
+    return [
+        (m.group(1), int(m.group(2), 0))
+        for m in re.finditer(r"([A-Za-z_]\w*)\s*=\s*(0x[0-9a-fA-F]+|\d+)", body)
+    ]
+
+
+def enum_names(text: str, name: str) -> list:
+    body = enum_block(text, name)
+    out = []
+    for chunk in body.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        out.append(chunk.split("=", 1)[0].strip().split()[0])
+    return out
+
+
+def function_body(text: str, marker: str) -> str:
+    idx = text.find(marker)
+    if idx < 0:
+        raise ValueError(f"未找到 {marker}")
+    start = text.find("{", idx)
+    if start < 0:
+        raise ValueError(f"未找到 {marker} 的函数体")
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : i]
+    raise ValueError(f"{marker} 函数体未闭合")
+
+
+def audit_error_text() -> None:
+    """#551：errorReasonText 的 case 集合 == 内部枚举非 Ok 集合、无 default、不借 GetErrorInfo。"""
+    internal = enum_pairs(read(ERROR_HPP), "ErrorCode")
+    all_names = {name for name, _ in internal}
+    try:
+        body = strip_comments(
+            function_body(read(CONTROLLER), "QString PlayerController::errorReasonText(")
+        )
+    except ValueError as exc:
+        failures.append(f"  [FAIL] errorReasonText: {exc}")
+        return
+
+    cases = set(re.findall(r"case\s+soundbridge::ErrorCode::([A-Za-z_]\w*)\s*:", body))
+    if cases != all_names:
+        bad(
+            "errorReasonText case 集合 == 枚举全集合（含 Ok）",
+            sorted(all_names),
+            f"缺 {sorted(all_names - cases)}，多 {sorted(cases - all_names)}",
+        )
+    else:
+        ok("errorReasonText case 集合", len(cases))
+
+    if re.search(r"\bdefault\s*:", body):
+        failures.append("  [FAIL] errorReasonText switch 内出现 default:（新码会静默落回兜底）")
+    else:
+        ok("errorReasonText 无 default:", "是")
+
+    if "GetErrorInfo" in body:
+        failures.append(
+            "  [FAIL] errorReasonText 体内出现 GetErrorInfo（可能把内部英文术语当用户文案外显）"
+        )
+    else:
+        ok("errorReasonText 不借 GetErrorInfo（无术语泄漏）", "是")
+
+
+def audit_unreported_codes() -> None:
+    """#552：有码但不承诺上报三码只许出现在公开枚举行（+ error_impl 的 static_assert 行）。"""
+    contract = read(PLAYER_CONTRACT)
+    line = next(
+        (ln for ln in contract.split("\n") if ln.startswith("**有码但不承诺上报**：")), None
+    )
+    if line is None:
+        failures.append("  [FAIL] player-state-contract.md 找不到「**有码但不承诺上报**：」段落")
+        return
+    cut = line.find("在 `sdk/ErrorCode.cpp`")
+    if cut < 0:
+        cut = line.find("`sdk/ErrorCode.cpp`")
+    codes = re.findall(r"`([A-Za-z_]\w*)`", line[:cut] if cut > 0 else line)
+    codes = [c for c in codes if c != "ErrorCode.cpp"]
+    if not codes:
+        failures.append("  [FAIL] 有码但不承诺上报清单解析为空")
+        return
+
+    hits: list[str] = []
+    for base, dirs, files in os.walk(ROOT / "sdk"):
+        dirs[:] = [d for d in dirs if d not in ("3rdparty", "test")]
+        for fn in files:
+            if not fn.endswith((".h", ".hpp", ".cpp", ".cc", ".cxx")):
+                continue
+            if fn in ("ErrorCode.hpp", "ErrorCode.cpp"):
+                continue
+            path = Path(base) / fn
+            rel = path.relative_to(ROOT).as_posix()
+            in_static_assert = False
+            for lineno, ln in enumerate(read(path).split("\n"), 1):
+                if rel == "sdk/error_impl.cpp" and "static_assert" in ln:
+                    in_static_assert = True
+                for code in codes:
+                    if not re.search(r"\b" + re.escape(code) + r"\b", ln):
+                        continue
+                    allowed = (
+                        rel == "sdk/include/soundbridge/error.h"
+                        and re.search(r"^\s*" + re.escape(code) + r"\s*=", ln)
+                    ) or (rel == "sdk/error_impl.cpp" and in_static_assert)
+                    if not allowed:
+                        hits.append(f"{code} @ {rel}:{lineno}: {ln.strip()[:120]}")
+                if rel == "sdk/error_impl.cpp" and in_static_assert and ln.rstrip().endswith(";"):
+                    in_static_assert = False
+
+    if hits:
+        for hit in hits[:10]:
+            failures.append(f"  [FAIL] 有码但不承诺上报新增引用: {hit}")
+        failures.append(
+            "  [提示] 新增上报点须先重审 action 并追加 player-state-contract.md §6.2 注记"
+        )
+    else:
+        ok("有码但不承诺上报白名单", f"{len(codes)} 码零新增引用")
+
+
+def audit_trace_guard() -> None:
+    """#553：beginSegmentSwitch 调 bumpTraceId(；bumpTraceId 调 setTraceId(。"""
+    mp = read(MUSIC_PLAYER_CPP)
+    try:
+        seg = strip_comments(function_body(mp, "void MusicPlayer::Impl::beginSegmentSwitch("))
+        bump = strip_comments(function_body(mp, "void MusicPlayer::Impl::bumpTraceId("))
+    except ValueError as exc:
+        failures.append(f"  [FAIL] trace 守卫: {exc}")
+        return
+    if "bumpTraceId(" not in seg:
+        failures.append("  [FAIL] beginSegmentSwitch 函数体内未调用 bumpTraceId(（切歌不刷新 trace）")
+    else:
+        ok("beginSegmentSwitch 调 bumpTraceId", "是")
+    if "setTraceId(" not in bump:
+        failures.append("  [FAIL] bumpTraceId 函数体内未调用 setTraceId(（MusicPlayList 侧沿用旧 trace）")
+    else:
+        ok("bumpTraceId 调 setTraceId", "是")
+
+
+def audit_error_codes() -> None:
+    """#556：公开/内部枚举逐值对齐 + GetErrorInfo case 全集 + 兄弟枚举成员集合。"""
+    pub_pairs = enum_pairs(read(ERROR_PUBLIC_H), "ErrorCode")
+    int_pairs = enum_pairs(read(ERROR_HPP), "ErrorCode")
+    if pub_pairs != int_pairs:
+        diff = [
+            (a, b)
+            for a, b in zip(pub_pairs, int_pairs)
+            if a != b
+        ]
+        bad("公开/内部 ErrorCode (name,value) 对齐", "逐值相等", f"{len(pub_pairs)} vs {len(int_pairs)}, diff={diff[:4]}")
+    else:
+        ok("公开/内部 ErrorCode 逐值对齐", len(pub_pairs))
+
+    try:
+        get_body = strip_comments(
+            function_body(read(ERROR_CPP), "const ErrorCodeInfo &GetErrorInfo(ErrorCode code)")
+        )
+    except ValueError as exc:
+        failures.append(f"  [FAIL] GetErrorInfo: {exc}")
+        return
+    cases = set(re.findall(r"case\s+ErrorCode::([A-Za-z_]\w*)\s*:", get_body))
+    enum_set = {name for name, _ in int_pairs}
+    if cases != enum_set:
+        bad("GetErrorInfo case 集合 == 枚举名集合", sorted(enum_set), f"缺 {sorted(enum_set - cases)}，多 {sorted(cases - enum_set)}")
+    else:
+        ok("GetErrorInfo case 集合", len(cases))
+
+    for ename in ("ErrorModule", "ErrorSeverity", "ErrorAction"):
+        a = enum_names(read(ERROR_PUBLIC_H), ename)
+        b = enum_names(read(ERROR_HPP), ename)
+        if a != b:
+            bad(f"{ename} 公开/内部成员集合", a, b)
+        else:
+            ok(f"{ename} 公开/内部成员集合", len(a))
+
+
+def audit_metrics() -> None:
+    """#554：必打点清单（规格表）== 代码 Record* 首参；type 一致；LogMetric 键序。"""
+    spec_lines = read(INSTR_SPEC).split("\n")
+    hi = next((i for i, ln in enumerate(spec_lines) if ln.startswith("| 指标名 |")), None)
+    if hi is None:
+        failures.append("  [FAIL] error-and-instrumentation-spec.md 找不到「| 指标名 |」必打点清单表")
+        return
+    spec_rows: list[tuple[str, str]] = []
+    for ln in spec_lines[hi + 2 :]:
+        if not ln.startswith("|"):
+            break
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        spec_rows.append((cells[0].strip("`"), cells[1]))
+    spec_map = dict(spec_rows)
+
+    code_types: dict[str, set] = {}
+    for base, dirs, files in os.walk(ROOT / "sdk"):
+        dirs[:] = [d for d in dirs if d not in ("3rdparty", "test")]
+        for fn in files:
+            if not fn.endswith((".cpp", ".hpp", ".h")):
+                continue
+            if fn in ("Metrics.cpp", "Metrics.h"):
+                continue
+            text = read(Path(base) / fn)
+            for m in re.finditer(r'Record(Timing|Count|Gauge)\(\s*"([^"]+)"', text):
+                t = {"Timing": "timing", "Count": "count", "Gauge": "gauge"}[m.group(1)]
+                code_types.setdefault(m.group(2), set()).add(t)
+
+    if set(code_types) != set(spec_map):
+        bad("指标名集合 == 规格必打点清单", sorted(spec_map), sorted(code_types))
+    else:
+        ok("指标名集合 == 规格必打点清单", len(spec_map))
+
+    mismatched = [
+        f"{name}: 规格 {spec_map.get(name)} 代码 {sorted(types)}"
+        for name, types in sorted(code_types.items())
+        if types != {spec_map.get(name)}
+    ]
+    if mismatched:
+        for item in mismatched:
+            failures.append(f"  [FAIL] 指标 type 不一致: {item}")
+    else:
+        ok("每个指标 type 与 Record* 函数一致", "是")
+
+    try:
+        body = strip_comments(function_body(read(METRICS_CPP), "void LogMetric("))
+    except ValueError as exc:
+        failures.append(f"  [FAIL] LogMetric: {exc}")
+        return
+    keys = ["metric=", "type=", "value=", "unit=", "traceId=", "index=", "file="]
+    offsets = [body.find(k) for k in keys]
+    if any(o < 0 for o in offsets) or offsets != sorted(offsets) or len(set(offsets)) != len(offsets):
+        bad("LogMetric 字段顺序", " < ".join(keys), str(dict(zip(keys, offsets))))
+    else:
+        ok("LogMetric 字段顺序", " < ".join(keys))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="终态不变量核验（只读）")
     parser.add_argument("--ctest", action="store_true", help="附加 ctest 目标数（需已配置 build/）")
@@ -280,6 +548,11 @@ def main() -> int:
     audit_abi()
     audit_app_ui_ports()
     audit_formats()
+    audit_error_text()
+    audit_unreported_codes()
+    audit_trace_guard()
+    audit_error_codes()
+    audit_metrics()
     if args.ctest:
         audit_ctest()
 

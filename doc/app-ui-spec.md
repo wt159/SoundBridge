@@ -517,6 +517,13 @@
 | `DataCorrupted` | `FILE IS CORRUPTED` |
 | `DataTruncated` | `FILE MAY BE INCOMPLETE` |
 | 其它 | `GetErrorInfo(code).message` 的全大写 |
+| `PlayerNoCurrent` | `NO TRACK SELECTED` |
+| `AudioDeviceOpenFailed` | `AUDIO DEVICE CANNOT BE OPENED` |
+| `AudioDeviceStartFailed` | `AUDIO DEVICE CANNOT BE STARTED` |
+| `ResampleInitFailed` | `PLAYBACK ERROR` |
+| `ResampleFailed` | `PLAYBACK ERROR` |
+| `PlaylistEmpty` | `PLAYBACK ERROR` |
+| `Unknown` | `PLAYBACK ERROR` |
 
 后缀规则（按顺序拼接）：
 
@@ -541,6 +548,16 @@
 1. 两条与上表六条基础文案、剔除汇总档**互斥**；不与 ` - SKIPPED` / ` AT mm:ss` 组合。
 2. 显示机制与剔除档相同：写 `mNowPlayingSubtitle`，保留到下一次显式用户命令或新错误（与上一段注记第 2 点的剔除档同款生命周期）。
 3. 两条只在**预检**出现；下发后的网络失败仍走上表 `FileOpenFailed` 基础文案（`path` 非空 ⇒ 无后缀），不复用这两条。
+
+**注（2026-12-14，地图 [#549](https://github.com/wt159/SoundBridge/issues/549) / 裁决 [#551](https://github.com/wt159/SoundBridge/issues/551)）**：基础文案表收成 13 行 / 10 个不同串。
+
+1. 上表由 6 行扩为 13 行（9 个可达码专属 + 4 个零上报枚举值共用 `PLAYBACK ERROR`），**原 6 行逐字未变**；「其它 → `GetErrorInfo(code).message` 全大写」行不再命中任何枚举值（13 个非 `Ok` 码全部有专属行），保留作历史留痕。
+2. 「每个错误码一句独立文案，禁止共用」限定到 9 个可达码；4 个零上报枚举值共用 `PLAYBACK ERROR`。其中 `PlaylistEmpty` / `ResampleInitFailed` / `ResampleFailed` 三个「有码但不承诺上报」的清单真源 = `doc/player-state-contract.md` §6.2（此处只引用不复写）；`Unknown` 是 cast 值的兜底枚举值，就地定性，不属预留码。
+3. 旧注（2026-11-30）第 1 点「按上表六条之一」按「原 6 条逐字未变的专属文案」读，不改原文、不重算。
+4. **后缀规则 1 加合取项 `action != None`**：仅 `recoverable == true && action != None && positionMs > 0` 才追加 ` AT mm:ss`。`None` 是「无需处置、与播放位置无关」那一类（`PlayerNoCurrent` / `PlaylistEmpty` / `Unknown`），否则清空列表后按播放会在位置残留时显示 ` NO TRACK SELECTED AT 00:42`。`DataTruncated`（`SkipTrack`）不受影响，`UI-E3` 原样成立并增 `PlayerNoCurrent` 负例。
+5. **内部术语的可见边界**：`ErrorInfo.message` 与 `detail` 只许出现在弹窗（§5.4）与日志，**禁止进 subtitle**。例外：规则 3 批量扫描汇总档的 `detail` 是 SDK 拼好的用户句，不在禁令内。
+6. `Ok` 不是错误：`errorReasonText(Ok)` 返回空串、不进表（零生产调用）；cast 未知数值由尾随返回得 `PLAYBACK ERROR`（旧行为 `UNKNOWN ERROR`，行为变化已登记）。
+7. `-Wswitch` 只是警告（`-Wall`、无 `-Werror`）：新增码缺 case 的硬守卫是 `scripts/audit_invariants.py` 的集合断言；口径与限度见 `doc/error-and-instrumentation-spec.md` §3。
 
 ### 5.3 保留
 
@@ -571,7 +588,7 @@
 | `UI-E3` | 播到 3 s 后触发可恢复错误 | 文案含 ` AT 00:03` | B |
 | `UI-E4` | 四个不可恢复错误码 | 文案不含 ` AT ...` | A（代码核对） |
 | `UI-E5` | 批量扫描汇总 | subtitle 只有 `N FILES CANNOT BE PLAYED` 形态 | B |
-| `UI-E6` | 六个固定文案 | 两两不同，且与 §5.2 逐字一致 | A |
+| `UI-E6` | 十三个非 `Ok` 码的固定文案 | 9 条可达文案两两不同、4 条零上报同为 `PLAYBACK ERROR` 且与 9 条两两不同（共 10 个不同串），且与 §5.2 逐字一致 | A |
 | `UI-E7` | 错误后切歌 | subtitle 恢复状态文案 | B |
 
 ## 6. 持久化与启动
@@ -1387,7 +1404,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | `UI-A3` | qrc 资源 | `app/res.qrc` 每个 `<file>` 对应文件存在 |
 | `UI-A4` | 模式循环顺序 | 读 `btn_playMode_clicked()` 的 switch，与 §4.4 一致 |
 | `UI-A5` | 键名 | 读 `restoreWindowState()` / `persistWindowState()`，与 §6.1 一致 |
-| `UI-A6` | 错误文案 | 读 `errorReason()`，六个字符串两两不同且与 §5.2 一致 |
+| `UI-A6` | 错误文案 | 读 `errorReason()`，十三个非 `Ok` 码的固定文案共 10 个不同串且与 §5.2 一致 |
 | `UI-A7` | 收藏键 | 读 `mainwindow.cpp` 的收藏分支：键名 `library/favorites`；写入侧空 id 早退不写、读取侧丢弃空串；悬挂条目保留不做启动期 GC |
 | `UI-A8` | 音量键与钳制 | 读 `restoreWindowState()` / `persistWindowState()`：`playback/volume` 钳制 `0..100` 且钳制后回写修正值，类型错误按默认 `100`；`playback/muted` 为布尔 |
 | `UI-A9` | 面板可点性 | 读渲染路径：`btn_menu->setEnabled(!playlist.isEmpty())` |
@@ -1587,7 +1604,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 | T | `UI-T6` | 自动 | 临时 `QSettings` ini + 销毁重建 `MainWindow`，断言模式与勾选恢复 |
 | E | `UI-E1`、`UI-E3`、`UI-E5`、`UI-E7` | 自动 | 调 `handlePlayerError(...)` 的 `autoSkip=true` 分支 / 注入带错误 subtitle 的状态 → 断言 ` - SKIPPED`、` AT 00:03`、`N FILES CANNOT BE PLAYED` 形态，且未创建任何顶层窗口 |
 | E | `UI-E2` | 自动（文案）+ 人工（呈现） | 六个字段由纯函数断言；`QMessageBox` 的呈现永久人工（§9.7.5） |
-| E | `UI-E4`、`UI-E6` | 自动 | 四个不可恢复错误码不带 ` AT `；六个文案两两不同且逐字一致（表驱动） |
+| E | `UI-E4`、`UI-E6` | 自动 | 四个不可恢复错误码不带 ` AT `；十三个非 `Ok` 码的固定文案共 10 个不同串且逐字一致（表驱动） |
 | P | `UI-P1`–`UI-P3`、`UI-P5`、`UI-P6` | 自动 | 清空 / 预置临时 ini（含 `playback/mode=99`）→ 窗口尺寸与居中、非法值回退并回写、键名集合、最小尺寸下无重叠且列表可滚动 |
 | P | `UI-P4` | 人工 | 需无 CJK 字体环境，CI 无法稳定模拟（§9.7.5） |
 | V | `UI-V1`、`UI-V2`、`UI-V5`、`UI-V6`、`UI-V7`、`UI-V9`、`UI-V10` | 自动 | 几何断言（两栏顺序、`mapTo` 不重叠、无裁切、滚动条可见）、`icon()` 非空且像素尺寸正确、qss 选择器扫描、qrc 文件存在、浮层 `geometry()` 不越界且空间不足翻转、`windowFlags() & Qt::Popup` 与 Esc / 焦点回归 |
@@ -1701,6 +1718,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - **两条观测点禁令**：不得用 `model()->rowCount()` 与 `count()` 交叉验证（两者同源，`count()` 已是唯一量）；不得用 `viewport()->grab()` 采像素（offscreen 下取不到 QSS 背景，已由 [#466](https://github.com/wt159/SoundBridge/issues/466) 实测）。
 
 **注记（2026-12-14，缺陷票 [#548](https://github.com/wt159/SoundBridge/issues/548)，来自地图 [#535](https://github.com/wt159/SoundBridge/issues/535) 的实现期复查）**：上表新增 **1 条**——`L` 区 `UI-L21`（**自动**，排序指示复位）。在册总数 **114 → 115**、自动 **101 → 102**，半自动 10 / 人工 3 不变；上方「11 条」「判据计数 114」两处为 [#535](https://github.com/wt159/SoundBridge/issues/535) 时点口径，原文保留。新增条目不引入锚点、不新增 ctest 目标、不动 `AppUiPorts` 四字段与 `SOUNDBRIDGE_ABI_VERSION`。
+
+**注（2026-12-14，地图 [#549](https://github.com/wt159/SoundBridge/issues/549) / 裁决 [#551](https://github.com/wt159/SoundBridge/issues/551)）**：本批**不新增判据**——`UI-E6` 等量扩写为「十三个非 `Ok` 码的固定文案（9 条可达两两不同 + 4 条零上报共用 `PLAYBACK ERROR`，共 10 个不同串）」、`UI-E3` 同 id 扩一条 `PlayerNoCurrent` 不带 ` AT ` 的负例，id、分级与条数均不变。在册总数仍 **115**（自动 102 / 半自动 10 / 人工 3），锚点 39 不变；`UI-E6` 的 id 与分级不动，故上表无需改行。口径与机械守卫见 `doc/error-and-instrumentation-spec.md` §3。
 
 ### 9.7.3 环境与隔离
 
@@ -1874,3 +1893,4 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 - 2026-12-13（收口后审计，[#529](https://github.com/wt159/SoundBridge/issues/529)）：格式面四张票（[#518](https://github.com/wt159/SoundBridge/issues/518) / [#523](https://github.com/wt159/SoundBridge/issues/523) / [#520](https://github.com/wt159/SoundBridge/issues/520) / [#521](https://github.com/wt159/SoundBridge/issues/521)）与素材票 [#527](https://github.com/wt159/SoundBridge/issues/527) 全部合并、地图 open 票归零之后的独立复核，**零代码改动**（`sdk/**` 下唯一改动是 `sdk/extractor/asf/AGENTS.md` 这份知识库文档，`app/` 的 diff 为零）。查出两处文档漂移：① `sdk/extractor/asf/AGENTS.md` 仍把 `.amr` 记为 ASF 目录的自有扩展名（5 处：OVERVIEW / 扩展名入口 / 回归入口 / ANTI-PATTERNS / NOTES），而该目录 `.cpp` / `.hpp` 里 `grep -i amr` **零命中**、`ExtractorFactory.cpp:342` 自 #527 起为 `REGISTER_EXTRACTOR(".amr", MKVExtractor)`、运行期日志亦为 `[MKVExtractor] initWithFFmpegDemux ok, codec=0x12000` + `amr_nb` ⇒ 五处全部收窄为 `.asf` / `.wma` 两扩展，并把「`.amr` 已转给通用 avformat 读取器」写成可检索的一句，防止再被写回来；② §9.3 步骤 30 的 #495 更正注前提失效（四个扩展名已注册、只剩 `.wsig` 未注册），增一条**纯新增**注记（原文与 #495 注一字不动）登记「三变体形态恢复 / 两变体读法仍成立 / `.96.amr` 行尾格式段来自文件名而非内容 / `music/` 27 个文件里 26 个可入列」。复核同时补上 `doc/format-support.md` 那句「按内容解复用成 WMA 播放」的实证证据（`SB_MEDIA_FILTER=.amr` 跑 `TestSdkSuite media`：`MediaSmoke decoded files: 2`，后者 `codec=0x15008` / `wmav2` / `audioPackets=802`）。判据 **103**（自动 90 / 半自动 10 / 人工 3）、锚点 **35**、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 20、`AppUiPorts` 四字段、ctest 15 目标均不变；不新增判据 / 锚点 / ctest 目标，不新建 ADR。
 - 2026-12-13（地图 [#535](https://github.com/wt159/SoundBridge/issues/535) 收口，裁决 [#537](https://github.com/wt159/SoundBridge/issues/537) / [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539) / [#540](https://github.com/wt159/SoundBridge/issues/540) / [#541](https://github.com/wt159/SoundBridge/issues/541) / [#542](https://github.com/wt159/SoundBridge/issues/542)，研究 [#536](https://github.com/wt159/SoundBridge/issues/536)）：列表视图能力（搜索 / 排序 / 重排与顺序真源）。§1.3 增 4 个锚点（`mSearchEdit` / `btn_sort` / `btn_moveUp` / `btn_moveDown`，**35 → 39**）；§1.4 增列表视图文案（`NO MATCHES` / `SORT` / `SORT ASC` / `SORT DESC` / `MOVE UP` / `MOVE DOWN`，占位符不属锁定文案、不用箭头字形、不设 tooltip）；§3.3 增注（过滤态行号先过 `rowToGlobal`、显式切歌走命中集）；§3.4 增注（任何重建后按 `currentTrackIndex` 恢复并居中、重建后按 `text()` 重投影、不恢复滚动偏移，并写明这是「不新增无条件补发 `onTrackChanged`」的兜底）；新增 §3.8（唯一顺序真源 / 匹配规则 / 「显式走命中集、自动推进走全体」的非对称 / 当前曲目不在命中集 / 排序态 / 排序与过滤组合 / 与既有条款的关系表）；§8.6 增注（「重排」「搜索」纳入、拖放与多选仍界外、面板不参与过滤的刻意单向不同构）；§8.9 增两条注（`GLOSSARY.md` 的「重排」一半已解除；底部操作条扩为整行、确认态隐藏整行）；§8.13 增注（第四档 `NO MATCHES` 属视图态、不并入三档判定轴、零新增锚点）；新增 §8.14（重排入口 `MOVE UP` / `MOVE DOWN`：入口表、`moveTrack` 的 `to` 语义、边界表、落点通道**禁复用** `mPendingSelectCount`、可用态三处重算、确认态整行隐藏、三个被否决入口、多选另开图）、§8.15（过滤载体 `mSearchEdit`：几何门槛只锁 `UI-V2` 与列表 ≥150、`textChanged` 接线、查询生命周期表、五处行号映射、空结果三行真值表、浮层否决记录）、§8.16（排序 `btn_sort` 三态、`setPlaylistOrder` 的排列收窄与「999 帧 × 2.44 ms」的量化理由、一次重建、四条已知代价）；§9.2 增注（`UI-A15` 端口目标值 **20 → 22**、`UI-A1` 锚点 **35 → 39**）；§9.3 增步骤 32–34（重排 / 过滤 / 排序，不新增人工判据条目，人工仍 3）；§9.7.1 增注（端口 20 → 22）；§9.7.2 增 `D` 区 `UI-D9`–`UI-D11`、`L` 区 `UI-L13`–`UI-L17` 与 `UI-L18`–`UI-L20`（11 条全部自动）及计数注记（**103 → 114**，自动 **90 → 101**，半自动 10 / 人工 3 不变）；§10 增定向解除注记（搜索整条解除、SDK 公开契约第四次覆盖并**显式记账**「`setPlaylistOrder` 的否决被收窄为排列后推翻」、重排解除一半、排序解除两格、快捷键 / 拖放 / 多选 / 空状态引导仍界外）；[`player-state-contract.md`](player-state-contract.md) 增 §4.5（`moveTrack` / `setPlaylistOrder` 的入参语义、静默丢弃清单、回调序、播放不中断、`Random` 袋口径、不新开 ADR 的理由与 ABI 结论）；ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 追加注记（**原文一字不动**）。**零代码、零 ABI 变更**：`PlayerCallbacks` / `TrackInfo` / `PlayerViewState` 一字未动，`SOUNDBRIDGE_ABI_VERSION` **2**、`AppUiPorts` 四字段、ctest **15** 目标、工厂注册表 19 / 白名单 18 均不变；`app/` 与 `sdk/` 的 diff 归零，端口 22 与锚点 39 为**目标值**，实现走图外执行票。研究快照 [`docs/research/list-view-filter-facts.md`](../docs/research/list-view-filter-facts.md) 随本批归档进 master（[#442](https://github.com/wt159/SoundBridge/issues/442) / [#487](https://github.com/wt159/SoundBridge/issues/487) 先例）。判据 **114**（自动 101 / 半自动 10 / 人工 3）、锚点 **39**；不新建 ADR（同族命令的机械延伸，唯一新决策是可逆的入参收窄，已记账）。
 - 2026-12-14（缺陷票 [#548](https://github.com/wt159/SoundBridge/issues/548)，来自地图 [#535](https://github.com/wt159/SoundBridge/issues/535) 的实现期复查）：排序指示在列表被整体替换后的假陈述。§8.16 增注（「没有第四态」的前提只在**同一个列表实例**内成立；换根 / 重扫 / 删到空造出的是新列表实例，其顺序就是扫描序 ⇒ 保持 `SORT ASC` 才是假陈述）；口径补一条——**列表空帧到达时复位为 `None`、指示写回 `SORT`**，复位点就是 §8.10 的「等空帧再扫」必经点（零新钩子），三态循环与「没有第四态」的结论均不变（复位后下一次点击回到升序）。§9.7.2 增 `L` 区 `UI-L21`（**自动**）与计数注记（**114 → 115**，自动 **101 → 102**，半自动 10 / 人工 3 不变）。`app/mainwindow.cpp` 在既有渲染帧的 `mSortButton` 分支里加复位（空 `playlist` 且状态非 `None` ⇒ 复位 + 重写指示），不新开重算点；`AppUiTests` 增 `UI-L21` 一例。变异取证：删掉复位分支 ⇒ `UI-L21` 红在空帧后 `text()` 的逐字断言（实际 `SORT ASC`、期望 `SORT`）。判据 **115**（自动 102 / 半自动 10 / 人工 3）、锚点 **39**、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 22、`AppUiPorts` 四字段、ctest 15 目标均不变；不新增锚点、不新建 ADR（一条可逆的指示复位，无决策需固化）。
+- 2026-12-15（地图 [#549](https://github.com/wt159/SoundBridge/issues/549) 收口，裁决 [#551](https://github.com/wt159/SoundBridge/issues/551) / [#552](https://github.com/wt159/SoundBridge/issues/552) / [#553](https://github.com/wt159/SoundBridge/issues/553) / [#554](https://github.com/wt159/SoundBridge/issues/554) / [#556](https://github.com/wt159/SoundBridge/issues/556)，落地票 [#555](https://github.com/wt159/SoundBridge/issues/555)）：错误码与观测出口单点化。§5.2 基础文案表追加 7 行（原 6 行逐字不动）并增 2026-12-14 注（13 行 / 10 串、规则 1 加 `action != None`、内部术语边界）；§5.5 `UI-E6`、§9.2 `UI-A6`、§9.7.1 E 行文案同步；§9.7.2 计数不变注；新增 `doc/error-and-instrumentation-spec.md` 与 `scripts/metrics_report.py`，`errorReasonText` 改 14 标签穷举无 `default:`，`sdk/error_impl.cpp` 补 31 条 `static_assert` + 5 条 `offsetof`，`audit_invariants.py` 增 12 项断言。判据 **115**（自动 102 / 半自动 10 / 人工 3）、锚点 **39**、`SOUNDBRIDGE_ABI_VERSION` 2、`PlayerCommandPort` 22、`AppUiPorts` 四字段、ctest 15 目标均不变。
