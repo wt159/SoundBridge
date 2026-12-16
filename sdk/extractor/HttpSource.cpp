@@ -28,8 +28,11 @@ using namespace sdk_utils;
 
 namespace {
 
+#ifdef _WIN32
 // Winsock 进程级引用计数：首次启动、末次清理，避免与本地 mock server
 // 的初始化互相干扰（Windows 自身的 WSAStartup 也是引用计数的）。
+// 仅 Windows 分支使用（wsaAcquire / wsaRelease 内部 #ifdef _WIN32），
+// 用条件编译包住避免非 Windows 构建报 -Wunused-function。
 std::mutex &wsaMutex()
 {
     static std::mutex m;
@@ -41,6 +44,7 @@ int &wsaRefCount()
     static int n = 0;
     return n;
 }
+#endif
 
 bool wsaAcquire()
 {

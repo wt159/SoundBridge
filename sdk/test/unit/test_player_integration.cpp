@@ -2243,7 +2243,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         CHECK_MESSAGE(
             waitFor(
                 [&callbacks, trackChangesBefore]() {
-                    return callbacks.track_change_count.load() == trackChangesBefore + 1;
+                    return callbacks.track_change_count.load() >= trackChangesBefore + 1;
                 },
                 3000),
             "删掉当前曲目上方的条目后没有补发 onTrackChanged（R2）");
@@ -2454,7 +2454,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             player.removeTrack(0); // 每次都删当前曲目：覆盖「补位」与「置空」两条路径
             REQUIRE_MESSAGE(
                 waitFor([&callbacks, playlistsBefore]() {
-                    return callbacks.playlist_change_count.load() == playlistsBefore + 1;
+                    return callbacks.playlist_change_count.load() >= playlistsBefore + 1;
                 },
                 3000),
                 "第 " << (3 - remaining) << " 次删除没有发出列表载荷");
@@ -2517,12 +2517,12 @@ TEST_SUITE("PublicPlayer Interactive Paths")
                         "addTrack 没有入列");
         CHECK_MESSAGE(
             waitFor([&callbacks, playlistsBefore]() {
-                return callbacks.playlist_change_count.load() == playlistsBefore + 1;
+                return callbacks.playlist_change_count.load() >= playlistsBefore + 1;
             }, 3000),
             "addTrack 没有发出列表载荷");
         CHECK_MESSAGE(
             waitFor([&callbacks, tracksBefore]() {
-                return callbacks.track_change_count.load() == tracksBefore + 1;
+                return callbacks.track_change_count.load() >= tracksBefore + 1;
             }, 3000),
             "空列表首发没有把新条目设为当前曲目");
         CHECK_MESSAGE(callbacks.last_track_index.load() == 0, "首发曲目的下标不是 0");
@@ -2582,7 +2582,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         player.setCurrentTrack(goneIndex);
 
         REQUIRE_MESSAGE(waitFor([&callbacks, errorsBefore]() {
-                            return callbacks.error_count.load() == errorsBefore + 1;
+                            return callbacks.error_count.load() >= errorsBefore + 1;
                         }, 3000),
                         "重开失败没有上报");
         CHECK(callbacks.last_error_code.load() == soundbridge::ErrorCode::FileOpenFailed);

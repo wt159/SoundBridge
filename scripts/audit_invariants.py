@@ -35,6 +35,8 @@ VERSION_H = ROOT / "sdk" / "include" / "soundbridge" / "version.h"
 FACTORY = ROOT / "sdk" / "extractor" / "ExtractorFactory.cpp"
 HELPER = ROOT / "sdk" / "extractor" / "ExtractorHelper.hpp"
 MATRIX = ROOT / "sdk" / "test" / "unit" / "test_media_coverage.cpp"
+COVERAGE_SCRIPT = ROOT / "scripts" / "coverage" / "run_linux.sh"
+TEST_CMAKE = ROOT / "sdk" / "test" / "CMakeLists.txt"
 
 failures: list[str] = []
 notes: list[str] = []
@@ -251,6 +253,39 @@ def audit_formats() -> None:
     stray = sorted(matrix_exts - set(mapped))
     if stray:
         failures.append(f"  [FAIL] 覆盖度矩阵里有未受支持的扩展名: {stray}")
+
+
+# ---------------------------------------------------------------- 覆盖率门禁两源一致（地图 #561 / #566）
+
+def audit_coverage_gate() -> None:
+    """#566：覆盖率门禁的两处真源数值必须一致（只比对，不硬编码阈值）。"""
+    m_script = re.search(r"SB_COVERAGE_MIN_PERCENT:-(\d+)", read(COVERAGE_SCRIPT))
+    m_cmake = re.search(r"SB_COVERAGE_MIN_PERCENT=(\d+)", read(TEST_CMAKE))
+    if not m_script:
+        failures.append(
+            "  [FAIL] scripts/coverage/run_linux.sh 找不到 SB_COVERAGE_MIN_PERCENT:-<N>"
+        )
+        return
+    if not m_cmake:
+        failures.append("  [FAIL] sdk/test/CMakeLists.txt 找不到 SB_COVERAGE_MIN_PERCENT=<N>")
+        return
+    script_pct = int(m_script.group(1))
+    cmake_pct = int(m_cmake.group(1))
+    if not (1 <= script_pct <= 100 and 1 <= cmake_pct <= 100):
+        bad(
+            "覆盖率门禁是合法整数百分比",
+            "1..100",
+            f"run_linux.sh={script_pct} / CMakeLists.txt={cmake_pct}",
+        )
+        return
+    if script_pct != cmake_pct:
+        bad(
+            "覆盖率门禁两源一致",
+            f"run_linux.sh={script_pct} == CMakeLists.txt={cmake_pct}",
+            f"{script_pct} != {cmake_pct}",
+        )
+        return
+    ok("覆盖率门禁两源一致", f"{script_pct}%")
 
 
 # ---------------------------------------------------------------- 可选：ctest 目标数
@@ -553,6 +588,7 @@ def main() -> int:
     audit_abi()
     audit_app_ui_ports()
     audit_formats()
+    audit_coverage_gate()
     audit_error_text()
     audit_unreported_codes()
     audit_trace_guard()

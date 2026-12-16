@@ -1,0 +1,52 @@
+name: invariants
+
+# 纯文档提交的静态不变量审计（地图 #561 / #565）。
+# sdk-coverage / sdk-windows 的 paths 都不含 doc/**、docs/**，纯文档提交实测零 run
+# （14de623c5），而 scripts/audit_invariants.py 正是指着 doc/*.md 的结构做交叉核对。
+# 把 doc/** 塞进两条主 workflow 会让每次文档改动触发 16m + 5m 全量构建，代价不可接受；
+# 因此单开一条轻量 workflow 只跑不带 --ctest 的审计（ctest 目标数由主 workflow 的
+# --ctest 步承担）。不改现有两条 workflow 的 paths 过滤。
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'doc/**'
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'app/**'
+      - 'scripts/**'
+      - 'sdk/**'
+      - 'VERSION'
+      - '.github/workflows/invariants.yml'
+  pull_request:
+    paths:
+      - 'doc/**'
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'app/**'
+      - 'scripts/**'
+      - 'sdk/**'
+      - 'VERSION'
+      - '.github/workflows/invariants.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: invariants-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  invariants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # 不带 --ctest：本 workflow 不配置 build/；ctest 目标数由两条主 workflow 的
+      # --ctest 步承担。纯标准库、只读，实测约 0.5 s。硬门禁，无 continue-on-error。
+      - name: Audit invariants (static, gate)
+        run: python3 scripts/audit_invariants.py

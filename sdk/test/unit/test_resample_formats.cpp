@@ -50,7 +50,7 @@ TEST_SUITE("AudioResample Error Handling")
         size_t outLen = outBuffer.size();
 
         int result = resample.resample(outBuffer.data(), 0, outBuffer.data(), &outLen);
-        CHECK(true);
+        CHECK(result != sdk_utils::OK);
     }
 
     TEST_CASE("resample with zero input length")

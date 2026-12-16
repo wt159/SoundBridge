@@ -74,6 +74,9 @@ endif()
 
 # 2026-11-15（#169）：下面 7 个 TestSdkSuite 老目标此前未显式设 TIMEOUT，依赖 CTest
 # 默认 1500 s；此处显式化为同一数值，零行为变更、不放宽，便于逐目标审计。
+# 2026-12-16（#567）：7 个 legacy 目标 TIMEOUT 1500 → 60。CI run 49438634485 实测最慢
+# sdk_media_smoke 3.85 s、sdk_player_tests 2.13 s（1500 s 约 390× / 704× 余量，等于无挂死保护）；
+# 60 s ≈ 15.6× 余量，与 badinput 档一致。
 add_test(
     NAME sdk_core_tests
     COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:TestSdkSuite> core
@@ -81,7 +84,7 @@ add_test(
 set_tests_properties(sdk_core_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 add_test(
     NAME sdk_resample_tests
@@ -90,7 +93,7 @@ add_test(
 set_tests_properties(sdk_resample_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 add_test(
     NAME sdk_decode_tests
@@ -99,7 +102,7 @@ add_test(
 set_tests_properties(sdk_decode_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 add_test(
     NAME sdk_player_tests
@@ -108,7 +111,7 @@ add_test(
 set_tests_properties(sdk_player_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 # #367：原来的 sdk_all_tests 跑的是 core + resample + decode + extractor + player 的
 # 并集，与上面五个目标逐条重复——运行时 121 条 [PASS] 里有 120 条完全相同，零新增覆盖。
@@ -121,7 +124,7 @@ add_test(
 set_tests_properties(sdk_extractor_iso_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 set(SB_MEDIA_DIR "${SDK_ROOT_DIR}/../music")
 add_test(
@@ -131,7 +134,7 @@ add_test(
 set_tests_properties(sdk_media_smoke PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 add_test(
     NAME sdk_extractor_spec_tests
@@ -140,7 +143,7 @@ add_test(
 set_tests_properties(sdk_extractor_spec_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    TIMEOUT 1500)
+    TIMEOUT 60)
 
 # ============================================================
 # New Unit Tests (Doctest-based)
@@ -216,6 +219,9 @@ target_include_directories(UnitTests
 # 目标数口径（ADR 0017，地图 #248）：14 → 15 一次性显式例外，第 15 个目标
 # `sdk_app_ui_tests`（app 层 UI 自动化，TIMEOUT 120）注册在 app/CMakeLists.txt
 # （app_core 之后），不在本文件；此后任何新增目标仍需另开例外，不自动延展。
+# 2026-12-16（#567）：下面 7 个 UnitTests ctest 目标补 SB_MEDIA_DIR 注入（与上面 2 个
+# legacy 目标同形态），使真实容器素材解析不依赖 __FILE__ 绝对路径兜底、任意 CWD /
+# 构建目录可预测；sdk_app_ui_tests 不涉及真实媒体路径，不改。
 set(SB_TEST_BAD_INPUT_SUITES
     "BadInput Rejection"
     "BadInput Frames"
@@ -229,7 +235,7 @@ set(SB_TEST_INTERACTION_SUITES
 
 add_test(
     NAME sdk_unit_tests
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:UnitTests>
+    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" "SB_MEDIA_DIR=${SB_MEDIA_DIR}" $<TARGET_FILE:UnitTests>
             "-tse=${SB_TEST_BAD_INPUT_FILTER},${SB_TEST_STREAMING_SUITES},${SB_TEST_INTERACTION_SUITES}"
 )
 set_tests_properties(sdk_unit_tests PROPERTIES
@@ -248,7 +254,7 @@ foreach(_badinput_suite IN LISTS SB_TEST_BAD_INPUT_SUITES)
     string(REPLACE " " "_" _badinput_slug "${_badinput_slug}")
     add_test(
         NAME sdk_${_badinput_slug}_tests
-        COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:UnitTests>
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" "SB_MEDIA_DIR=${SB_MEDIA_DIR}" $<TARGET_FILE:UnitTests>
                 "-ts=${_badinput_suite}")
     set_tests_properties(sdk_${_badinput_slug}_tests PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -258,7 +264,7 @@ endforeach()
 
 add_test(
     NAME sdk_streaming_tests
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:UnitTests>
+    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" "SB_MEDIA_DIR=${SB_MEDIA_DIR}" $<TARGET_FILE:UnitTests>
             "-ts=${SB_TEST_STREAMING_SUITES}"
 )
 set_tests_properties(sdk_streaming_tests PROPERTIES
@@ -269,7 +275,7 @@ set_tests_properties(sdk_streaming_tests PROPERTIES
 
 add_test(
     NAME sdk_interaction_tests
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" $<TARGET_FILE:UnitTests>
+    COMMAND ${CMAKE_COMMAND} -E env "PATH=${SDK_TEST_PATH}" "SB_MEDIA_DIR=${SB_MEDIA_DIR}" $<TARGET_FILE:UnitTests>
             "-ts=${SB_TEST_INTERACTION_SUITES}"
 )
 set_tests_properties(sdk_interaction_tests PROPERTIES

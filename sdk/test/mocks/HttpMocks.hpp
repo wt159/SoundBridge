@@ -291,9 +291,9 @@ public:
               playlistBody(false), playlistBodyAsRange(false),
               growTotalAcrossRequests(false), hangAfterHeaders(false),
               hangFromRequest(-1), redirects(0), redirectLocation(),
-              playlistPath(), playlistText(), hlsContinuousStream(false),
-              failFromRequest(-1), failRequests(0), icyStreamPath(),
-              liveWindowPath() { }
+              playlistPath(), playlistText(), playlistMap(),
+              hlsContinuousStream(false), liveWindowPath(),
+              failFromRequest(-1), failRequests(0), icyStreamPath() { }
     };
 
     MockHttpServer(const std::vector<uint8_t> &bytes, Config config = Config())
@@ -856,7 +856,9 @@ private:
 // 轮询 mock server 的只读就绪信号：确认 client 已阻塞在读响应头的 recv 上。
 // 最多等 2s（每次 sleep 5ms）；只在测试控制线程读，与 server
 // 线程的 release store 配对，绝不落解码线程 / 判据主循环。
-bool waitForHangReady(const MockHttpServer &server)
+// inline：定义在共享头里，只有 test_http_source.cpp 调用；不加 inline 时其它包含本头的
+// TU（test_live_source / LiveSmoke 等）在 -Wall -Werror 下会报 -Wunused-function。
+inline bool waitForHangReady(const MockHttpServer &server)
 {
     for (int i = 0; i < 400; ++i) {
         if (server.hangReady()) return true;
