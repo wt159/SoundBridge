@@ -3,6 +3,8 @@
 ## OVERVIEW
 `sdk/test/` 同时承载两套测试入口：遗留 `TestSdkSuite` 回归/媒体冒烟，以及 doctest `UnitTests` 单元测试。
 
+> 2026-12-16 #568 注记：`TestSdkSuite` 双轨**已裁维持**（不迁移、不删除）；两套计数体系分开报、**只说明规模不作门禁**——doctest 702 例 / 32 文件 / 3292 处断言宏（2026-12-16 时点），legacy 9 个 `test_*` 定义（8 入口 + 助手 `test_extractor_single`）/ 8 个 group（7 个 ctest + 手动 `all`）/ `check()` 调用点 143（`grep -c "check("` = 144 含定义行）；ctest 目标仍 15（ADR 0017）。规则见 `doc/test-integrity-spec.md` §8.3 与 §11 第 8 条的 #568 注记。
+
 ## STRUCTURE
 ```text
 sdk/test/

@@ -41,6 +41,8 @@
 3. `0x030002` 是既有空洞（ADR 0001 删除 `DecodeFailed` 后留下），**不得补洞**；审计与解析一律按显式名值对，禁止「同前缀连续」遍历假设。
 4. 审计脚本不在 CI → 它是**纪律门禁**，不是构建门禁。
 
+> **2026-12-16 #565 注记（原文不改，定向推翻以本条为准）**：第 4 条「审计脚本不在 CI」已过期——静态不变量审计（`scripts/audit_invariants.py`）现已作为 CI 硬门禁：`sdk-coverage.yml` / `sdk-windows.yml` 各插一步 `--ctest`（Windows 设 `PYTHONUTF8=1`），并新增轻量 `invariants.yml` 覆盖纯文档提交（不带 `--ctest`）。改释边界：**静态不变量审计**（判据 / 锚点 / 命令口 / ABI / 格式三清单 / 错误码 / 指标 / ctest 数量）属 CI 门禁；**观测（指标数值）** 仍永久非门禁、不设阈值（`observability-contract.md` §3.1 / §3.5 / O2 不动）。§4.6「不进 ctest」与 ctest 15 目标维持不变。另：根 `CMakeLists.txt` 已对首方目标启用 `-Werror`（#565 D4），但第 1 条结论不变——`GetErrorInfo` 的 `default:` 仍使 `-Wswitch` 失活。
+
 ### 3.2 上报清单与「有码但不承诺上报」
 
 **必须上报清单**的唯一真源是 `doc/player-state-contract.md` §6.2（含其 2026-11-22 / 2026-12-14 两条注记）。本规格不复写清单；只登记口径：
@@ -203,6 +205,8 @@ python scripts/metrics_report.py [paths...] [--by name|traceId] [--json] [--all-
 - `status_t` 全量重构、日志系统本体（g3log 封装 / 轮转 / 格式）、`GLOSSARY.md` 任何改动。
 - 用户文案的国际化 / 视觉重设计；弹窗面重排；`app/` 侧埋点。
 - BadInput 55 例 / 400 断言基线改动；`doc/app-ui-spec.md` 既有行改写。
+
+> **2026-12-16 #565 注记（原文不改，定向推翻以本条为准）**：本节第 2 条中「审计」二字只对**观测数值**有效——指标数值阈值、把观测接成 CI 门禁仍属界外（`observability-contract.md` §3.1 / §3.5 / O2 永久裁决）；**静态不变量审计**已作为 CI 硬门禁落地（两条主 workflow 的 `--ctest` 步 + 轻量 `invariants.yml`），不在界外。见 §3.1 的 2026-12-16 #565 注记。
 
 ## 8. 不变式
 

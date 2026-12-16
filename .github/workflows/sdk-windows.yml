@@ -152,6 +152,17 @@ jobs:
         shell: pwsh
         run: ./scripts/verify_package.ps1 -DataOnly -Whitelist cmake/package_whitelist.txt
 
+      # 静态不变量审计（地图 #561 / #565）：与 Linux 侧同名步骤对齐，放在构建之前。
+      # 硬门禁（无 continue-on-error）。PYTHONUTF8=1 是硬要求：Windows 默认 cp1252 下
+      # 中文输出会 UnicodeEncodeError 假红；显式判 $LASTEXITCODE（pwsh 默认不因原生命令非零退出）。
+      - name: Audit invariants (static, gate)
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python scripts/audit_invariants.py --ctest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build
         shell: pwsh
         run: |

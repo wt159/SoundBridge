@@ -15,6 +15,8 @@
 - 旧框架 `TestSdkSuite.cpp`：9 个 `test_*` 函数 / 131 处 `check()` 调用点，不进 doctest 计数（处置见 §11.8）。`grep -c "check("` 得 132，多出的 1 处是函数定义行自身。
 - 参考点：`#334` 根修（PR #337，`fc936578f`）把 mock 回调的发布序改为「锁内先入列、再写标量与计数」，并以 `test_mock_publish_order.cpp`（10 例）把该窗口变成可判。
 
+> **2026-12-16 #568 时点注记**：上列 670 例 / 30 文件是 2026-11-29 基准；2026-12-16 现值为 doctest **702 例 / 32 文件 / 3292 处断言宏**（新增 `test_file_search.cpp`、`test_log_housekeeping.cpp` 等，详见 §8.3 与 §11 第 8 条的 #568 注记）。仅规模声明，**不作门禁**；两套计数体系分开报的规则见 §8.3 的 #568 注记。
+
 ### 1.2 五个家族
 
 | 家族 | 问题 | 本规格 |
@@ -152,6 +154,8 @@ inline int  skippedCount();
 | **ENV-4** | `test_bad_input.cpp:990` | 真实音频设备 | 否 | `skipCase("... (ENV-4)")`；CI 上命中即红（§4.5） |
 | **ENV-5..6** | — | CWD=`sdk/test` + 签入的 PCM / AAC 素材 | **已消除**（#354） | ENV-5 改 `TempMediaDir` 自造 PCM；ENV-6 改为 `__FILE__` 推导的绝对路径 + `TempMediaDir` 落地，保留签入的真实 AAC 帧。**AAC 合成评估结论：不引入**——3rdparty 只分发 `avcodec-58.dll`（无 `ffmpeg.exe`），无法离线生成静态帧字节；在测试内用 avcodec 编码器造帧再交给同源 FFmpeg 解码器解属同源互证。两处均不再 `skipCase` |
 
+> **2026-12-16 #567 注记（补登 ENV-7 与现状）**：`test_player_integration.cpp` 的 **29 处**设备能力 `skipCase`（`no usable audio device…` 27 处 + `device queue never accumulated…` 2 处）此前未入本表，现补登为 **ENV-7（设备能力运行时守卫族，29 处，`SDL_AUDIODRIVER=dummy` 下不命中）**。§4.4 现有的 `// env-dep: ENV-<n>` 代码注释约定当前 **0 命中**：本图**不做** 30 处注释回填，新写法自本注记起遵守；登记缺口不当作行为缺口。现状：ENV-1..3、ENV-5、ENV-6 已消除；仅 **ENV-4 活跃 1 处**（`test_bad_input.cpp:995`，原表 `:990` 已漂移；CI `SDL_AUDIODRIVER=dummy` 下推断不命中）；不引专用真实声卡 runner。
+
 ### 4.5 阶段门
 
 `music/` 已随仓库下发（`git ls-files music` = 21，含 `music.wav`），所以「统一加严会打红五大文件」的前提**不成立**。但仍按「先转换、观察一轮、再严格」推进，因为 `fixture.exists()` 的语义是「`FileSource` 能打开」（`RealMediaFixture.hpp:98-105`），因编码路径不可用、非 ASCII 名编码退化、素材截断、读权限返回 false 时**应当红**。
@@ -263,6 +267,8 @@ inline int  skippedCount();
 - 无法结构化的，必须重复采样 `N ≥ 100`，在 res 给出假通过率上界与算法，并在判据表登记为「概率判据」。
 - 固定 seed **不是**充分手法：它只固定输入，不证明判据能红。
 
+> **2026-12-16 #567 注记**：当前唯一残留概率检出为 `test_random_bag.cpp:129` 的 J1（真实 `std::shuffle` 路径，旧实现假通过率 0.094%）；同文件 `:159` 的 J2 是确定性兜底，同一缺陷在 J2 必红。**不改 J1**，登记为「残留概率检出 1 例（有确定性兜底 J2）」，**不计入 §8.3 未补齐**；不新增无注入禁令的绕行。其余 10 例已固定序列，`test_playlist_advance.cpp:224-235` 已结构化。
+
 ## 7. F 覆盖率口径
 
 ### 7.1 真源（F-1）
@@ -295,11 +301,15 @@ inline int  skippedCount();
 
 **33% 维持**：门禁只防腰斩、**不表达目标**。不因贴地板而调高（会变成覆盖面目标），也不调低（会失去保护）。目标值不属本规格。
 
+> **2026-12-16 #566 注记**：① **33% 维持**（本轮无推翻；门禁只防腰斩、不调高也不调低；不实施反回退/基线对比，另开规格）；② **行号漂移更正**（均为 #566 裁决时点 master `c3603f7c3` 的行号；本票在同文件新增注释/注记后会再顺延）：`sdk/test/CMakeLists.txt:309` → `:321`、根 `AGENTS.md:126` → `:130`、`sdk/test/AGENTS.md:55` → `:56`、快集注释 `sdk/test/CMakeLists.txt:228` → `:238`；③ **新增审计项**：`scripts/audit_invariants.py` 增 `audit_coverage_gate()`（审计项 11 → 12），解析两处真源 `SB_COVERAGE_MIN_PERCENT:-<N>` 与 `SB_COVERAGE_MIN_PERCENT=<N>`，断言两者相等且为合法整数百分比，**不硬编码 33**，随 #565 的 CI 门禁自动执行；④ **表外旧数字**：`doc/test_implementation_plan.md` 文件头加历史注记、`scripts/setup_linux_env.sh:96` echo 文案去数字；`doc/app-ui-spec.md` 与 ADR 0017 原文保留。原文与本表一字未改。
+
 ### 7.4 CI 预算与注释（F-4）
 
 - 不新增 ctest 目标（ADR 0017）；执行票只在现有目标内加例。
 - 若 `sdk_unit_tests` 实测超 120 s（180 s 的 2/3），必须先做**替换**而非叠加，并回写注释。
 - `sdk/test/CMakeLists.txt:228` 注释修正：「快集实测约 30 s，180 s 留 6 倍余量」→「快集实测：本地 77–81 s（2026-11-29 复测 81.0 s），180 s 约 2.2–2.3 倍余量」。纯注释，零行为变更。（原先写的 CI 70 s 无当日复测支撑，已删；倍数按 180/81 与 180/77 取区间。）
+
+> **2026-12-16 #565 注记**：静态不变量审计已进入 CI 门禁——`sdk-coverage.yml`（`Configure coverage build` 后）与 `sdk-windows.yml`（`PKG-A13` 后，设 `PYTHONUTF8=1`）各插 `audit_invariants.py --ctest` 硬门禁步，另增轻量 `invariants.yml` 覆盖纯文档提交（不带 `--ctest`）。不新增 ctest 目标（仍 15）；审计不注册为 ctest 目标（§4.6 语义不变）；覆盖率门禁仍 33%（见 §7.3 的 #566 注记）。
 
 ## 8. 「补齐」的验收定义
 
@@ -357,6 +367,17 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | 覆盖率目标值 | 属产品覆盖面决策，不是完整性问题 | 另开规格 |
 | `TestSdkSuite` 双轨 | 迁移是计数口径重构，不是判据补齐 | 出图候选（§11.8） |
 
+> **2026-12-16 #567 注记（表内各项现状更新，原行一字不动）**：
+> - 670 例存量逐例变异取证 → 现为 doctest **702 例 / 32 文件**，维持登记（D）：不做全量/抽样 harness、不建清单、不引 Mull/LLVM；继续 §6.2「触碰即补」；不新增审计项。
+> - 81 处真实容器依赖 → 现为 **87 处** `skipCase`（7 文件：`test_bad_input` 34 / `test_stream_decoder` 14 / `test_streaming_budget` 18 / `test_extractor_isolated` 12 / `test_packet_factory` 7 / `test_media_coverage` 1 / `test_packet_supply` 1；增量来自 #518–#528 新格式与用例）。不引入编码器（§4.4 的 AAC 合成否决维持）；给 7 个 UnitTests ctest 目标补 `SB_MEDIA_DIR` 注入（与 2 个 legacy 目标同形态），`sdk_app_ui_tests` 不动；CI `CI=true` 下 `skipCase` 即红、当前 0 次跳过（推断，`music/` 27 素材覆盖全部依赖）。
+> - 6 处环境能力缺口 → 5/6 已消除，仅 ENV-4 活跃（1 处，`test_bad_input.cpp:995`）；不引专用 runner；`test_player_integration.cpp` 29 处设备能力守卫补登 **ENV-7**（见 §4.4 的 #567 注记）。
+> - 3 例弱判（#4 / #6 / #11）→ 维持登记：`test_audio_device_lifecycle.cpp:59/77/155` 仍是 `// weak:`，改强需契约变更（§5.5 不动）。
+> - `test_player_integration.cpp:2236-2244` 的 `==` 门控 → 已清 5 处（`:2246` / `:2457` / `:2520` / `:2525` / `:2585` 的 `waitFor` 首参改 `>=`，按 A-T1）；同文件 `:2033/2042/2050/2059` 的 `waitFor` 后精确计数断言不改；`test_switch_pending.cpp:163/279/352` 的 `== tcBaseline + 1` 带「恰好一次 TC」语义，本票不改。
+> - 概率型判据逐例改造 → 残留 J1 1 例登记（见 §6.5 的 #567 注记），不再算未补齐。
+> - legacy `TIMEOUT 1500 s` → 7 个 legacy 目标统一改 `TIMEOUT 60`（CI run `49438634485` 实测最慢 `sdk_media_smoke` 3.85 s ≈ 15.6× 余量；其余 ≤2.13 s）；目标数仍 15。
+>
+> **2026-12-16 #568 注记**：`TestSdkSuite` 双轨**已裁维持**（不迁移、不删除；#359 结论维持；3 类 doctest 无等价覆盖的独有面见 §11 第 8 条的 #568 注记），不再作为待清欠账挂账、不再标「出图候选」。两套计数体系**分开报**：doctest **702 例 / 32 文件 / 3292 处断言宏**；legacy **9 个 `test_*` 定义（8 入口 + 助手 `test_extractor_single`）/ 8 个 group（7 个 ctest + 手动 `all`）/ `grep -c "check("` 144（含定义行 1 处）/ 调用点 143（业务 142 + `init_logger` 1）**。不得相加成「总计」；所有计数标时点与命令，**不作门禁、不设审计项**；ctest 目标仍 **15**（ADR 0017 预算不变）。
+
 ## 9. 与既有规格的关系
 
 ### 9.1 引用（不重复）
@@ -408,6 +429,8 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 6. **在 `AudioDevice::write` 加 null 守卫**：改生产行为，超出本图约束；#8 改为诚实的「未 open 时返回 −1」。
 7. **把 `docs/research/*` 当登记册**：时点快照会腐烂；登记册在 §4.4。
 8. **本图内迁移 `TestSdkSuite`**：7 个测试函数 / 130 处 `check()`（不含 `init_logger` 的 1 处，全文件 131 处见 §1）已由 5 个 legacy 目标与 `sdk_media_smoke` 覆盖同一面（#367 已把从未注册的 `extractor_iso` 接上，断言目标数仍为 15）；迁移是计数口径重构，不是判据补齐。
+
+> **2026-12-16 #568 注记（第 8 条「出图候选」已裁维持双轨）**：`TestSdkSuite` 双轨**维持**（不迁移、不删除；#359 结论维持）。迁移需约 3–5 PR，删 legacy 目标会让 ctest 15 → 8 撞 ADR 0017，收益仅分组形式统一；删除会丢 3 类 doctest 无等价覆盖的独有面：① `test_media_smoke` 整目录 `SB_MEDIA_DIR` / `SB_MEDIA_FILTER` / `SB_MEDIA_LIMIT` 冒烟；② 公开层 `soundbridge::Player::moveTrack` / `setPlaylistOrder` 调用链（legacy 12 处 `check()`，`sdk/test/unit` 对二者 0 命中）；③ legacy `test_extractor_spec` 的 12 处 `bitsPerSample` / `format` 字段断言。#367 已把 `sdk_all_tests` 换成 `sdk_extractor_iso_tests`，目标数仍 15。**重开条件**：迁移或删除须新开票给出新证据（如 doctest 已补齐三类独有覆盖）并显式推翻本裁决，同时同步 ADR 0017 目标数预算。计数声明规则见 §8.3 的 #568 注记（两体系分开报，不作门禁）；新增用例默认写 doctest，仅当需要覆盖上述 legacy 独有面时才改 `TestSdkSuite.cpp` 并遵守 #567 的 D-2「触碰即补」。
 
 ## 12. 文档接缝与更正
 

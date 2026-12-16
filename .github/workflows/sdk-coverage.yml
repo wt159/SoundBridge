@@ -88,6 +88,12 @@ jobs:
       - name: Configure coverage build
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/cmake/toolchain/toolchain.linux_x86_64_gcc.cmake -DENABLE_COVERAGE=ON -G "Unix Makefiles"
 
+      # 静态不变量审计（地图 #561 / #565）：判据 / 锚点 / 命令口 / ABI / 格式三清单 /
+      # 错误码 / 指标 / 覆盖率门禁两源 / ctest 目标数的只读交叉核对，增量约 1–2 s。
+      # 放在 6 分钟构建之前是刻意的：结构坏了不该等构建完才发现。硬门禁（无 continue-on-error）。
+      - name: Audit invariants (static, gate)
+        run: python3 scripts/audit_invariants.py --ctest
+
       - name: Build coverage target
         run: cmake --build build --target coverage
         env:

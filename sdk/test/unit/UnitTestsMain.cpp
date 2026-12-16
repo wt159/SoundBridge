@@ -1,5 +1,9 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <LogWrapper.h>
+// LogWrapper.h 定义了 `#define CHECK(x) assert(x)`；doctest.h 的同名宏会在其后触发
+// `"CHECK" redefined` 告警（-Werror 下即构建失败）。测试入口不需要 LogWrapper 的 CHECK，
+// 先撤掉再 include doctest；不改第三方 doctest.h，也不改 LogWrapper.h。
+#undef CHECK
 #include <TestProcess.hpp>
 #include <doctest/doctest.h>
 #include <string>
