@@ -225,13 +225,19 @@ status_t WAVExtractor::init()
                     LOG_ERROR(LOG_TAG, "unsupported GUID");
                     return ERROR_UNSUPPORTED;
                 }
-            } else if (m_waveFormat == WAVE_FORMAT_PCM) {
+            }
+
+            // #585：EXTENSIBLE 解析出子格式后与非扩展分支走同一份位深/格式白名单，
+            // 不允许扩展头绕过校验（此前 EXTENSIBLE 分支不校验位深，扩展型 64-bit
+            // float 会被放行，与非扩展分支的显式拒绝不一致）。
+            if (m_waveFormat == WAVE_FORMAT_PCM) {
                 if (m_audioSpec.bitsPerSample != 8 && m_audioSpec.bitsPerSample != 16
                     && m_audioSpec.bitsPerSample != 24 && m_audioSpec.bitsPerSample != 32) {
                     return ERROR_UNSUPPORTED;
                 }
             } else if (m_waveFormat == WAVE_FORMAT_IEEE_FLOAT) {
-                if (m_audioSpec.bitsPerSample != 32) { // TODO we don't support double
+                // IEEE float 仅支持 32-bit；64-bit double 明确不支持并拒绝（#585 裁决）。
+                if (m_audioSpec.bitsPerSample != 32) {
                     return ERROR_UNSUPPORTED;
                 }
             } else if (m_waveFormat == WAVE_FORMAT_MSGSM) {

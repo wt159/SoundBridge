@@ -184,7 +184,6 @@ status_t ASFExtractor::init()
                 = formatTag2AudioCodecID(m_headerObj.audioStreamObj.waveFormatEx.formatTag);
             WAVEFormatEx2AudioSpec(m_headerObj.audioStreamObj.waveFormatEx, m_audioSpec);
         } else if (obj.id == guidData) {
-            // TODO: parse data object
             m_dataObj.id   = obj.id;
             m_dataObj.size = obj.size;
             ret            = parseDataObject(offset, m_dataObj);
@@ -194,7 +193,10 @@ status_t ASFExtractor::init()
             }
             m_validFormat = true;
         } else if (obj.id == guidSimpleIndex) {
-            // TODO: parse simple index object
+            // Simple Index Object 不解析（#585 裁决）：手写回退路径只做 spec 快速判定，
+            // 不消费自仓索引；播放期 seek 由 ffmpeg demux 的
+            // avformat_seek_file(..., AVSEEK_FLAG_BYTE) 承担（见 ASFPacketReader.cpp）。
+            // 此处按 obj.size 严格前进（循环尾部统一处理）。
         } else {
             LOGW("Unknown object, skip it");
         }
@@ -673,15 +675,6 @@ status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dat
     return OK;
 }
 
-sdk_utils::status_t ASFExtractor::parseOpaqueData(off64_t stOffset, ASF::DataPacket &dataPacket)
-{
-    (void)stOffset;
-    (void)dataPacket;
-    // TODO: parse opaque data
-    LOGI("%s: exit", __func__);
-    return OK;
-}
-
 sdk_utils::status_t ASFExtractor::parsePayloadData(off64_t stOffset, ASF::DataPacket &dataPacket,
                                                    off64_t packetStart, uint32_t packetLen,
                                                    std::vector<uint8_t> &audioData)
@@ -896,15 +889,6 @@ sdk_utils::status_t ASFExtractor::parsePayloadData(off64_t stOffset, ASF::DataPa
         }
     }
 
-    LOGI("%s: exit", __func__);
-    return OK;
-}
-
-status_t ASFExtractor::parseIndexObject(off64_t stOffset, ASF::Object &indexObj)
-{
-    (void)stOffset;
-    (void)indexObj;
-    // TODO: parse index object
     LOGI("%s: exit", __func__);
     return OK;
 }

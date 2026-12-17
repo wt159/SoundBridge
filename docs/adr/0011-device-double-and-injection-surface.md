@@ -64,3 +64,7 @@ ADR 0010 曾否决「设备后端替身」，理由是该 effort 的目的地不
 补齐方式：`MusicPlayer::retiredTaskExpiredForTest()`——`const`、直通 `Impl`，读 `MusicPlayList::retiredTaskForTest()` 的 `weak_ptr` 是否过期；与 `queuedBytesForTest()` / `metricsForTest()` 同属 ADR 0010 的「读数出口」，只读、不构成第二条回收路径、不进 `soundbridge::Player`。用例 `the consumer tick reclaims the retired task after a switch`（`MusicPlayer Interactive Paths`）在切歌确认后不再发任何控制事件，退役槽只能由 10 ms 消费拍回收；删那一行即红（[#214](https://github.com/wt159/SoundBridge/issues/214)）。
 
 不暴露 `MusicPlayList*`：那会让用例绕过 `MusicPlayer` 直接驱动 `setCurrentIndexSync` / `stopCurrentTask`，把 `m_curMusicProperties` 与任务状态撕成两半。
+
+## 补记（2026-12-17，#584）
+
+设备枚举与选择经裁决为**显式不支持**（不造桩、不补齐实现）：`AudioDevice::getDeviceList()` 恒返回空表、`AudioDevice::selectDevice()` 恒返回 -1；`AudioDevice::Impl` 两处 `// TODO: implement` 已改为显式口径，未使用的 `AudioDevice::m_deviceList` 成员已删除。上文「设备枚举与选择转发给真实设备、不模拟」的接口边界描述保留——`IAudioDevice` 11 个方法签名不变，测试替身 `AudioDeviceDouble` 仍原样转发；生产代码仍零调用者，`Player` / `AppUiTests` 行为不变，不新增公开能力位或错误码。依据：产品口径 `doc/app-ui-spec.md:809` 不做多输出设备选择、CI 全用 `SDL_AUDIODRIVER=dummy`、真实多设备行为不可自动化；研究快照 `docs/research/todo-closeout-facts.md`（`research/todo-closeout-facts` @ `8ba7c1898`）。

@@ -39,9 +39,6 @@ public:
     void clearQueue() override;
 
 private:
-    std::vector<AudDevPair> m_deviceList;
-
-private:
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };

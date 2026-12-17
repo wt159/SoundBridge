@@ -258,39 +258,6 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     m_firstFramePos = pos;
     m_fixedHeader   = header;
 
-    // XINGSeeker *seeker = XINGSeeker::CreateFromSource(m_dataSource, mFirstFramePos);
-    // if (seeker == NULL) {
-    //     mSeeker = VBRISeeker::CreateFromSource(m_dataSource, post_id3_pos);
-    // } else {
-    //     mSeeker = seeker;
-    //     int encd = seeker->getEncoderDelay();
-    //     int encp = seeker->getEncoderPadding();
-    //     if (encd != 0 || encp != 0) {
-    //         mMeta.setInt32(kKeyEncoderDelay, encd);
-    //         mMeta.setInt32(kKeyEncoderPadding, encp);
-    //     }
-    // }
-    void *mSeeker = NULL; // FIXME:
-    if (mSeeker != NULL) {
-        // While it is safe to send the XING/VBRI frame to the decoder, this will
-        // result in an extra 1152 samples being output. In addition, the bitrate
-        // of the Xing header might not match the rest of the file, which could
-        // lead to problems when seeking. The real first frame to decode is after
-        // the XING/VBRI frame, so skip there.
-        size_t frame_size;
-        int sample_rate;
-        int num_channels;
-        int bitrate;
-        GetMPEGAudioFrameSize(header, &frame_size, &sample_rate, &num_channels, &bitrate);
-        pos += frame_size;
-        if (!Resync(m_dataSource, 0, &pos, &post_id3_pos, &header)) {
-            // mInitCheck will remain NO_INIT
-            return;
-        }
-        m_firstFramePos = pos;
-        m_fixedHeader   = header;
-    }
-
     size_t frame_size;
     int sample_rate;
     int num_channels;
@@ -321,9 +288,10 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     m_spec.numChannel = static_cast<uint32_t>(num_channels);
     LOGI("sample_rate: %d, bitrate: %d, num_channels: %d", sample_rate, bitrate, num_channels);
 
+    // 时长按首帧码率估算（#585 裁决）：CBR 精确；仓库 3 份 MP3 素材均为 CBR（Info 头、
+    // 无 Xing/VBRI），VBR 素材与覆盖均无，不接回 XING/VBRI seeker。逐位沿用原估算式。
     int64_t durationUs;
-
-    if (mSeeker == NULL /* || !mSeeker->getDuration(&durationUs) */) {
+    {
         off64_t fileSize;
         if (m_dataSource->getSize(&fileSize) == OK) {
             off64_t dataLength = fileSize - m_firstFramePos;

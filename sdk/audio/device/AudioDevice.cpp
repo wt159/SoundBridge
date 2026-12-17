@@ -88,15 +88,16 @@ AudioDevice::Impl::~Impl()
 int AudioDevice::Impl::getDeviceList(std::vector<AudDevPair> &devList)
 {
     (void)devList;
-    // TODO: implement
+    // 设备枚举显式不支持（#584 裁决）：恒返回空表，不造桩。
+    // 产品不做多输出设备选择（doc/app-ui-spec.md §809）；将来实现另立票。
     return 0;
 }
 
 int AudioDevice::Impl::selectDevice(uint64_t id)
 {
     (void)id;
-    // TODO: implement
-    return 0;
+    // 设备选择显式不支持（#584 裁决）：任何 id 恒返回 -1。
+    return -1;
 }
 
 int AudioDevice::Impl::getAudioSpec(AudioSpec &spec)
