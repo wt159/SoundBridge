@@ -186,11 +186,52 @@ def audit_command_port() -> None:
 
 
 def audit_abi() -> None:
-    m = re.search(r"#define\s+SOUNDBRIDGE_ABI_VERSION\s+(\d+)", read(VERSION_H))
+    """#592：ABI 宏（version.h）↔ 文档不变式锚双向比对 + 版本串与版本宏自洽。"""
+    vh = read(VERSION_H)
+    m = re.search(r"#define\s+SOUNDBRIDGE_ABI_VERSION\s+(\d+)", vh)
     if not m:
         failures.append("  [FAIL] version.h 里找不到 SOUNDBRIDGE_ABI_VERSION")
+    else:
+        abi = m.group(1)
+        # 文档侧锚：`SOUNDBRIDGE_ABI_VERSION` **N**，取最后一条匹配（与 audit_criteria 取末条同构）。
+        spec = read(INSTR_SPEC)
+        anchors = list(
+            re.finditer(r"`SOUNDBRIDGE_ABI_VERSION`\s+\*\*(\d+)\*\*", spec)
+        )
+        if not anchors:
+            failures.append(
+                "  [FAIL] doc/error-and-instrumentation-spec.md 找不到 "
+                "`SOUNDBRIDGE_ABI_VERSION` **N** 形态的不变式锚"
+            )
+        else:
+            last = anchors[-1]
+            anchor_line = spec[: last.start()].count("\n") + 1
+            if last.group(1) != abi:
+                bad(
+                    "SOUNDBRIDGE_ABI_VERSION（version.h ↔ 文档锚）",
+                    f"doc/error-and-instrumentation-spec.md:{anchor_line} 的 {last.group(1)}",
+                    f"version.h 的 {abi}",
+                )
+            else:
+                ok(
+                    "SOUNDBRIDGE_ABI_VERSION",
+                    f"{abi}（version.h ↔ doc/error-and-instrumentation-spec.md:{anchor_line}）",
+                )
+
+    major = re.search(r"#define\s+SOUNDBRIDGE_VERSION_MAJOR\s+(\d+)", vh)
+    minor = re.search(r"#define\s+SOUNDBRIDGE_VERSION_MINOR\s+(\d+)", vh)
+    patch = re.search(r"#define\s+SOUNDBRIDGE_VERSION_PATCH\s+(\d+)", vh)
+    vstr = re.search(r'#define\s+SOUNDBRIDGE_VERSION_STRING\s+"([^"]*)"', vh)
+    if not (major and minor and patch and vstr):
+        failures.append(
+            "  [FAIL] version.h 缺 SOUNDBRIDGE_VERSION_MAJOR/MINOR/PATCH 或 SOUNDBRIDGE_VERSION_STRING"
+        )
         return
-    ok("SOUNDBRIDGE_ABI_VERSION", m.group(1))
+    expected = f"{major.group(1)}.{minor.group(1)}.{patch.group(1)}"
+    if vstr.group(1) != expected:
+        bad("SOUNDBRIDGE_VERSION_STRING（版本宏自洽）", expected, vstr.group(1))
+    else:
+        ok("SOUNDBRIDGE_VERSION_STRING", f"{vstr.group(1)} == {expected}")
 
 
 def audit_app_ui_ports() -> None:
