@@ -10,16 +10,18 @@
 - **不引入第二真相源**。期望值一律从文档自身读（§9.7.2 的最新计数注记、`kAnchors` 的长度、
   `defaultExtractorMap` 的键），脚本只做「文档 vs 源码 vs 文档」的交叉比对，不存任何基线数字。
 - 只读，不改任何文件。
-- 纯标准库；`--ctest` 可选（需要已配置的 `build/`，只跑 `ctest -N`，不执行用例）。
+- 纯标准库；`--ctest` 可选（需要已配置的 `build/`，跑 `ctest -N` 与
+  `ctest --show-only=json-v1` 读属性，不执行用例）。
 
 用法：
     python scripts/audit_invariants.py                # 文档与源码交叉比对
-    python scripts/audit_invariants.py --ctest        # 附加 ctest 目标数
+    python scripts/audit_invariants.py --ctest        # 附加 ctest 目标数与属性守卫
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -303,6 +305,115 @@ def audit_ctest() -> None:
         failures.append("  [FAIL] ctest -N 未给出 Total Tests（build/ 是否已配置？）")
         return
     ok("ctest 目标", m.group(1))
+
+
+# ---------------------------------------------------------------- ctest 属性守卫（地图 #577 / #580）
+
+# 期望值来自 2026-12-17 #580 裁决（doc/test-integrity-spec.md §7.4 的 #580 注记）。
+# 真源是 sdk/test/CMakeLists.txt 与 app/CMakeLists.txt 的求值结果：用
+# `ctest --show-only=json-v1` 读求值后的属性（configure 后、build 前可用），
+# 锁定 15 个目标的 TIMEOUT 与 ENVIRONMENT 注入，不扫 CMakeLists 原文。
+CTEST_LEGACY_TIMEOUT_60 = (
+    "sdk_core_tests",
+    "sdk_resample_tests",
+    "sdk_decode_tests",
+    "sdk_player_tests",
+    "sdk_extractor_iso_tests",
+    "sdk_media_smoke",
+    "sdk_extractor_spec_tests",
+)
+CTEST_BADINPUT_TIMEOUT_60 = (
+    "sdk_badinput_rejection_tests",
+    "sdk_badinput_frames_tests",
+    "sdk_badinput_duration_tests",
+    "sdk_badinput_tags_tests",
+)
+CTEST_UNIT_TIMEOUT_180 = ("sdk_unit_tests", "sdk_streaming_tests", "sdk_interaction_tests")
+# SB_MEDIA_DIR 经 `cmake -E env` 注入在 test 的 command 里：2 个 legacy 目标本就带
+# （sdk_media_smoke / sdk_extractor_spec_tests），#567 又给 7 个 UnitTests 目标补齐，共 9 个。
+CTEST_SB_MEDIA_DIR = (
+    "sdk_media_smoke",
+    "sdk_extractor_spec_tests",
+    *CTEST_BADINPUT_TIMEOUT_60,
+    *CTEST_UNIT_TIMEOUT_180,
+)
+CTEST_APP_UI = "sdk_app_ui_tests"
+CTEST_APP_UI_ENV = ("QT_QPA_PLATFORM=offscreen", "SDL_AUDIODRIVER=dummy")
+
+
+def audit_ctest_properties() -> None:
+    """#580：ctest 求值后的 TIMEOUT / 环境注入 / 目标集合必须与裁决一致。"""
+    build = ROOT / "build"
+    if not build.is_dir():
+        notes.append("  [skip] ctest 属性：build/ 不存在")
+        return
+    proc = subprocess.run(
+        ["ctest", "--show-only=json-v1"],
+        cwd=str(build),
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        failures.append(
+            f"  [FAIL] ctest --show-only=json-v1 失败: {proc.stderr.strip()[:200]}"
+        )
+        return
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError as exc:
+        failures.append(f"  [FAIL] ctest --show-only=json-v1 输出不是合法 JSON: {exc}")
+        return
+
+    tests: dict[str, dict] = {}
+    commands: dict[str, list] = {}
+    for entry in payload.get("tests", []):
+        props = {p.get("name"): p.get("value") for p in entry.get("properties", [])}
+        tests[entry.get("name", "")] = props
+        commands[entry.get("name", "")] = entry.get("command", [])
+
+    expected_timeouts: dict[str, int] = {}
+    for name in CTEST_LEGACY_TIMEOUT_60 + CTEST_BADINPUT_TIMEOUT_60:
+        expected_timeouts[name] = 60
+    for name in CTEST_UNIT_TIMEOUT_180:
+        expected_timeouts[name] = 180
+    expected_timeouts[CTEST_APP_UI] = 120
+
+    if sorted(tests) != sorted(expected_timeouts):
+        bad("ctest 目标名集合", sorted(expected_timeouts), sorted(tests))
+    else:
+        ok("ctest 目标名集合", f"{len(tests)} 个")
+
+    mismatched = []
+    for name, want in expected_timeouts.items():
+        if name not in tests:
+            continue
+        got = tests[name].get("TIMEOUT")
+        if got is None or abs(float(got) - want) > 1e-6:
+            mismatched.append(f"{name}: {got} != {want}")
+    if mismatched:
+        failures.append(f"  [FAIL] ctest TIMEOUT 与裁决不一致: {mismatched}")
+    else:
+        ok("ctest TIMEOUT", "legacy+badinput=60 / unit+streaming+interaction=180 / app_ui=120")
+
+    # SB_MEDIA_DIR 经 `cmake -E env` 注入在 test 的 command 里（不是 ENVIRONMENT 属性）。
+    with_media = {
+        name
+        for name, cmd in commands.items()
+        if any(str(token).startswith("SB_MEDIA_DIR=") for token in cmd)
+    }
+    want_media = set(CTEST_SB_MEDIA_DIR)
+    if with_media != want_media:
+        bad("ctest SB_MEDIA_DIR 注入目标", sorted(want_media), sorted(with_media))
+    else:
+        ok("ctest SB_MEDIA_DIR 注入目标", len(with_media))
+
+    app_env = {str(item) for item in (tests.get(CTEST_APP_UI, {}).get("ENVIRONMENT") or [])}
+    missing = [item for item in CTEST_APP_UI_ENV if item not in app_env]
+    if missing:
+        failures.append(f"  [FAIL] sdk_app_ui_tests 环境缺: {missing}")
+    else:
+        ok("sdk_app_ui_tests 环境", " + ".join(CTEST_APP_UI_ENV))
 
 
 # ---------------------------------------------------------------- 错误码 / 文案 / 观测出口（地图 #549）
@@ -596,6 +707,7 @@ def main() -> int:
     audit_metrics()
     if args.ctest:
         audit_ctest()
+        audit_ctest_properties()
 
     print("终态不变量核验")
     print("=" * 60)

@@ -475,7 +475,7 @@ bool MusicPlayer::Impl::setAudioDeviceForTest(std::shared_ptr<IAudioDevice> devi
     return true;
 }
 
-void MusicPlayer::Impl::_addMusic(const std::string &musicPath) { }
+void MusicPlayer::Impl::_addMusic(const std::string &) { }
 
 void MusicPlayer::Impl::_play()
 {

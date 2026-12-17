@@ -5,12 +5,14 @@ project(SoundBridge_PROJECT)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/utils.cmake)
 include(CTest)
 
-# 编译器警告守卫（地图 #561 / #565）：首方目标（sdk / app 及测试）把现有 -Wall 警告视为错误。
+# 编译器警告守卫（地图 #561 / #565 / #577 / #580）：首方目标（sdk / app 及测试）把 -Wall -Wextra
+# 警告视为错误。2026-12-17 #580 定向推翻 #565 D4 的「不扩 -Wextra」一句（其余保留），
+# 存量 11 条已清；口径见 doc/test-integrity-spec.md §7.4 的 #580 注记。
 # 刻意放在根工程而不是 toolchain / cmake/utils.cmake：toolchain 也被 sdk/3rdparty 复用
 # （会先撞第三方 228 行告警；Windows toolchain 在 3rdparty 缓存 key 内，改动会失效重走
-# 约 24 分钟冷构建），utils.cmake 被 sdk/3rdparty/CMakeLists.txt include。不新增警告类别。
+# 约 24 分钟冷构建），utils.cmake 被 sdk/3rdparty/CMakeLists.txt include。
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-Werror)
+    add_compile_options(-Werror -Wextra)
 endif()
 
 # 版本真源派生（doc/distribution-spec.md §2.2 / ADR 0023）：读根目录 VERSION，

@@ -315,6 +315,10 @@ inline int  skippedCount();
 
 > **2026-12-16 #565 注记**：静态不变量审计已进入 CI 门禁——`sdk-coverage.yml`（`Configure coverage build` 后）与 `sdk-windows.yml`（`PKG-A13` 后，设 `PYTHONUTF8=1`）各插 `audit_invariants.py --ctest` 硬门禁步，另增轻量 `invariants.yml` 覆盖纯文档提交（不带 `--ctest`）。不新增 ctest 目标（仍 15）；审计不注册为 ctest 目标（§4.6 语义不变）；覆盖率门禁仍 33%（见 §7.3 的 #566 注记）。
 
+> **2026-12-17 #579 注记**：`master` 启用 classic branch protection（`PUT /repos/wt159/SoundBridge/branches/master/protection`）：`required_status_checks = {strict: false, contexts: ["invariants"]}`（check 名 = job id）、`enforce_admins: true`、不要求人工 review（`required_pull_request_reviews: null`）、`allow_force_pushes: false`、`allow_deletions: false`。**required 只放 `invariants` 一个**：`coverage` / `windows` 的 paths 过滤在纯文档 PR 不触发，设为 required 会永久 Pending。`invariants.yml` 的 `pull_request` 去掉 `paths`（无条件跑，整 run 约 21–22 s），`push` 的 `paths` 与两条主 workflow 的 paths 不改。回退：`gh api -X DELETE repos/wt159/SoundBridge/branches/master/protection`。研究快照见 `docs/research/gate-hardening-facts.md`（`research/gate-hardening-facts` @ `c04a5eb23`）。
+
+> **2026-12-17 #580 注记**：① **机械守卫扩项**——`scripts/audit_invariants.py` 新增 `audit_ctest_properties()`（常驻审计项 12 → 13），随 `--ctest` 执行，用 `ctest --show-only=json-v1` 的求值结果校验 15 个目标的属性：7 个 legacy 目标 + 4 个 badinput 目标 `TIMEOUT 60`、`sdk_unit_tests` / `sdk_streaming_tests` / `sdk_interaction_tests` `TIMEOUT 180`、`sdk_app_ui_tests` `TIMEOUT 120` 且 `ENVIRONMENT` 含 `QT_QPA_PLATFORM=offscreen` 与 `SDL_AUDIODRIVER=dummy`；`SB_MEDIA_DIR=` 经 `cmake -E env` 注入在 test 的 `command` 里，恰为 9 个目标（2 个 legacy `sdk_media_smoke` / `sdk_extractor_spec_tests` + 7 个 UnitTests 目标）。`// env-dep:` 注释与 `TestSdkSuite` 计数不入审计（#568 维持）。② **警告面**——根 `CMakeLists.txt` 首方目标编译选项 `-Werror` → `-Werror -Wextra`，并清掉 11 条存量（10 条 `-Wunused-parameter`：`MusicPlayer.cpp` 1、`AudioDevice.cpp` 2、`AudioResample.cpp` 1、`AudioDecode.cpp` 1、`ASFExtractor.cpp` 4、`ID3.cpp` 1；1 条 `-Wtype-limits`：`TestSdkSuite.cpp` 的 unsigned `>= 0` 改 `> 0`）；两套 toolchain、`cmake/utils.cmake`、ARM toolchain、`sdk/3rdparty` 与第三方 228 条告警不动。本注记**定向推翻 #565 D4 的「不扩 `-Wextra`」一句**，D4 其余（`-Werror` 只在根 `CMakeLists.txt` 对首方目标、不改 toolchain / `utils.cmake` / ARM）保留。
+
 ## 8. 「补齐」的验收定义
 
 ### 8.1 完成的五条

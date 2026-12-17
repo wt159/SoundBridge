@@ -944,7 +944,7 @@ bool test_extractor_spec()
                 AudioSpec s  = ext->getAudioSpec();
                 ok          &= check(s.sampleRate > 0, "ExtractorSpec ogg sampleRate");
                 ok          &= check(s.numChannel > 0, "ExtractorSpec ogg numChannel");
-                ok          &= check(s.durationMs >= 0, "ExtractorSpec ogg durationMs");
+                ok          &= check(s.durationMs > 0, "ExtractorSpec ogg durationMs");
                 // OGG/Vorbis: bitsPerSample/format NOT asserted (lossy)
             }
         }

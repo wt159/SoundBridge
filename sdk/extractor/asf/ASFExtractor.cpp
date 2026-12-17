@@ -675,6 +675,8 @@ status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dat
 
 sdk_utils::status_t ASFExtractor::parseOpaqueData(off64_t stOffset, ASF::DataPacket &dataPacket)
 {
+    (void)stOffset;
+    (void)dataPacket;
     // TODO: parse opaque data
     LOGI("%s: exit", __func__);
     return OK;
@@ -900,6 +902,8 @@ sdk_utils::status_t ASFExtractor::parsePayloadData(off64_t stOffset, ASF::DataPa
 
 status_t ASFExtractor::parseIndexObject(off64_t stOffset, ASF::Object &indexObj)
 {
+    (void)stOffset;
+    (void)indexObj;
     // TODO: parse index object
     LOGI("%s: exit", __func__);
     return OK;
