@@ -55,6 +55,8 @@ demuxer 按内容判定。）
 - **设备侧不用动**：设备规格固定 `AUDIO_S16SYS`，`applyGainRamp` 作用于**设备格式**的 ring 输出（`MusicPlayer.cpp:912` 传的是 `m_devSpec.format`），24-bit 永远到不了增益环节——#520 普查里「增益也缺 S24」那一条只对「设备本身就是 24-bit」成立，而设备不是。
 - **两种素材路径不可互相替代**：覆盖度矩阵（`AudioDecodeProcess`）只证明「24-bit 提取 + 时长推导」；「24-bit 能播」由 `sdk/test/unit/test_stream_decoder.cpp` 的 `24-bit source is resampled to the device format instead of failing at start` 锁（`start()` 必须成功 + 产出字节量在下界之上）。`MediaSmoke` 走的是 `AudioDecodeProcess`，**不碰 `AudioResample` 与设备，绿了也不算可播**。
 
+> **2026-12-17 #585 注记**：WAV 的 `WAVE_FORMAT_IEEE_FLOAT` 仅支持 32-bit；64-bit double **明确不支持并拒绝**（非扩展格式与 `WAVE_FORMAT_EXTENSIBLE` 子格式走同一份位深白名单，两个入口都返回 `ERROR_UNSUPPORTED`；用例 `test_extractor_isolated.cpp`「WAV 64-bit IEEE float is rejected (plain and WAVE_FORMAT_EXTENSIBLE)」）。
+
 ### chunk 对齐：已知块也要补 padding（2026-12-12，[#521](https://github.com/wt159/SoundBridge/issues/521)）
 
 AIFF/AIFC 的 chunk 一律在**偶字节边界**上对齐：`chunkSize` 为奇数时，其后还有 1 字节 padding，而 padding **不计入** `chunkSize`。这条与 chunk 是否被识别无关，但曾经的实现只在**未知块**分支里补，于是「尾部带 padding 的已知块」把解析器带偏：
@@ -162,6 +164,8 @@ mp3/ogg 的提取器 `bytesPerSample` 是 0（会除零），而 aac/asf/mp3/wma
 > **2026-12-12 更正（同日的 [#523](https://github.com/wt159/SoundBridge/issues/523) 漏改）**：上面那一行如今只剩 `.wsig` 有效——`.au` / `.nsp` / `.w64` 在当天已注册并移入上方的「受支持」表（素材本就随仓库下发，这正是原文「素材或许可解」的由来；`.wsig` 则由 `test_extractor_isolated.cpp` 的确定性拒绝用例锁住）。这不是规格变更，而是同一提交内的**表格同步缺陷**（本文件「维护规则」第 1、2 条要求新增/摘除格式必须同步本表）。原文保留不回改，判定按本条；下一轮审计看到这一行请按「只剩 `.wsig`」读。
 
 > **2026-12-13 更正（[#527](https://github.com/wt159/SoundBridge/issues/527)）**：上表**头两行已作废**——`.amr` 与 `.opus` 都在当天注册并移入「受支持」表。两行原文的**理由**也随实测改写：`.amr` 不再指向 `ASFExtractor`（改走通用 avformat 读取器），`.opus` 之所以长期不可用，不是「没有 Opus 解码器」（`avcodec` 有 `opus`），而是**没有包供给路径**——`OGGExtractor` 只有 libvorbisfile / libFLAC 两条原生分支、且无包工厂，`packetCount()` 落到基类默认 0 ⇒ 解码线程末尾 `decode failed`；ffmpeg 的 opus parser 又对完整包一包都不吐（见上表 `.opus` 行）。原文保留不回改，判定按本条。
+
+> **2026-12-17 #585 注记**：`.wsig` 维持拒绝（`#519` 裁定、`#523` 落地用例；ffmpeg 4.4.4 无 `wsig` demuxer）。它是唯一未注册的扩展名：工厂注册表 19 / `defaultExtractorMap` 18 都不含它，素材 `music/music-wwsig.wsig` 已 tracked，确定性拒绝用例在 `sdk/test/unit/test_extractor_isolated.cpp`「wsig stays unsupported even with sniffing enabled」（素材缺失时 `skipCase`，当前实跑 1 例 5 断言全过）。上面 `.au / .nsp / .w64 / .wsig` 行与 2026-12-12 更正注原文保留不回改。
 
 ## spec 完整性约定（来源 [#21](https://github.com/wt159/SoundBridge/issues/21)）
 

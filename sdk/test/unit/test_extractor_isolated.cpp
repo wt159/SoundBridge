@@ -3,12 +3,69 @@
 #include "../fixtures/SyntheticAiff.hpp"
 #include <cstring>
 #include "../fixtures/TempMediaDir.hpp"
+#include <cstdint>
 #include <string>
+#include <vector>
 #include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
 #include <ExtractorFactory.h>
 #include <FileSource.h>
 #include <doctest/doctest.h>
+
+namespace {
+// #585：合成 WAV 字节（IEEE float 等任意 formatTag）。extensible 时写 40 字节 fmt chunk，
+// SubFormat GUID 尾 14 字节与 WAVExtractor 的 WAVEEXT_SUBFORMAT 一致，前 2 字节为 formatTag。
+std::vector<char> makeFloatWavBytes(uint16_t formatTag, uint16_t bitsPerSample, bool extensible)
+{
+    const uint16_t channels    = 1;
+    const uint32_t sampleRate  = 8000;
+    const uint16_t bytesEach   = static_cast<uint16_t>(bitsPerSample / 8);
+    const uint16_t blockAlign  = static_cast<uint16_t>(channels * bytesEach);
+    const uint32_t dataSize    = static_cast<uint32_t>(blockAlign) * 2;
+    const uint32_t fmtSize     = extensible ? 40u : 16u;
+
+    auto putU16 = [](std::vector<char> &b, size_t off, uint16_t v) {
+        b[off]     = static_cast<char>(v & 0xFF);
+        b[off + 1] = static_cast<char>((v >> 8) & 0xFF);
+    };
+    auto putU32 = [](std::vector<char> &b, size_t off, uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            b[off + i] = static_cast<char>((v >> (8 * i)) & 0xFF);
+        }
+    };
+
+    std::vector<char> bytes(12 + 8 + fmtSize + 8 + dataSize, 0);
+    std::memcpy(&bytes[0], "RIFF", 4);
+    putU32(bytes, 4, static_cast<uint32_t>(bytes.size() - 8));
+    std::memcpy(&bytes[8], "WAVE", 4);
+
+    size_t off = 12;
+    std::memcpy(&bytes[off], "fmt ", 4);
+    putU32(bytes, off + 4, fmtSize);
+    off += 8;
+    putU16(bytes, off, extensible ? 0xFFFE : formatTag);
+    putU16(bytes, off + 2, channels);
+    putU32(bytes, off + 4, sampleRate);
+    putU32(bytes, off + 8, sampleRate * blockAlign);
+    putU16(bytes, off + 12, blockAlign);
+    putU16(bytes, off + 14, bitsPerSample);
+    if (extensible) {
+        putU16(bytes, off + 16, 22);            // cbSize
+        putU16(bytes, off + 18, bitsPerSample); // validBitsPerSample
+        putU32(bytes, off + 20, channels);      // channelMask
+        putU16(bytes, off + 24, formatTag);
+        static const unsigned char kSubFormatTail[14] = {
+            0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80,
+            0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71
+        };
+        std::memcpy(&bytes[off + 26], kSubFormatTail, sizeof(kSubFormatTail));
+    }
+    off += fmtSize;
+    std::memcpy(&bytes[off], "data", 4);
+    putU32(bytes, off + 4, dataSize);
+    return bytes;
+}
+} // namespace
 
 TEST_SUITE("ExtractorIsolated")
 {
@@ -537,5 +594,33 @@ TEST_SUITE("ExtractorIsolated")
         REQUIRE(source != nullptr);
         REQUIRE(source->initCheck() == sdk_utils::OK);
         CHECK(extractor == nullptr);
+    }
+
+    /* #585：WAV 的 IEEE float 只支持 32-bit——64-bit double 明确拒绝。非扩展
+       WAVE_FORMAT_IEEE_FLOAT 与 WAVE_FORMAT_EXTENSIBLE 子格式两个入口口径一致：
+       此前只有非扩展分支校验位深，EXTENSIBLE 分支解析出子格式后不校验。 */
+    TEST_CASE("WAV 64-bit IEEE float is rejected (plain and WAVE_FORMAT_EXTENSIBLE)")
+    {
+        const uint16_t kWaveFormatIeeeFloat = 3;
+
+        TempMediaDir temp("wavFloat64");
+        const std::string plainPath
+            = temp.write("float64.wav", makeFloatWavBytes(kWaveFormatIeeeFloat, 64, false));
+        const std::string extPath = temp.write("float64-ext.wav",
+                                               makeFloatWavBytes(kWaveFormatIeeeFloat, 64, true));
+        REQUIRE_FALSE(plainPath.empty());
+        REQUIRE_FALSE(extPath.empty());
+
+        std::shared_ptr<FileSource> plainSource(new FileSource(plainPath.c_str()));
+        REQUIRE(plainSource->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> plainExtractor(
+            ExtractorFactory::createExtractor(plainSource.get(), ".wav", true));
+        CHECK(plainExtractor == nullptr);
+
+        std::shared_ptr<FileSource> extSource(new FileSource(extPath.c_str()));
+        REQUIRE(extSource->initCheck() == sdk_utils::OK);
+        std::unique_ptr<ExtractorHelper> extExtractor(
+            ExtractorFactory::createExtractor(extSource.get(), ".wav", true));
+        CHECK(extExtractor == nullptr);
     }
 }

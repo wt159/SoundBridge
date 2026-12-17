@@ -11,8 +11,9 @@
  * @details 生产路径的唯一实现是 AudioDevice；测试侧用装饰器替身包住它，按脚本注入失败。
  *          决策见 doc/buffering-switching-spec.md §7.2 与 docs/adr/0011。
  *
- * 接口覆盖 AudioDevice 的全部公开实例方法。设备枚举与选择也在接口内，但生产侧只是
- * 转发 SDL；替身不承担设备表保真责任。静态测试钩子不进本接口。
+ * 接口覆盖 AudioDevice 的全部公开实例方法。设备枚举与选择也在接口内（方法签名保留），
+ * 但 2026-12-17 #584 裁决为**显式不支持**：getDeviceList() 恒返回空表、selectDevice()
+ * 恒返回 -1（将来实现另立票）；替身仍原样转发内层，不承担设备表保真责任。静态测试钩子不进本接口。
  */
 class IAudioDevice {
 public:

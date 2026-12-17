@@ -19,7 +19,8 @@ TEST_SUITE("AudioDevice")
     {
         AudioDevice device;
         auto devList = device.getDeviceList();
-        CHECK(devList.size() >= 0);
+        // #584：设备枚举显式不支持——恒返回空表。
+        CHECK(devList.empty());
     }
 
     TEST_CASE("Get device spec")
@@ -102,13 +103,9 @@ TEST_SUITE("AudioDevice")
     {
         AudioDevice device;
 
-        auto devList = device.getDeviceList();
-        if (!devList.empty()) {
-            int selectResult = device.selectDevice(devList[0].first);
-            CHECK(selectResult == 0);
-        } else {
-            CHECK(true);
-        }
+        // #584：设备枚举/选择显式不支持——表恒空，任何 id 都返回 -1。
+        CHECK(device.getDeviceList().empty());
+        CHECK(device.selectDevice(0) == -1);
     }
 
     TEST_CASE("Multiple open/close cycles")
@@ -142,7 +139,9 @@ TEST_SUITE("AudioDevice")
 
         auto devList1 = device.getDeviceList();
         auto devList2 = device.getDeviceList();
-        CHECK(devList1.size() == devList2.size());
+        // #584：显式不支持——两次都恒为空表。
+        CHECK(devList1.empty());
+        CHECK(devList2.empty());
     }
 
     TEST_CASE("Select invalid device")
@@ -150,7 +149,8 @@ TEST_SUITE("AudioDevice")
         AudioDevice device;
 
         int result = device.selectDevice(99999);
-        CHECK(result == 0);
+        // #584：无效 id 与有效 id 一样被显式拒绝（-1），不再是桩的 0。
+        CHECK(result == -1);
     }
 
     TEST_CASE("Default audio spec values")
