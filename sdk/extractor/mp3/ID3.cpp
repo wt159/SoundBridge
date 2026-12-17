@@ -889,6 +889,7 @@ static size_t StringSize(const uint8_t *start, size_t limit, uint8_t encoding)
 
 const void *ID3::getAlbumArt(size_t *length, std::string *mime) const
 {
+    (void)mime;
     *length = 0;
     // mime->append("");
 

@@ -87,12 +87,14 @@ AudioDevice::Impl::~Impl()
 
 int AudioDevice::Impl::getDeviceList(std::vector<AudDevPair> &devList)
 {
+    (void)devList;
     // TODO: implement
     return 0;
 }
 
 int AudioDevice::Impl::selectDevice(uint64_t id)
 {
+    (void)id;
     // TODO: implement
     return 0;
 }

@@ -87,7 +87,7 @@ AudioDecode::Impl::Impl(AudioCodecID codec, AudioDecodeCallback *callback,
     LOG_INFO(LOG_TAG, "av log level: %d", av_log_get_level());
     av_log_set_level(AV_LOG_TRACE);
     LOG_INFO(LOG_TAG, "av log level: %d", av_log_get_level());
-    av_log_set_callback([](void *avcl, int level, const char *fmt, va_list vl) {
+    av_log_set_callback([](void *, int level, const char *fmt, va_list vl) {
         char line[1024];
         vsnprintf(line, sizeof(line), fmt, vl);
         switch (level) {

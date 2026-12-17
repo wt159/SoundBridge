@@ -6,6 +6,10 @@ name: invariants
 # 把 doc/** 塞进两条主 workflow 会让每次文档改动触发 16m + 5m 全量构建，代价不可接受；
 # 因此单开一条轻量 workflow 只跑不带 --ctest 的审计（ctest 目标数由主 workflow 的
 # --ctest 步承担）。不改现有两条 workflow 的 paths 过滤。
+# 2026-12-17（#579）：pull_request **不带 paths**（无条件跑）——本 workflow 的 check 是
+# master 分支保护唯一 required status check；paths 过滤会让不匹配的 PR（根元数据 /
+# music/** / licenses/** 等 50 个 tracked 文件）永远不产生 check、required 卡 Pending。
+# push 的 paths 保留（合并后只在相关改动上重跑）。
 on:
   push:
     branches:
@@ -22,17 +26,6 @@ on:
       - 'VERSION'
       - '.github/workflows/invariants.yml'
   pull_request:
-    paths:
-      - 'doc/**'
-      - 'docs/**'
-      - 'AGENTS.md'
-      - 'CMakeLists.txt'
-      - 'cmake/**'
-      - 'app/**'
-      - 'scripts/**'
-      - 'sdk/**'
-      - 'VERSION'
-      - '.github/workflows/invariants.yml'
   workflow_dispatch:
 
 concurrency:
