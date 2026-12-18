@@ -13,7 +13,6 @@
 #include <chrono>
 #include <doctest/doctest.h>
 #include <cstdio>
-#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -99,7 +98,6 @@ bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
 }
 
 using sb_test::writeBytes;
-
 
 // 播放器把控制命令丢进工作队列异步执行，固定 sleep 容易跑在命令前面。
 bool waitForState(MusicPlayer &player, MusicPlayerState want, int timeoutMs = 3000)

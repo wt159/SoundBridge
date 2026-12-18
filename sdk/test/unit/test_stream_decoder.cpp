@@ -34,7 +34,6 @@ AudioSpec makeDevSpec()
 using sb_test::waitForDecoderState;
 using sb_test::waitForDecoderStateWithDrain;
 
-
 // P1-1：可观测注入指针的合成数据源。override setAbortFlag 仍委托基类保存，
 // 于是 abortRequested() 走基类默认实现，injectedFlag() 暴露绑定状态供断言。
 class AbortProbeSource : public DataSourceBase {

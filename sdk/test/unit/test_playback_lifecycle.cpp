@@ -42,7 +42,6 @@ constexpr size_t kAvioHeadroomBytes = 64 * 1024;
 
 using sb_test::makeSpec;
 
-
 // PCM 内容带位置指纹：每 1024 字节抬一格。用来判断「消费端拿到的到底是哪一段」——
 // 只有内容本身能区分「seek 到 900 ms」与「seek 到 1900 ms」，位置计数器分不出来。
 char patternByteAt(size_t offset)
@@ -91,7 +90,6 @@ bool waitUntil(const std::function<bool()> &predicate, int timeoutMs)
 
 // 消费端驱动：从 ring 取走恰好 bytes 字节（跨多次 read），超时返回已取到的量。
 using sb_test::drainBytes;
-
 
 // 播放列表侧的接缝：不接设备、不进 10 ms push，只看任务所有权。
 struct RecordingPlayListCallback : public sdk::MusicPlayListCallback {

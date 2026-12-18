@@ -7,7 +7,6 @@
 #include <chrono>
 #include <cstdio>
 #include <doctest/doctest.h>
-#include <fstream>
 #include <future>
 #include <thread>
 
@@ -143,7 +142,6 @@ std::shared_ptr<MusicPlayList> makeEditPlayList(EditRecordingCallback &callback)
 }
 
 using sb_test::writeBytes;
-
 
 // 入列是异步的：轮询条目数到位。超时给得很宽——1000 次入列要各开一次文件。
 bool waitForCount(MusicPlayList &playlist, int expected, int timeoutMs = 30000)

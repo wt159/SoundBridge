@@ -13,7 +13,6 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace doctest {
@@ -205,7 +204,6 @@ createRealMediaExtractorForProcess(const RealMediaFixture &fixture, const std::s
 
 using sb_test::waitForDecoderState;
 using sb_test::waitForDecoderStateWithDrain;
-
 
 static std::vector<AudioBuffer::AudioBufferPtr> copyPacketizedMeta(const ExtractorHelper &extractor)
 {

@@ -31,7 +31,6 @@ namespace {
 
 using sb_test::writeBytes;
 
-
 std::vector<char> readBytes(const std::string &path)
 {
     std::ifstream in(path.c_str(), std::ios::binary);
