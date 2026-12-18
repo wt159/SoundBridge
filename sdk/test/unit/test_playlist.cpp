@@ -1,6 +1,7 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include <FileSource.h>
 #include <MusicPlayList.h>
 #include <chrono>
@@ -141,15 +142,8 @@ std::shared_ptr<MusicPlayList> makeEditPlayList(EditRecordingCallback &callback)
     return std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
 }
 
-bool writeBytes(const std::string &path, const std::vector<char> &bytes)
-{
-    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        return false;
-    }
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return out.good();
-}
+using sb_test::writeBytes;
+
 
 // 入列是异步的：轮询条目数到位。超时给得很宽——1000 次入列要各开一次文件。
 bool waitForCount(MusicPlayList &playlist, int expected, int timeoutMs = 30000)

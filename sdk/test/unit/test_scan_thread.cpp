@@ -5,6 +5,7 @@
 // 用 FakeAudioDevice 让「扫描期 play()」不依赖真实声卡。
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include "../mocks/PlayerMocks.hpp"
 #include <FileSearch.h>
 #include <FileSource.h>
@@ -28,15 +29,8 @@ using namespace sdk;
 
 namespace {
 
-bool writeBytes(const std::string &path, const std::vector<char> &bytes)
-{
-    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        return false;
-    }
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return out.good();
-}
+using sb_test::writeBytes;
+
 
 std::vector<char> readBytes(const std::string &path)
 {

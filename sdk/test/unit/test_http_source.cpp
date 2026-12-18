@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include "../fixtures/TestProcess.hpp"
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
@@ -716,7 +717,7 @@ std::string fileUrlFromPath(const std::string &path)
 #endif
 }
 
-// —— P2-2 解码侧观察 helper（形态同 test_stream_decoder.cpp 的同名工具）——
+// —— P2-2 解码侧观察 helper：实现见共享夹具 TestHelpers.hpp（#617）——
 
 // 本 TU 经 winsock 头链拉入了 windows.h，其 ERROR 宏与 StreamDecoderState 的
 // ERROR 成员撞名：作用域内取消宏定义，取别名后立即恢复，不影响其余代码。
@@ -729,32 +730,8 @@ const StreamDecoderState kDecoderErrorState = StreamDecoderState::ERROR;
 
 // 边排空 ring 边等目标状态（EOS 需要消费端持续排空，否则背压停在线程里）。
 // 守卫取值必须远大于被测链路预算（#130）：直通 open（嗅探 + playlist +
-// segment）秒级，解码 50s PCM 亚秒级，给 30s。
-bool waitForDecoderStateWithDrain(AudioStreamDecoder &decoder, AudioRingBuffer &ring,
-                                  StreamDecoderState expectedState, int timeoutMs)
-{
-    const int pollMs = 5;
-    int elapsed      = 0;
-    std::vector<char> drain(4096);
-    while (elapsed <= timeoutMs) {
-        while (ring.availableRead() > 0) {
-            const size_t once = std::min(drain.size(), ring.availableRead());
-            if (ring.read(drain.data(), once) == 0) {
-                break;
-            }
-        }
-        const StreamDecoderState state = decoder.state();
-        if (state == expectedState) {
-            return true;
-        }
-        if (state == kDecoderErrorState) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
-        elapsed += pollMs;
-    }
-    return false;
-}
+// segment）秒级，解码 50s PCM 亚秒级，给 30s。实现见共享夹具 TestHelpers.hpp（#617）。
+using sb_test::waitForDecoderStateWithDrain;
 
 // 按字节数排空 ring（等待生产者补齐，守卫 10s ≫ 链路预算）。
 bool drainRingBytes(AudioRingBuffer &ring, size_t bytes)

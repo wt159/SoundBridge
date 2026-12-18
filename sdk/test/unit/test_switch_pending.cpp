@@ -5,6 +5,7 @@
 // play 意图。注入开关默认 0，测完由 RAII guard 归零。
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include "../mocks/PlayerMocks.hpp"
 #include <FileSource.h>
 #include <MusicPlayList.h>
@@ -97,15 +98,8 @@ bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
     return predicate();
 }
 
-bool writeBytes(const std::string &path, const std::vector<char> &bytes)
-{
-    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        return false;
-    }
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return out.good();
-}
+using sb_test::writeBytes;
+
 
 // 播放器把控制命令丢进工作队列异步执行，固定 sleep 容易跑在命令前面。
 bool waitForState(MusicPlayer &player, MusicPlayerState want, int timeoutMs = 3000)
