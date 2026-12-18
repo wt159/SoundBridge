@@ -408,6 +408,22 @@ public:
         m_hangPlaylistFetches.store(count, std::memory_order_relaxed);
     }
     long long playlistHangCount() const { return m_playlistHangCount.load(); }
+    // 停发分片（规格 §10.1② 第三项 / 裁决 #624）：窗口冻结开关（运行期可改，原子）。
+    // 冻结时清单重载始终回最后已下发的同一窗口（MEDIA-SEQUENCE 不推进、无 ENDLIST），
+    // segment 端点仍按序号回独立 wav；m_liveSeq 照常按取回递增，playlist 404 / hang
+    // 注入窗口的序号语义不变。不压缩重载节奏：hls 受 max_reload / m3u8_hold_counters
+    // 双 1000 约束（0.5s 间隔约 500s 才 EOF，源码推断），用例只在守卫窗内断言「停滞 +
+    // 持续重载 + 不终局」，末尾 stop() 经 100ms 粒度 interrupt 打断。默认关闭，对既有
+    // 用例零影响。
+    void setLiveWindowFrozen(bool frozen)
+    {
+        if (frozen) {
+            const int lastServed = m_liveSeq.load(std::memory_order_relaxed) - 1;
+            m_frozenLiveSeq.store(lastServed > 0 ? lastServed : 0, std::memory_order_relaxed);
+        } else {
+            m_frozenLiveSeq.store(-1, std::memory_order_relaxed);
+        }
+    }
 
     std::string url(const std::string &path) const
     {
@@ -506,12 +522,16 @@ private:
     bool handleLiveWindow(Socket client, const std::string &reqPath)
     {
         if (reqPath == m_config.liveWindowPath) {
-            const int seq = m_liveSeq.fetch_add(1);
+            const int fetchSeq = m_liveSeq.fetch_add(1);
+            // 停发分片（#624）：冻结时窗口文本钉住最后已下发的窗口；注入窗口仍按
+            // 取回序号 fetchSeq 判定（序号语义不变）。
+            const int frozenSeq = m_frozenLiveSeq.load(std::memory_order_relaxed);
+            const int seq = frozenSeq >= 0 ? frozenSeq : fetchSeq;
             // P3-3 首次 open 超时面（票 #162）：发完响应头不发 body，客户端
             // rw_timeout（3s）到点以 EOF 收场。与下方 404 注入窗口互斥。
             const int hangFrom = m_hangPlaylistFromSeq.load(std::memory_order_relaxed);
             const int hangCount = m_hangPlaylistFetches.load(std::memory_order_relaxed);
-            if (hangCount > 0 && seq >= hangFrom && seq < hangFrom + hangCount) {
+            if (hangCount > 0 && fetchSeq >= hangFrom && fetchSeq < hangFrom + hangCount) {
                 m_playlistHangCount.fetch_add(1);
                 const std::string resp = "HTTP/1.1 200 OK\r\n"
                                          "Content-Type: application/vnd.apple.mpegurl\r\n"
@@ -526,7 +546,7 @@ private:
             if (m_failPlaylistFetches.load(std::memory_order_relaxed) > 0) {
                 const int from = m_failPlaylistFromSeq.load(std::memory_order_relaxed);
                 const int count = m_failPlaylistFetches.load(std::memory_order_relaxed);
-                if (seq >= from && seq < from + count) {
+                if (fetchSeq >= from && fetchSeq < from + count) {
                     m_failCount.fetch_add(1);
                     const std::string resp = "HTTP/1.1 404 Not Found\r\n"
                                              "Content-Length: 0\r\n"
@@ -879,6 +899,8 @@ private:
     std::map<std::string, long long> m_pathCounts;
     std::atomic<long long> m_failCount{0};
     std::atomic<int> m_liveSeq{0};
+    // 停发分片（#624）：冻结钉住的窗口序号（-1 = 未冻结）。
+    std::atomic<int> m_frozenLiveSeq{-1};
     // 断流注入 v2 的窗口（setPlaylistFailWindow 写、handle 线程读）。
     std::atomic<int> m_failPlaylistFromSeq{-1};
     std::atomic<int> m_failPlaylistFetches{0};

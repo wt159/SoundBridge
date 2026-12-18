@@ -67,3 +67,4 @@ ctest --test-dir build -R sdk_extractor_spec_tests --output-on-failure
 - `test_cosmos.cpp` / `test_utils.cpp` 更像纯内存单测，失败时通常不需要跑整套媒体回归。
 - `test_cosmos.cpp` 的 `Cosmos::WorkQueue` 套件（#142）盯三条结构不变量：任务 id 单调非零 / 队列自身是非空真源 / `stop()` 后队列必清空；改 `WorkQueue.hpp` 必跑它。
 - `test_live_source.cpp`（票 #159 / #162）按「事件计数为主、墙钟只作防挂死守卫」组织：注入面按 playlist 取回序号 / segment 请求序号锚定，不要改回全局请求序号（扫描期 `find_stream_info` 的 reload 次数随素材浮动）。FFmpeg hls 会跳过失败 segment 并继续推进窗口，单段失败不上提 `nullptr`；判据须让 playlist 侧触发重连或让首次 open 直接失败。
+- `test_live_source.cpp`（裁决 #624 / 落地 #626）新增「停发分片」用例 `frozen playlist window stalls without reconnect and stop returns`：注入面 = `MockHttpServer::setLiveWindowFrozen(true)`（钉住最后已下发窗口，默认关闭）；判据在冻结后两段各 4 次重载的稳定窗内数 `requestCountFor("/live")` 增量、`segmentRequestCount()` 稳定、`watch.maxPosMs` 停滞并证明 `stop()` 5 s 内返回；不要压短 `TARGETDURATION`（hls 受 `max_reload` / `m3u8_hold_counters` 双 1000 约束，约 500 s 才 EOF）。
