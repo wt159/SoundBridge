@@ -651,3 +651,7 @@ M 类逐条勾在 Release 草稿说明里，**全部勾完且 M8 通过才允许
 ## 10. 变更记录
 
 - 2026-12-02：定稿。地图 [#390](https://github.com/wt159/SoundBridge/issues/390) 收口；十张子票的裁决凝为本文件，零代码。同时向 [`app-ui-spec.md`](app-ui-spec.md) 追加 §10 定向解除注记与四条形态指针注记（§6.1 / §6.3 / §8.10 / §9.2），既有行一字未改。ADR [0023](../docs/adr/0023-version-source-and-tag-mirror.md) / [0024](../docs/adr/0024-distribution-shape-and-runtime-state.md) 同批落地。
+
+> **时点注记（2026-12-18，地图 #628 / 裁决 #631 / 落地 #633）**：本文件正文写于 2026-12-02，以下两处事实此后发生变化，原文保留不改：
+> ① `master` 已于 2026-12-17（#579）启用 classic branch protection（required 仅 `invariants`、`enforce_admins=true`、禁 force push/删分支），§7.4 的「master 无分支保护」是 2026-12-02 的实测时点陈述、现已不成立；但 required 未包含 `sdk-windows`/`sdk-coverage`，双平台 success 仍由 G3 在打 tag 时兑现。
+> ② `release-windows.yml` 的 `build` job 实际执行 ctest 15/15 + `PKG-A1`–`PKG-A11`（`PKG-A12` 在 `publish` job；`PKG-A13` 在 PR 的 `sdk-windows.yml` `-DataOnly` 步），§7.4 表中 G4 的 `PKG-A1`–`PKG-A13` 为跨 job 合计口径。
