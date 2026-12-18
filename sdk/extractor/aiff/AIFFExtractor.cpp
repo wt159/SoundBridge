@@ -8,14 +8,6 @@
 
 using namespace sdk_utils;
 using namespace AIFF;
-static bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    return source->readAt(0, buf, size) >= static_cast<ssize_t>(size);
-}
-
 bool AIFFExtractor::sniff(DataSourceBase *source)
 {
     uint8_t buf[12] = { 0 };

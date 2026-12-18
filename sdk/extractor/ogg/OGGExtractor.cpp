@@ -95,14 +95,6 @@ AudioCodecID detectCodec(const uint8_t *data, size_t size, AudioSpec &spec)
 
 } // namespace
 
-static bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    return source->readAt(0, buf, size) >= static_cast<ssize_t>(size);
-}
-
 bool OGGExtractor::sniff(DataSourceBase *source)
 {
     uint8_t buf[4] = { 0 };

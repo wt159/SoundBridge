@@ -26,15 +26,6 @@ const size_t ExtractorHelper::kUnknownPacketCount;
 
 namespace {
 
-bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    const ssize_t n = source->readAt(0, buf, size);
-    return n >= static_cast<ssize_t>(size);
-}
-
 bool matchAscii(const uint8_t *buf, size_t offset, const char *text)
 {
     for (size_t i = 0; text[i] != '\0'; ++i) {

@@ -14,14 +14,6 @@ extern "C" {
 
 using namespace sdk_utils;
 using namespace ASF;
-static bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    return source->readAt(0, buf, size) >= static_cast<ssize_t>(size);
-}
-
 bool ASFExtractor::sniff(DataSourceBase *source)
 {
     uint8_t buf[16] = { 0 };
