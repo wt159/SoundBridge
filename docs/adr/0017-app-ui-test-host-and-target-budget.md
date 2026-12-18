@@ -39,3 +39,12 @@ CI 能力（#249）：Windows `qtbase` 归档含 `Qt5Test.dll`、`Qt5TestConfig.
 - `app/CMakeLists.txt` 增加库目标与测试目标；双端 CI 均无需新增安装或环境步骤。
 - 覆盖率报表保持 sdk-only 语义；若将来要度量 app 层行覆盖，需另开 ADR 重定分母与门禁。
 - 判据索引与「能红」纪律见规格 §9.7.2 / §9.7.4；实现由图外执行票落地。
+
+## 时点注记（2026-12-19，地图 [#635](https://github.com/wt159/SoundBridge/issues/635) / 裁决 [#638](https://github.com/wt159/SoundBridge/issues/638) / 落地 [#640](https://github.com/wt159/SoundBridge/issues/640)）
+
+既有行一字不动，按「文末单一时点注记」登记正文的时点陈述（不逐处插针）：
+
+1. **目标数 14 → 15**：`:11` 的「`ctest -R sdk_` 共 14 个目标」是 2026-11-22 定稿时点记录；现行 15 个 `sdk_*` 目标（第 15 个即本 ADR 批准的 `sdk_app_ui_tests`，注册 `sdk/test/CMakeLists.txt:80-146`、`:236-286` 与 `app/CMakeLists.txt:124-128`）。`:20` 的「目标数 14 → 15 为一次性显式例外」与 `:33` 备选方案记录为当时决策记录，不动。
+2. **TIMEOUT 档位现值**：`:11` 的「老 TestSdkSuite 目标 1500、坏输入四段 120（实测 24/27/15/28 s）、快集/交互 180」为当时值；现值为 legacy 7 目标 60（`sdk/test/CMakeLists.txt:77-79`、`:87,96,105,114,127,137,146`）、坏输入四段 60（`:248-251,262`）、`sdk_unit_tests` / `sdk_streaming_tests` / `sdk_interaction_tests` 180（`:245,274,286`）、`sdk_app_ui_tests` 120（`app/CMakeLists.txt:127`）。
+3. **行号漂移**：`:11` 的分组真源行号 `sdk/test/CMakeLists.txt:185-192` 已漂移；按 #611 D3 只登记不回填。
+4. **旧耗时作废**：`:11` 的实测 `24/27/15/28 s` 已由 `sdk/test/CMakeLists.txt:214-216` 明示作废；2026-11-29 复测最坏值为 duration 17.14 / frames 28.65 / tags 25.38 / rejection 28.88 s。

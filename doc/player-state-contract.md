@@ -475,3 +475,10 @@ void setPlaylistOrder(const std::vector<int> &order); // 必须是「现有下�
 
 另：上一节里「更正（2026-11-12 同日收口）」曾有两条相邻重复，后一条是反引号未闭合的坏副本（`stop()` 写成
 `stop`），已删除，保留前一条。两条正文除该处标记外逐字相同，删除不改变任何事实与结论。
+
+## 时点注记（2026-12-19，地图 [#635](https://github.com/wt159/SoundBridge/issues/635) / 裁决 [#638](https://github.com/wt159/SoundBridge/issues/638) / 落地 [#640](https://github.com/wt159/SoundBridge/issues/640)）
+
+接着上一节 #533 时点注记往下记（既有行与 #533 块均不动）：
+
+1. **14 个 `sdk_*` 目标 → 15**：`:386,444,448,450,452,455,456` 的「14 个 `sdk_*` 目标 / 14/14 轮次」为 2026-11-08..24 时点记录，原文保留；现行 15 个 `sdk_*` 目标（第 15 个 `sdk_app_ui_tests` 注册在 `app/CMakeLists.txt:124-128`，其余见 `sdk/test/CMakeLists.txt:80-146,236-286`）。
+2. **TIMEOUT 现值**：legacy 7 目标 60（`sdk/test/CMakeLists.txt:77-79`）、坏输入四段 60（`:248-251,262`）、`sdk_unit_tests` / `sdk_streaming_tests` / `sdk_interaction_tests` 180（`:245,274,286`）、`sdk_app_ui_tests` 120（`app/CMakeLists.txt:127`）。

@@ -722,3 +722,7 @@ else:                             next = offset + declared
 
 本文既有行一字不动。下面只登记一组已失效的行号引用（纯新增注记）：
 `M4AExtractor.cpp:327`、`APEExtractor.cpp:290`、`MKVExtractor.cpp:200-233`（含 `:202`）在本文多处出现，对应源码文件当前行长分别只有 167 / 257 / 171 行，行号已越界。这些引用是提出时的时点坐标，所指行为（如 `durationMs` 读容器字段、`m_packetizedMetaBuf` 收音频包判据）以本文的符号名与文字描述为准，不以行号为准；本次不回填其它已漂移的行号引用。
+
+## 时点注记（2026-12-19，地图 [#635](https://github.com/wt159/SoundBridge/issues/635) / 裁决 [#638](https://github.com/wt159/SoundBridge/issues/638) / 落地 [#640](https://github.com/wt159/SoundBridge/issues/640)）
+
+既有行一字不动。`:159` 的 `TIMEOUT 240`（2026-11-06）与 `:162,632` 的 `TIMEOUT 120`（2026-11-07 起）为时点更正，原文保留；现行坏输入拆为四段目标（`sdk_badinput_{rejection,frames,duration,tags}_tests`）、TIMEOUT 60（`sdk/test/CMakeLists.txt:248-251,262`；另见 `doc/test-integrity-spec.md:320` 的 #580 注记），ctest 目标总数 15（`sdk/test/CMakeLists.txt:80-146,236-286` 与 `app/CMakeLists.txt:124-128`）。
