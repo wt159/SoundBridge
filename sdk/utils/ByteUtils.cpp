@@ -23,28 +23,6 @@ static union {
 
 /**********************************************************/
 /**
- * @brief Byte order conversion: 16-bit integer from network to host order.
- */
-uint16_t vx_ntohs(uint16_t xut_short)
-{
-    if (X_IS_LITTLE_ENDIAN)
-        return ((xut_short << 8) | (xut_short >> 8));
-    return xut_short;
-}
-
-/**********************************************************/
-/**
- * @brief Byte order conversion: 16-bit integer from host to network order.
- */
-uint16_t vx_htons(uint16_t xut_short)
-{
-    if (X_IS_LITTLE_ENDIAN)
-        return ((xut_short << 8) | (xut_short >> 8));
-    return xut_short;
-}
-
-/**********************************************************/
-/**
  * @brief Byte order conversion: 32-bit integer from network to host order.
  */
 uint32_t vx_ntohl(uint32_t xut_long)

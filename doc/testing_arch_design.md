@@ -70,7 +70,6 @@ sdk/test/
 │   ├── RealMediaFixture.hpp          # 真实媒体测试固件
 │   └── TestProcess.hpp               # 进程号 / 建目录：并行测试的路径隔离
 ├── mocks/
-│   ├── AudioMocks.hpp                # 音频回调 Mock
 │   └── PlayerMocks.hpp               # Player API Mock (新增)
 └── thirdparty/
     └── doctest/doctest.h             # Doctest header
