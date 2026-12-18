@@ -191,6 +191,15 @@ private:
 protected:
     /* Build the music UI layout. */
     void musicLayout();
+    /* #608 D1：musicLayout / renderPlayerViewState 的分段实现（纯搬运，顺序不变）。 */
+    void createMusicWidgets();
+    void setupRootLayout();
+    void setupCenterLayout();
+    void setupRightLayout();
+    void setupTransportLayout();
+    void applyViewStateChrome(const PlayerViewState &viewState, PlayerState state,
+                              PlaybackMode mode, int index);
+    void applyViewStateList(const PlayerViewState &viewState, int index);
 
     void closeEvent(QCloseEvent *event);
 
