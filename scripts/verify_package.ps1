@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    便携包判据自动执行器：PKG-A1–A5、A9、A10（`-DataOnly` 时只跑 A13）。
+    便携包判据自动执行器：PKG-A1–A10、PKG-BUDGET（`-DataOnly` 时只跑 A13；`PKG-BUDGET` 仅在 `-ExpectRelease` 时评估）。
 
 .DESCRIPTION
     判据真源 doc/distribution-spec.md §8.2；数据真源 cmake/package_whitelist.txt。
@@ -141,6 +141,10 @@ function Invoke-DataChecks {
     #   ① §6.1 表里本体那一行的版本列恒为「—」（不写数字就不存在第二个真源）；
     #   ② 通知 / 清单 / README / Release 模板里不得出现 VERSION 的逐字副本。
     # 不能只靠人眼：升版本时这些文件不会自动跟着改，而 A10 只看 exe 资源看不见。
+    $covered = @()
+    $licenseFiles = @()
+    $problems = @()
+
     $versionPath = if ($VersionFile) { $VersionFile } else { Join-Path (Split-Path -Parent $cmakeDir) 'VERSION' }
     $expectedVersion = $null
     if (Test-Path -LiteralPath $versionPath) {
@@ -148,10 +152,6 @@ function Invoke-DataChecks {
     } else {
         $problems += "VERSION missing: $versionPath"
     }
-
-    $covered = @()
-    $licenseFiles = @()
-    $problems = @()
     $dataRows = Get-Content -LiteralPath $componentsPath -Encoding UTF8 |
         Where-Object { $_.Trim() -ne '' -and -not $_.Trim().StartsWith('#') }
     foreach ($row in $dataRows) {

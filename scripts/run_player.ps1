@@ -61,7 +61,8 @@ if (-not (Test-Path $distBin)) {
     throw "找不到第三方运行库目录 $distBin，先构建 sdk/3rdparty（见 scripts\setup_windows_env.ps1）"
 }
 if (-not (Test-Path (Join-Path $appDir "Qt5Core.dll"))) {
-    throw "build\app 里没有 Qt5Core.dll，Qt 运行时没部署过来。先跑 scripts\run_sdk_tests.ps1 -QtDeploy 或手动 windeployqt。"
+    throw ("build\app 里没有 Qt5Core.dll。可对 build\app\SoundBridge.exe 手动 windeployqt（需 -FullQt 的 qttools）" +
+        "或把 Qt 的 bin 目录加入 PATH；scripts\run_sdk_tests.ps1 只部署 package\SoundBridge_test_runtime，不写 build\app。")
 }
 
 if ($Rebuild) {
