@@ -9,14 +9,6 @@
 #define __unused __attribute__((unused))
 
 using namespace sdk_utils;
-static bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    return source->readAt(0, buf, size) >= static_cast<ssize_t>(size);
-}
-
 bool MP3Extractor::sniff(DataSourceBase *source)
 {
     uint8_t buf[3] = { 0 };
@@ -56,6 +48,81 @@ static bool GetMPEGAudioFrameSize(uint32_t header, size_t *frame_size,
     return info.valid;
 }
 
+// 跳过开头的可选 ID3v2 头（原 Resync 内联段，纯搬运）；读不到 10 字节头返回 false。
+static bool skipLeadingId3Tags(DataSourceBase *source, off64_t *inout_pos)
+{
+    for (;;) {
+        uint8_t id3header[10];
+        if (source->readAt(*inout_pos, id3header, sizeof(id3header))
+            < (ssize_t)sizeof(id3header)) {
+            // If we can't even read these 10 bytes, we might as well bail
+            // out, even if there _were_ 10 bytes of valid mp3 audio data...
+            return false;
+        }
+
+        if (memcmp("ID3", id3header, 3)) {
+            break;
+        }
+
+        // Skip the ID3v2 header.
+
+        size_t len = ((id3header[6] & 0x7f) << 21) | ((id3header[7] & 0x7f) << 14)
+            | ((id3header[8] & 0x7f) << 7) | (id3header[9] & 0x7f);
+
+        len += 10;
+
+        // 声明长度必须先和文件剩余比一次（规格 10.#18）。声明超出文件时这个
+        // tag 不可信：只跳过 10 字节头，把后面的字节当音频继续找帧同步，
+        // 而不是按声明推进到文件之外——那样 Resync 必然失败、整首解出 0 字节。
+        off64_t fileSize = 0;
+        if (source->getSize(&fileSize) != OK || fileSize < *inout_pos) {
+            fileSize = *inout_pos;
+        }
+        const off64_t declaredEnd = *inout_pos + static_cast<off64_t>(len);
+        if (declaredEnd > fileSize) {
+            LOGW("ID3 tag declares %llu bytes but only %lld remain; "
+                 "treating it as a header-only tag",
+                 (unsigned long long)len, (long long)(fileSize - *inout_pos));
+            *inout_pos += 10;
+            break;
+        }
+        *inout_pos = declaredEnd;
+
+        LOGV("skipped ID3 tag, new starting offset is %lld (0x%016llx)", (long long)*inout_pos,
+             (long long)*inout_pos);
+    }
+    return true;
+}
+
+// 校验首帧后连续 3 帧是否同码流（原 Resync 内联段，纯搬运）。
+static bool hasValidSuccessorFrames(DataSourceBase *source, uint32_t header, off64_t test_pos)
+{
+    for (int j = 0; j < 3; ++j) {
+        uint8_t tmp[4];
+        if (source->readAt(test_pos, tmp, 4) < 4) {
+            return false;
+        }
+
+        uint32_t test_header = U32_AT(tmp);
+
+        LOGV("subsequent header is %08x", test_header);
+
+        if ((test_header & kFrameHeaderMask) != (header & kFrameHeaderMask)) {
+            return false;
+        }
+
+        size_t test_frame_size;
+        if (!GetMPEGAudioFrameSize(test_header, &test_frame_size)) {
+            return false;
+        }
+
+        LOGV("found subsequent frame #%d at %lld", j + 2, (long long)test_pos);
+
+        test_pos += test_frame_size;
+    }
+    return true;
+}
+
 static bool Resync(DataSourceBase *source, uint32_t match_header, off64_t *inout_pos,
                    off64_t *post_id3_pos, uint32_t *out_header)
 {
@@ -66,46 +133,8 @@ static bool Resync(DataSourceBase *source, uint32_t match_header, off64_t *inout
     if (*inout_pos == 0) {
         // Skip an optional ID3 header if syncing at the very beginning
         // of the datasource.
-
-        for (;;) {
-            uint8_t id3header[10];
-            if (source->readAt(*inout_pos, id3header, sizeof(id3header))
-                < (ssize_t)sizeof(id3header)) {
-                // If we can't even read these 10 bytes, we might as well bail
-                // out, even if there _were_ 10 bytes of valid mp3 audio data...
-                return false;
-            }
-
-            if (memcmp("ID3", id3header, 3)) {
-                break;
-            }
-
-            // Skip the ID3v2 header.
-
-            size_t len = ((id3header[6] & 0x7f) << 21) | ((id3header[7] & 0x7f) << 14)
-                | ((id3header[8] & 0x7f) << 7) | (id3header[9] & 0x7f);
-
-            len += 10;
-
-            // 声明长度必须先和文件剩余比一次（规格 10.#18）。声明超出文件时这个
-            // tag 不可信：只跳过 10 字节头，把后面的字节当音频继续找帧同步，
-            // 而不是按声明推进到文件之外——那样 Resync 必然失败、整首解出 0 字节。
-            off64_t fileSize = 0;
-            if (source->getSize(&fileSize) != OK || fileSize < *inout_pos) {
-                fileSize = *inout_pos;
-            }
-            const off64_t declaredEnd = *inout_pos + static_cast<off64_t>(len);
-            if (declaredEnd > fileSize) {
-                LOGW("ID3 tag declares %llu bytes but only %lld remain; "
-                     "treating it as a header-only tag",
-                     (unsigned long long)len, (long long)(fileSize - *inout_pos));
-                *inout_pos += 10;
-                break;
-            }
-            *inout_pos = declaredEnd;
-
-            LOGV("skipped ID3 tag, new starting offset is %lld (0x%016llx)", (long long)*inout_pos,
-                 (long long)*inout_pos);
+        if (!skipLeadingId3Tags(source, inout_pos)) {
+            return false;
         }
 
         if (post_id3_pos != NULL) {
@@ -183,33 +212,7 @@ static bool Resync(DataSourceBase *source, uint32_t match_header, off64_t *inout
 
         off64_t test_pos = pos + frame_size;
 
-        valid = true;
-        for (int j = 0; j < 3; ++j) {
-            uint8_t tmp[4];
-            if (source->readAt(test_pos, tmp, 4) < 4) {
-                valid = false;
-                break;
-            }
-
-            uint32_t test_header = U32_AT(tmp);
-
-            LOGV("subsequent header is %08x", test_header);
-
-            if ((test_header & kFrameHeaderMask) != (header & kFrameHeaderMask)) {
-                valid = false;
-                break;
-            }
-
-            size_t test_frame_size;
-            if (!GetMPEGAudioFrameSize(test_header, &test_frame_size)) {
-                valid = false;
-                break;
-            }
-
-            LOGV("found subsequent frame #%d at %lld", j + 2, (long long)test_pos);
-
-            test_pos += test_frame_size;
-        }
+        valid = hasValidSuccessorFrames(source, header, test_pos);
 
         if (valid) {
             *inout_pos = pos;
@@ -227,6 +230,66 @@ static bool Resync(DataSourceBase *source, uint32_t match_header, off64_t *inout
     } while (!valid);
 
     return valid;
+}
+
+// iTunes gapless info 解析（原构造函数内联段，纯搬运）。
+static void parseItunesGaplessInfo(DataSourceBase *source)
+{
+    // Get iTunes-style gapless info if present.
+    // When getting the id3 tag, skip the V1 tags to prevent the source cache
+    // from being iterated to the end of the file.
+    ID3 id3(source, true);
+    if (id3.isValid()) {
+        ID3::Iterator *com = new ID3::Iterator(id3, "COM");
+        if (com->done()) {
+            delete com;
+            com = new ID3::Iterator(id3, "COMM");
+        }
+        while (!com->done()) {
+            std::string commentDesc;
+            std::string commentValue;
+            com->getString(&commentDesc, &commentValue);
+            const char *desc  = commentDesc.c_str();
+            const char *value = commentValue.c_str();
+
+            // first 3 characters are the language, which we don't care about
+            if (strlen(desc) > 3 && strcmp(desc + 3, "iTunSMPB") == 0) {
+
+                int32_t delay, padding;
+                if (sscanf(value, " %*x %x %x %*x", &delay, &padding) == 2) {
+                    // mMeta.setInt32(kKeyEncoderDelay, delay);
+                    // mMeta.setInt32(kKeyEncoderPadding, padding);
+                    LOGI("delay: %d, padding: %d", delay, padding);
+                }
+                break;
+            }
+            com->next();
+        }
+        delete com;
+        com = NULL;
+    }
+}
+
+// 尾部 128 字节 ID3v1 尾标裁剪（原构造函数内联段，纯搬运）：
+// 包序列不把尾标当坏数据交给解码器。
+static int64_t computeMp3AudioEnd(DataSourceBase *source, int64_t dataSize,
+                                  off64_t firstFramePos)
+{
+    int64_t audioEnd = dataSize;
+    // 尾部 128 字节 ID3v1 尾标不是音频：包序列不把它当坏数据交给解码器，
+    // 否则「切在 ID3v1 里」会被误报成坏帧（规格 3.2 P0 要求完全静默）。
+    if (dataSize >= 128) {
+        uint8_t tail[3] = { 0 };
+        if (source->readAt(dataSize - 128, tail, sizeof(tail))
+                == static_cast<ssize_t>(sizeof(tail))
+            && memcmp(tail, "TAG", 3) == 0) {
+            audioEnd = dataSize - 128;
+        }
+    }
+    if (audioEnd < firstFramePos) {
+        audioEnd = firstFramePos;
+    }
+    return audioEnd;
 }
 
 MP3Extractor::MP3Extractor(DataSourceBase *source)
@@ -314,39 +377,7 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     normalizeAudioSpec(m_spec);
     m_initCheck = OK;
 
-    // Get iTunes-style gapless info if present.
-    // When getting the id3 tag, skip the V1 tags to prevent the source cache
-    // from being iterated to the end of the file.
-    ID3 id3(m_dataSource, true);
-    if (id3.isValid()) {
-        ID3::Iterator *com = new ID3::Iterator(id3, "COM");
-        if (com->done()) {
-            delete com;
-            com = new ID3::Iterator(id3, "COMM");
-        }
-        while (!com->done()) {
-            std::string commentDesc;
-            std::string commentValue;
-            com->getString(&commentDesc, &commentValue);
-            const char *desc  = commentDesc.c_str();
-            const char *value = commentValue.c_str();
-
-            // first 3 characters are the language, which we don't care about
-            if (strlen(desc) > 3 && strcmp(desc + 3, "iTunSMPB") == 0) {
-
-                int32_t delay, padding;
-                if (sscanf(value, " %*x %x %x %*x", &delay, &padding) == 2) {
-                    // mMeta.setInt32(kKeyEncoderDelay, delay);
-                    // mMeta.setInt32(kKeyEncoderPadding, padding);
-                    LOGI("delay: %d, padding: %d", delay, padding);
-                }
-                break;
-            }
-            com->next();
-        }
-        delete com;
-        com = NULL;
-    }
+    parseItunesGaplessInfo(m_dataSource);
 
     m_audioCodecID = AUDIO_CODEC_ID_MP3;
 
@@ -357,19 +388,7 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
         m_dataSize = fileSize;
     }
     m_audioEnd = m_dataSize;
-    // 尾部 128 字节 ID3v1 尾标不是音频：包序列不把它当坏数据交给解码器，
-    // 否则「切在 ID3v1 里」会被误报成坏帧（规格 3.2 P0 要求完全静默）。
-    if (m_dataSize >= 128) {
-        uint8_t tail[3] = { 0 };
-        if (m_dataSource->readAt(m_dataSize - 128, tail, sizeof(tail))
-                == static_cast<ssize_t>(sizeof(tail))
-            && memcmp(tail, "TAG", 3) == 0) {
-            m_audioEnd = m_dataSize - 128;
-        }
-    }
-    if (m_audioEnd < m_firstFramePos) {
-        m_audioEnd = m_firstFramePos;
-    }
+    m_audioEnd = computeMp3AudioEnd(m_dataSource, m_dataSize, m_firstFramePos);
     m_sequenceOffset = m_firstFramePos;
     LOGI("dataSize: %lld, firstFramePos: %lld, audioEnd: %lld", (long long)m_dataSize,
          (long long)m_firstFramePos, (long long)m_audioEnd);

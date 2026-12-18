@@ -42,6 +42,9 @@ struct ID3 {
         size_t mFrameSize;
 
         void findFrame();
+        int findV22Frame();
+        int findV23Frame();
+        int findV1Frame();
 
         size_t getHeaderLength() const;
         void getstring(std::string *s, bool secondhalf) const;
@@ -63,8 +66,18 @@ private:
     // only valid for IDV2+
     size_t mRawSize;
 
+    struct ID3Header {
+        char id[3];
+        uint8_t version_major;
+        uint8_t version_minor;
+        uint8_t flags;
+        uint8_t enc_size[4];
+    };
     bool parseV1(DataSourceBase *source);
     bool parseV2(DataSourceBase *source, off64_t offset);
+    static bool parseID3V2Header(DataSourceBase *source, off64_t offset, ID3Header &header,
+                                 size_t &size);
+    bool applyV2ExtendedHeader(uint8_t versionMajor, uint8_t flags);
     void removeUnsynchronization();
     bool removeUnsynchronizationV2_4(bool iTunesHack);
 

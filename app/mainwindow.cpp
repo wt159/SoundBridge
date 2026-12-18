@@ -302,10 +302,8 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     renderPlayerViewState(m_commands->viewState());
 }
 
-void MainWindow::musicLayout()
+void MainWindow::createMusicWidgets()
 {
-    QPalette textPalette;
-
     /* Buttons */
     for (int i = 0; i < 8; i++)
         mPushButton[i] = new QPushButton();
@@ -402,7 +400,10 @@ void MainWindow::musicLayout()
     QFont addFont = mPushButton[7]->font();
     addFont.setPixelSize(10);
     mPushButton[7]->setFont(addFont);
+}
 
+void MainWindow::setupRootLayout()
+{
     /* H0 layout */
     /* 两栏只锁宽度；高度交给布局计算，否则 480 的死值会盖掉最小窗口下的实际需求。 */
     mVWidget[0]->setMinimumWidth(310);
@@ -483,7 +484,10 @@ void MainWindow::musicLayout()
     mVBoxLayout[0]->setContentsMargins(0, 0, 0, 0);
 
     mVWidget[0]->setLayout(mVBoxLayout[0]);
+}
 
+void MainWindow::setupCenterLayout()
+{
     /* H1 layout */
     for (int i = 0; i < 3; i++) {
         mPushButton[i]->setMinimumSize(80, 80);
@@ -522,7 +526,11 @@ void MainWindow::musicLayout()
     mVBoxLayout[1]->setContentsMargins(0, 0, 0, 0);
 
     mVWidget[1]->setLayout(mVBoxLayout[1]);
+}
 
+void MainWindow::setupRightLayout()
+{
+    QPalette textPalette;
     /* V2 layout */
     QSpacerItem *vSpacer5 = layoutSpacer(300, 10, QSizePolicy::Minimum, QSizePolicy::Maximum);
     mHWidget[2]->setMinimumSize(320, 20);
@@ -618,7 +626,10 @@ void MainWindow::musicLayout()
 
     mHBoxLayout[2]->setContentsMargins(0, 0, 0, 0);
     mHWidget[2]->setLayout(mHBoxLayout[2]);
+}
 
+void MainWindow::setupTransportLayout()
+{
     /* H3 layout */
     QSpacerItem *hSpacer5 = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
     QSpacerItem *hSpacer6 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
@@ -652,6 +663,15 @@ void MainWindow::musicLayout()
         mListWidget->doItemsLayout();
         mListWidget->viewport()->update();
     });
+}
+
+void MainWindow::musicLayout()
+{
+    createMusicWidgets();
+    setupRootLayout();
+    setupCenterLayout();
+    setupRightLayout();
+    setupTransportLayout();
 }
 
 MainWindow::~MainWindow() { }
@@ -1592,12 +1612,9 @@ void MainWindow::mediaPlayerInit(PlayerCommandPort *injectedPort)
     updatePlaybackModeButton(m_commands->playbackMode());
 }
 
-void MainWindow::renderPlayerViewState(PlayerViewState viewState)
+void MainWindow::applyViewStateChrome(const PlayerViewState &viewState, PlayerState state,
+                                       PlaybackMode mode, int index)
 {
-    const PlayerState state = static_cast<PlayerState>(viewState.playerState);
-    const PlaybackMode mode = static_cast<PlaybackMode>(viewState.playbackMode);
-    const int index         = viewState.currentTrackIndex;
-
     LogPrintf(LogLevel::Debug, kTag, "thread renderPlayerViewState cur=%p ui=%p",
               QThread::currentThread(), qApp ? qApp->thread() : nullptr);
     LogPrintf(LogLevel::Debug, kTag, "render state=%d playing=%d", static_cast<int>(state), index);
@@ -1684,7 +1701,10 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
         && mPlaylistPopup->isVisible()) {
         mPlaylistPopup->hide();
     }
+}
 
+void MainWindow::applyViewStateList(const PlayerViewState &viewState, int index)
+{
     const bool playlistChanged = (mRenderedPlaylist != viewState.playlist)
                                  || (mRenderedDirectories != viewState.playlistDirectories);
     const bool trackChanged    = (mRenderedTrackIndex != index);
@@ -1753,7 +1773,16 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     if (viewState.playlist.isEmpty() || index < 0 || index >= mListWidget->count()) {
         mNowPlayingTitle->setText(viewState.title);
     }
+}
 
+void MainWindow::renderPlayerViewState(PlayerViewState viewState)
+{
+    const PlayerState state = static_cast<PlayerState>(viewState.playerState);
+    const PlaybackMode mode = static_cast<PlaybackMode>(viewState.playbackMode);
+    const int index         = viewState.currentTrackIndex;
+
+    applyViewStateChrome(viewState, state, mode, index);
+    applyViewStateList(viewState, index);
     const qulonglong durationMs = viewState.durationMs;
     mDurationSlider->setRange(0, durationMs / 1000);
     mLabel[3]->setText(viewState.formattedDuration);

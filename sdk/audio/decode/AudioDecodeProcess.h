@@ -40,4 +40,5 @@ protected:
 
 private:
     sdk_utils::status_t init();
+    void finalizeDecodeBuffer();
 };

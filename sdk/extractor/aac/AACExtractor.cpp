@@ -20,14 +20,6 @@ static size_t id3PrefixSize(const uint8_t *data, size_t size)
     return (prefix > size) ? 10 : prefix;
 }
 
-static bool readHeader(DataSourceBase *source, off64_t offset, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    return source->readAt(offset, buf, size) >= static_cast<ssize_t>(size);
-}
-
 bool AACExtractor::sniff(DataSourceBase *source)
 {
     uint8_t probe[10] = { 0 };

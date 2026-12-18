@@ -8,14 +8,6 @@
 
 using namespace sdk_utils;
 using namespace AIFF;
-static bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
-{
-    if (source == nullptr || buf == nullptr || size == 0) {
-        return false;
-    }
-    return source->readAt(0, buf, size) >= static_cast<ssize_t>(size);
-}
-
 bool AIFFExtractor::sniff(DataSourceBase *source)
 {
     uint8_t buf[12] = { 0 };
@@ -87,6 +79,48 @@ int64_t AIFFExtractor::packetBytePosition() const
     return m_reader != nullptr ? m_reader->position() : 0;
 }
 
+bool AIFFExtractor::parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset,
+                                    off64_t fileSize)
+{
+    uint8_t temp[8];
+    if (m_dataSource->readAt(offset, temp, sizeof(temp)) < (ssize_t)sizeof(temp)) {
+        return false;
+    }
+    offset += sizeof(temp);
+    LOGI("offset=%u", U32_AT(&temp[0]));
+    LOGI("blockSize=%u", U32_AT(&temp[4]));
+
+    // 规格 T2 / 条目 6：与 wav 同一条规则——按 min(声明长度, 文件剩余) 读。
+    // durationMs 仍由 COMM 的 numSampleFrames 得出（标称值不变）。
+    uint64_t declaredSize
+        = (ck.chunkSize > sizeof(temp)) ? ck.chunkSize - sizeof(temp) : 0;
+    uint64_t available
+        = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(offset))
+        ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(offset)
+        : 0;
+    m_dataTruncated      = declaredSize > available;
+    size_t soundDataSize = static_cast<size_t>(std::min(declaredSize, available));
+    LOGI("soundDataSize=%u (declared %llu%s)", (unsigned)soundDataSize,
+         (unsigned long long)declaredSize, m_dataTruncated ? ", truncated" : "");
+    if (soundDataSize == 0) {
+        return false;
+    }
+    // payload 不再在 init 期整首装载、也不整段换字节序（ADR 0003：只留 O(1) 摘要）：
+    // 切片与换字节序都发生在播放期，由 packetAt() 逐包完成。
+    m_dataOffset      = offset;
+    m_dataSize        = soundDataSize;
+    offset           += soundDataSize;
+    // 可播样本按实际读到的算（规格 T2），标称时长留在 durationMs 里
+    if (m_audioSpec.numChannel > 0 && m_audioSpec.bytesPerSample > 0) {
+        size_t frames
+            = soundDataSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
+        if (frames < m_audioSpec.samples) {
+            m_audioSpec.samples = frames;
+        }
+    }
+    return true;
+}
+
 status_t AIFFExtractor::init()
 {
     off64_t offset = 0, fileSize = 0;
@@ -155,43 +189,9 @@ status_t AIFFExtractor::init()
             // FVER 只对 AIFC 有意义，读出来只为日志：不保留 chunk 表（#61 的 O(1) 摘要）。
             LOGI("timestamp=%u", U32_AT(&temp[0]));
         } else if (ck.chunkID == kChunkID_SSND) {
-            uint8_t temp[8];
-            if (m_dataSource->readAt(offset, temp, sizeof(temp)) < (ssize_t)sizeof(temp)) {
+            if (!parseSoundChunk(ck, offset, fileSize)) {
                 m_validFormat = false;
                 break;
-            }
-            offset += sizeof(temp);
-            LOGI("offset=%u", U32_AT(&temp[0]));
-            LOGI("blockSize=%u", U32_AT(&temp[4]));
-
-            // 规格 T2 / 条目 6：与 wav 同一条规则——按 min(声明长度, 文件剩余) 读。
-            // durationMs 仍由 COMM 的 numSampleFrames 得出（标称值不变）。
-            uint64_t declaredSize
-                = (ck.chunkSize > sizeof(temp)) ? ck.chunkSize - sizeof(temp) : 0;
-            uint64_t available
-                = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(offset))
-                ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(offset)
-                : 0;
-            m_dataTruncated      = declaredSize > available;
-            size_t soundDataSize = static_cast<size_t>(std::min(declaredSize, available));
-            LOGI("soundDataSize=%u (declared %llu%s)", (unsigned)soundDataSize,
-                 (unsigned long long)declaredSize, m_dataTruncated ? ", truncated" : "");
-            if (soundDataSize == 0) {
-                m_validFormat = false;
-                break;
-            }
-            // payload 不再在 init 期整首装载、也不整段换字节序（ADR 0003：只留 O(1) 摘要）：
-            // 切片与换字节序都发生在播放期，由 packetAt() 逐包完成。
-            m_dataOffset      = offset;
-            m_dataSize        = soundDataSize;
-            offset           += soundDataSize;
-            // 可播样本按实际读到的算（规格 T2），标称时长留在 durationMs 里
-            if (m_audioSpec.numChannel > 0 && m_audioSpec.bytesPerSample > 0) {
-                size_t frames
-                    = soundDataSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
-                if (frames < m_audioSpec.samples) {
-                    m_audioSpec.samples = frames;
-                }
             }
         } else {
             // 未知 chunk（`CHAN` 通道布局、`FLLR` 填充、AIFC 扩展块…）：**连 payload 一起跳过**。

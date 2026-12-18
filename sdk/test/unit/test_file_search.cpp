@@ -5,8 +5,6 @@
 //   2. 这条放宽不改变小写扩展名的既有行为，也不把未注册扩展名或无扩展名文件放进来。
 // 另加两条同源断言：工厂查询口 isSupportedExtension 与扫描共用同一个归一化口径；
 // 注册表只存小写键——大小写不敏感由归一化实现，而不是靠重复注册。
-//
-// 注：`sdk/test/TestFileSearch.cpp` 是不在 CMake 里的手工脚本，与本文件无关。
 #include "../fixtures/SyntheticAiff.hpp"
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"

@@ -12,6 +12,24 @@
 #include <unordered_map>
 #include <vector>
 
+// 提取器共用的头部读取（#610 D1 单一真源）：从偏移 0 读满 size 字节，否则返回 false。
+// 各族不再各自复制 readHeader；AAC 需要从 ID3 前缀之后的偏移读，使用 offset 重载。
+inline bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
+{
+    if (source == nullptr || buf == nullptr || size == 0) {
+        return false;
+    }
+    return source->readAt(0, buf, size) >= static_cast<ssize_t>(size);
+}
+
+inline bool readHeader(DataSourceBase *source, off64_t offset, uint8_t *buf, size_t size)
+{
+    if (source == nullptr || buf == nullptr || size == 0) {
+        return false;
+    }
+    return source->readAt(offset, buf, size) >= static_cast<ssize_t>(size);
+}
+
 enum standardExtractors {
     WAV_EXTRACTOR,
     MP3_EXTRACTOR,

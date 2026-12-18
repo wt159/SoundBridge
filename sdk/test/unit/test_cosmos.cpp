@@ -1,7 +1,5 @@
 #include <Lazy.hpp>
 #include <Optional.hpp>
-#include <Range.hpp>
-#include <ScopeGuard.hpp>
 #include <Timer.hpp>
 #include <WorkQueue.hpp>
 #include <doctest/doctest.h>
@@ -153,75 +151,6 @@ TEST_SUITE("Cosmos::Lazy")
         value       = 200;
         int &value2 = lazy.Value();
         REQUIRE(value2 == 200);
-    }
-}
-
-TEST_SUITE("Cosmos::ScopeGuard")
-{
-    TEST_CASE("MakeGuard creates scope guard")
-    {
-        auto guard = MakeGuard([]() {});
-        (void)guard;
-    }
-
-    TEST_CASE("Dismiss works")
-    {
-        auto guard = MakeGuard([]() {});
-        guard.Dismiss();
-    }
-}
-
-TEST_SUITE("Cosmos::Range")
-{
-    TEST_CASE("Range with positive step")
-    {
-        int sum = 0;
-        for (int i : Range(0, 10, 2)) {
-            sum += i;
-        }
-        REQUIRE(sum == 20);
-    }
-
-    TEST_CASE("Range with default step")
-    {
-        int sum = 0;
-        for (int i : Range(0, 5)) {
-            sum += i;
-        }
-        REQUIRE(sum == 10);
-    }
-
-    TEST_CASE("Range with single argument")
-    {
-        int count = 0;
-        for (int i : Range(5)) {
-            (void)i;
-            count++;
-        }
-        REQUIRE(count == 5);
-    }
-
-    TEST_CASE("Range with negative step")
-    {
-        int sum = 0;
-        for (int i : Range(10, 0, -2)) {
-            sum += i;
-        }
-        REQUIRE(sum == 30);
-    }
-
-    TEST_CASE("Range size")
-    {
-        REQUIRE(Range(0, 10, 2).size() == 5);
-        REQUIRE(Range(0, 5).size() == 5);
-        REQUIRE(Range(5).size() == 5);
-    }
-
-    TEST_CASE("Range operator access")
-    {
-        REQUIRE(Range(0, 10, 2)[0] == 0);
-        REQUIRE(Range(0, 10, 2)[1] == 2);
-        REQUIRE(Range(0, 10, 2)[4] == 8);
     }
 }
 

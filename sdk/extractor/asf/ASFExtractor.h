@@ -259,6 +259,15 @@ private:
     sdk_utils::status_t parsePayloadData(off64_t offset, ASF::DataPacket &dataPacket,
                                          off64_t packetStart, uint32_t packetLen,
                                          std::vector<uint8_t> &audioData);
+    sdk_utils::status_t readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt,
+                                             bool &stopLoop);
+    sdk_utils::status_t appendMultiplePayloads(off64_t &offset, off64_t packetEnd,
+                                               ASF::DataPacket &dataPacket,
+                                               std::vector<uint8_t> &audioData);
+    sdk_utils::status_t appendSinglePayload(off64_t &offset, off64_t packetEnd,
+                                            ASF::DataPacket &dataPacket,
+                                            std::vector<uint8_t> &audioData,
+                                            bool &skipExitLog);
 
 private:
     DataSourceBase *m_dataSource;
