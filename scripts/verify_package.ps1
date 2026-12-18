@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    便携包判据自动执行器：PKG-A1–A10、PKG-BUDGET（`-DataOnly` 时只跑 A13）。
+    便携包判据自动执行器：PKG-A1–A10、PKG-BUDGET（`-DataOnly` 时只跑 A13；`PKG-BUDGET` 仅在 `-ExpectRelease` 时评估）。
 
 .DESCRIPTION
     判据真源 doc/distribution-spec.md §8.2；数据真源 cmake/package_whitelist.txt。

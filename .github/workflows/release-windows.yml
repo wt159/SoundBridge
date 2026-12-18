@@ -14,8 +14,9 @@ name: release-windows
 #   G3 该 SHA 上 sdk-windows + sdk-coverage 均 success（#579 后 master 已有分支保护，
 #      但 required 仅 invariants；双平台 success 仍只有本门禁在打 tag 时兑现）
 #   G4 在 build 里：Release 配置上 ctest 15/15 + PKG-A1–A11
-#      （A12 在 publish job、A13 在 PR 的 sdk-windows.yml -DataOnly 步；规格 §7.4 的
-#      PKG-A1–PKG-A13 为跨 job 合计口径，#631 注记）
+#      （A12 在 publish job、A13 挂在 PR 的 sdk-windows.yml -DataOnly 步，非 -DataOnly
+#      调用（含 package_portable）也先跑 A13；规格 §7.4 的 PKG-A1–PKG-A13 为跨 job
+#      合计口径，#631 注记）
 #
 # 只创建**草稿** Release：G1–G4 都能机器判，唯一机器判不了的是「公开发布」这个决定本身，
 # 因此转公开必须由人点（PKG-M8）。其中 #401 的法务闸门已于 2026-12-03 裁定关闭，
