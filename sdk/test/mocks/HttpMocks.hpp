@@ -418,6 +418,10 @@ public:
     void setLiveWindowFrozen(bool frozen)
     {
         if (frozen) {
+            // 已冻结则忽略重钉：冻结期间 m_liveSeq 仍按取回递增，重钉会跳到领先窗口。
+            if (m_frozenLiveSeq.load(std::memory_order_relaxed) >= 0) {
+                return;
+            }
             const int lastServed = m_liveSeq.load(std::memory_order_relaxed) - 1;
             m_frozenLiveSeq.store(lastServed > 0 ? lastServed : 0, std::memory_order_relaxed);
         } else {

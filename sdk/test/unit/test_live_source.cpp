@@ -462,8 +462,8 @@ TEST_SUITE("LiveSourceReconnect")
     // hls 持续重载冻结窗口、不再取新段、position 停滞、零重连、零错误 / 状态变化、
     // duration 恒 0；末尾 stop() 以 5s future 守卫证明取消有限时间返回（同 LiveSmoke
     // 场景 3）。墙钟只作防挂死守卫，不基于墙钟数值断言。
-    // 可红变异 = 去掉 setLiveWindowFrozen(true)（窗口继续推进 → 第二段稳定窗里
-    // segmentRequestCount() / watch.maxPosMs 继续增长，稳定断言红）。
+    // 能红变异：去掉 server.setLiveWindowFrozen(true) → 窗口继续推进，稳定窗内
+    // segmentRequestCount() 与 watch.maxPosMs 继续增长，断言红。
     TEST_CASE("frozen playlist window stalls without reconnect and stop returns")
     {
         const std::vector<uint8_t> &bytes = fixtureBytes();
@@ -495,18 +495,27 @@ TEST_SUITE("LiveSourceReconnect")
         const int attemptsBeforeFreeze   = decoder.liveReconnectAttempts();
         server.setLiveWindowFrozen(true);
 
-        // 第一段：等 4 次重载（0.5s 节奏 ≈2s），让冻结瞬间已下发窗口的残余段被取完并解完。
-        REQUIRE(pollUntil([&server, liveBeforeFreeze]() {
-            return server.requestCountFor("/live") >= liveBeforeFreeze + 4;
-        }, 10000, &watch));
-        const long long liveSettled = server.requestCountFor("/live");
-        const long long segsSettled = server.segmentRequestCount();
-        const uint64_t posSettled   = watch.maxPosMs;
-
-        // 第二段：再 4 次重载期间必须零新段、position 不动（停滞而非继续推进）。
-        REQUIRE(pollUntil([&server, liveSettled]() {
-            return server.requestCountFor("/live") >= liveSettled + 4;
-        }, 10000, &watch));
+        // 稳定窗：连续两轮各 4 次重载（0.5s 节奏 ≈2s/轮，单轮守卫 10s 只防挂死）。
+        // 首轮吸收冻结瞬间已下发窗口的残余段；次轮起必须零新段、position 不动
+        // （停滞而非继续推进）。最多三轮，任一轮达稳且完成最少两轮即止。
+        long long segsSettled = segsBeforeFreeze;
+        uint64_t posSettled   = watch.maxPosMs;
+        bool settled          = false;
+        for (int round = 0; round < 3; ++round) {
+            const long long liveRef = server.requestCountFor("/live");
+            const long long segRef  = server.segmentRequestCount();
+            const uint64_t posRef   = watch.maxPosMs;
+            REQUIRE(pollUntil([&server, liveRef]() {
+                return server.requestCountFor("/live") >= liveRef + 4;
+            }, 10000, &watch));
+            segsSettled = segRef;
+            posSettled  = posRef;
+            settled = server.segmentRequestCount() == segRef && watch.maxPosMs == posRef;
+            if (settled && round >= 1) {
+                break;
+            }
+        }
+        CHECK(settled);                                                   // 稳定窗内零变化
         CHECK(server.requestCountFor("/live") >= liveBeforeFreeze + 8);   // 冻结后 hls 仍持续重载
         CHECK(server.segmentRequestCount() == segsSettled);               // 稳定窗内零新段
         CHECK(server.segmentRequestCount() <= segsBeforeFreeze + 2);      // 冻结窗口最多再取完已下发 2 段

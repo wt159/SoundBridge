@@ -1587,7 +1587,9 @@ TEST_SUITE("MusicPlayer Interactive Paths")
     }
 
     // C3：start 失败上报错误码且不进入 Playing；#625 起同时断言失败时播放任务已回收
-    // （metricsForTest() 无当前任务 → 零值快照；删 stopCurrentTask() 则旧任务仍活，断言红）。
+    // （metricsForTest() 无当前任务 → 零值快照）。
+    // 能红变异：删 _play() start 失败分支的 m_musicList->stopCurrentTask(); → 旧任务仍活，
+    // metricsForTest() 非零，断言红。
     TEST_CASE("a device start failure is reported and playback does not start")
     {
         TempMediaDir temp("startfail");
@@ -1636,7 +1638,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
     // 裁决 #625：start 失败先回收播放任务（_play() 失败分支 stopCurrentTask()），再走既有
     // 错误收尾；一次性 failStartAtCall(1) 脚本在失败收尾 close() 时清零，第二次 play()
     // 重建任务并成功起播（startCalls()==2、error_count 不增、新任务仪表非零）。
-    // 删 stopCurrentTask() 调用：首次失败后旧任务仍活 → metricsForTest() 非零，本用例红。
+    // 能红变异：删 _play() start 失败分支的 m_musicList->stopCurrentTask(); → 旧任务仍活，
+    // metricsForTest() 非零，本用例红。
     TEST_CASE("a start failure leaves no task behind and a retry plays")
     {
         TempMediaDir temp("startretry");
@@ -1675,6 +1678,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
                       "start 失败后仍残留播放任务，initScanUs=" << failedMetrics.initScanUs);
         CHECK_MESSAGE(failedMetrics.startToFirstPcmUs == 0,
                       "start 失败后仍残留播放任务，startToFirstPcmUs=" << failedMetrics.startToFirstPcmUs);
+        // 回归护栏：该路径不写退役槽，retiredTaskExpiredForTest() 不用于判别清理。
         CHECK(player.retiredTaskExpiredForTest() == true);
 
         // 第二次 play：一次性脚本已复位，任务重建后成功起播；不再补报第二条错误。
@@ -1683,12 +1687,10 @@ TEST_SUITE("MusicPlayer Interactive Paths")
                         "start 失败后的重试没有进入 PlayingState");
         CHECK(deviceDouble->startCalls() == 2);
         CHECK(listener.error_count.load() == 1);
-        const StreamMetrics retryMetrics = player.metricsForTest();
-        const bool retryHasMetrics         = retryMetrics.packetsPulled >= 1
-                                             || retryMetrics.peakHeldBytes > 0
-                                             || retryMetrics.initScanUs > 0
-                                             || retryMetrics.startToFirstPcmUs > 0;
-        CHECK_MESSAGE(retryHasMetrics, "重试后新任务没有仪表数据");
+        const bool retryHasMetrics = waitFor([&player]() {
+            return player.metricsForTest().packetsPulled >= 1;
+        }, 3000);
+        CHECK_MESSAGE(retryHasMetrics, "重试后新任务没有解码仪表数据");
 
         player.stop();
         CHECK(waitForState(player, MusicPlayerState::StoppedState, 3000));

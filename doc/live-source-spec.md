@@ -443,11 +443,10 @@
 本文既有行一字不动。下面只登记一处已失效的行号引用（纯新增注记）：
 本文提到注册表 `REGISTER_EXTRACTOR(".m3u8", HlsExtractor)` 的落点 `ExtractorFactory.cpp:348`，该文件当前共 338 行，`:348` 行号已越界；对应注册行以符号名 `HlsExtractor` 在注册表中的键条目为准，不以行号为准。本次不回填其它已漂移的行号引用。
 
-
 ## 时点注记（2026-12-18，地图 #622 / 裁决 #624 / 落地 #626）
 
 本文既有行一字不动。本注记只登记 §10.1② 第三类断流形态「停发分片」（冻结 playlist 窗口、不推进）的既有覆盖缺口已补齐：
 
 1. **mock 形态**：扩展现有 `MockHttpServer`（`sdk/test/mocks/HttpMocks.hpp`，规格 §10.1 所称 `MockHlsServer` 即扩展后的 `MockHttpServer`）新增运行期原子开关 `setLiveWindowFrozen(bool)`；冻结时清单重载始终回最后已下发的同一窗口（`#EXT-X-MEDIA-SEQUENCE` 不推进、无 `ENDLIST`），segment 端点仍按序号回独立 wav；`m_liveSeq` 照常按取回递增，playlist 404 / hang 注入窗口的序号语义不变。
-2. **判据**：`sdk/test/unit/test_live_source.cpp` 的 `LiveSourceReconnect` 套件新增 1 例 `frozen playlist window stalls without reconnect and stop returns`（编进 `UnitTests` → `sdk_unit_tests`，**不新增 ctest 目标、不改 `TIMEOUT`**）：起播到位后冻结窗口，两段防抖后断言 hls 仍持续重载冻结窗口（`requestCountFor("/live")` 增量 ≥ 8）、零新段（`segmentRequestCount()` 稳定且不超过冻结前 +2）、position 停滞、零重连、零错误 / 状态变化、duration 恒 0；末尾 `stop()` 以 5 s `future` 守卫证明取消有限时间返回并落 `IDLE`。墙钟只作防挂死守卫，不作数值断言。
+2. **判据**：`sdk/test/unit/test_live_source.cpp` 的 `LiveSourceReconnect` 套件新增 1 例 `frozen playlist window stalls without reconnect and stop returns`（编进 `UnitTests` → `sdk_unit_tests`，**不新增 ctest 目标、不改 `TIMEOUT`**）：起播到位后冻结窗口，连续两轮（每轮 4 次重载）稳定窗内断言 hls 仍持续重载冻结窗口（`requestCountFor("/live")` 增量 ≥ 8）、零新段（`segmentRequestCount()` 稳定且不超过冻结前 +2）、position 停滞、零重连、零错误 / 状态变化、duration 恒 0；末尾 `stop()` 以 5 s `future` 守卫证明取消有限时间返回并落 `IDLE`。墙钟只作防挂死守卫，不作数值断言。
 3. **hls 冻结窗口的界（源码推断）**：FFmpeg 4.4.4 hls 受 `max_reload=1000` 与 `m3u8_hold_counters=1000` 双上限约束，按现行 mock 的 `TARGETDURATION:1` / `EXTINF:0.5` 重载间隔 0.5 s，约 500 s 才返回 `AVERROR_EOF`；冻结窗口下不是无界死循环而是有界长重载，用例只在守卫窗内断言「停滞不终局 + 取消返回」，不依赖该终局。可红变异：去掉 `setLiveWindowFrozen(true)`（或 mock 冻结分支改回恒推进）→ 稳定窗内段计数与 position 继续增长，断言红。
