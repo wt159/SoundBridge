@@ -232,9 +232,7 @@ static bool Resync(DataSourceBase *source, uint32_t match_header, off64_t *inout
     return valid;
 }
 
-// Get iTunes-style gapless info if present (原构造函数内联段，纯搬运).
-// When getting the id3 tag, skip the V1 tags to prevent the source cache
-// from being iterated to the end of the file.
+// iTunes gapless info 解析（原构造函数内联段，纯搬运）。
 static void parseItunesGaplessInfo(DataSourceBase *source)
 {
     // Get iTunes-style gapless info if present.

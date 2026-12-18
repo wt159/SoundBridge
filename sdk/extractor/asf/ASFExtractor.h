@@ -266,7 +266,8 @@ private:
                                                std::vector<uint8_t> &audioData);
     sdk_utils::status_t appendSinglePayload(off64_t &offset, off64_t packetEnd,
                                             ASF::DataPacket &dataPacket,
-                                            std::vector<uint8_t> &audioData);
+                                            std::vector<uint8_t> &audioData,
+                                            bool &skipExitLog);
 
 private:
     DataSourceBase *m_dataSource;
