@@ -25,7 +25,7 @@
 // （#60 起）之后，同一套观测点才会被常驻上界判据使用。
 //
 // 测试接缝与坏输入单测完全一致：AudioStreamDecoder::start() → 消费端从 ring 取走 PCM
-// （见 test_bad_input.cpp:151 的 drainUntilSettled）。不引入 mock audio sink、
+// （见 test_bad_input.cpp 的 drainUntilSettled）。不引入 mock audio sink、
 // 中间接口层或进程 RSS 观测。
 TEST_SUITE("StreamingBudget")
 {

@@ -122,3 +122,7 @@ LogRotate 的 `maxArchiveLogCount` 只管同一个基名，目录只增不减。
 ## NOTES
 - `doc/testing_arch_design.md` 是测试设计背景；当前命令与注册名仍以本目录 `CMakeLists.txt` 为准。
 - `sdk/test/log/` 是测试运行产物，不是源码目录。
+
+## 2026-12-18 计数实测注记（#618 / 落地 #620）
+
+- 上文 #568 注记的「doctest 702 例 / 32 文件 / 3292 处断言宏」是 2026-12-16 时点；2026-12-18 实测为 **doctest 695 例**（`UnitTests --list-test-cases` 同值，`skipped=0`）/ 32 个 `test_*.cpp`（另有 `UnitTestsMain.cpp`）/ **3,442** 处 doctest 断言宏（#618 补 1 处后 **3,443**）；Qt `AppUiTests` 112 个测试 slot / **883** 处 Qt 断言；`skipCase` 调用点 **214**（8 文件）。差额主要来自 #609 删除 `test_cosmos.cpp` 的 8 例与后续测试增改。既有行保留原样；计数只说明规模，**不作门禁**（#619 决议）。

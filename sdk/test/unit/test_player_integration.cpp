@@ -263,7 +263,7 @@ TEST_SUITE("MusicPlayer Error Handling")
 
     // #110 / C1 + C5 端到端判据：设备错误必须 error→state(Stopped) 且不跳轨。
     // 注入点只在 AudioDevice::open() 包装层，播放链走的是生产里真实的设备失败
-    // 分支（MusicPlayer.cpp:326-330 → onMusicPlayListError:707），不改写播放逻辑。
+    // 分支（MusicPlayer::Impl 的播放启动失败分支 → onMusicPlayListError），不改写播放逻辑。
     TEST_CASE("audio device error reports error before state and does not skip track")
     {
         RealMediaFixture fixture;

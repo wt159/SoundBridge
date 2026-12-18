@@ -489,3 +489,12 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 - 批 2 票面 22 与实改 22 一致；批 1 票面 32 与实改 32 一致。
 
 正文 §4.3 的批次表、§10 的「待建」字样保留规格成文时的盘点口径，不逐行回填。
+
+## 测试代码债收口注记（2026-12-18，#618 / 落地 #620）
+
+本注记只追加记录，既有行一字未改，不回填 `docs/research/*`（#611 已裁维持）：
+
+- doctest 用例 **695 例**（32 个 `test_*.cpp` + `UnitTestsMain.cpp`）/ 94 个 `TEST_SUITE` / 0 `SUBCASE`，doctest 断言宏 **3,442** 处（`cf3507ddc` 时点），#618 为 `resample with minimum valid sample rate` 补 1 处 `CHECK` 后为 **3,443** 处；Qt `AppUiTests` 断言 **883** 处。
+- `skipCase` 调用点 **214**（8 文件：`test_player_integration` 126 / `test_bad_input` 35 / `test_streaming_budget` 18 / `test_stream_decoder` 14 / `test_extractor_isolated` 12 / `test_packet_factory` 7 / `test_media_coverage` 1 / `test_packet_supply` 1）；`QSKIP` / `DOCTEST_SKIP` / `QEXPECT_FAIL` 均 0。
+- 上文 702 例 / 3292 处断言宏 / 87 处 `skipCase` 均为 2026-12-16 时点记录，保留原样；所有计数仅作规模声明，**不作门禁、不设审计项**（#619 决议）。
+- 同轮按 #618 决议：删除零引用素材 `sdk/test/6-48000_fltp_2.aac`；测试内 `文件:行` 注释全部改为符号引用；`resample with minimum valid sample rate` 补 `CHECK(resample.initCheck() == sdk_utils::OK)`；其余 6 个无断言用例与 12 处恒真断言登记维持（重开条件见 #618 决议）。
