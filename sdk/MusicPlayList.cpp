@@ -213,7 +213,7 @@ bool selectProbeSource(const std::string &musicPath, const std::string &extensio
                 // 明确拒绝不回退（规格 §9.1：防止空清单无限重试）。
                 delete urlSource;
                 sel.errorCode   = ErrorCode::FileOpenFailed;
-                sel.detail = "playlist content has neither VOD nor LIVE features";
+                sel.detail      = "playlist content has neither VOD nor LIVE features";
                 return false;
             }
         } else {
@@ -234,7 +234,7 @@ bool selectProbeSource(const std::string &musicPath, const std::string &extensio
                 } else {
                     delete icySource;
                     sel.errorCode   = ErrorCode::FileOpenFailed;
-                    sel.detail = "icy source native url open failed";
+                    sel.detail      = "icy source native url open failed";
                     return false;
                 }
             } else {

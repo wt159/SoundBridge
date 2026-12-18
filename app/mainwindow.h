@@ -188,9 +188,6 @@ private:
     std::string mAppDir;
     std::string mLogDir;
 
-protected:
-    /* Build the music UI layout. */
-    void musicLayout();
     /* #608 D1：musicLayout / renderPlayerViewState 的分段实现（纯搬运，顺序不变）。 */
     void createMusicWidgets();
     void setupRootLayout();
@@ -200,6 +197,10 @@ protected:
     void applyViewStateChrome(const PlayerViewState &viewState, PlayerState state,
                               PlaybackMode mode, int index);
     void applyViewStateList(const PlayerViewState &viewState, int index);
+
+protected:
+    /* Build the music UI layout. */
+    void musicLayout();
 
     void closeEvent(QCloseEvent *event);
 

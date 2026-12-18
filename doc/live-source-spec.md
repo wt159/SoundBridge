@@ -441,4 +441,4 @@
 ## 技术债收口注记（2026-12-18，#611 / 落地 #612）
 
 本文既有行一字不动。下面只登记一处已失效的行号引用（纯新增注记）：
-本文提到注册表 `REGISTER_EXTRACTOR(".m3u8", HlsExtractor)` 的落点 `ExtractorFactory.cpp:348`，该文件当前共 347 行，`:348` 行号已越界；对应注册行以符号名 `HlsExtractor` 在注册表中的键条目为准，不以行号为准。本次不回填其它已漂移的行号引用。
+本文提到注册表 `REGISTER_EXTRACTOR(".m3u8", HlsExtractor)` 的落点 `ExtractorFactory.cpp:348`，该文件当前共 338 行，`:348` 行号已越界；对应注册行以符号名 `HlsExtractor` 在注册表中的键条目为准，不以行号为准。本次不回填其它已漂移的行号引用。
