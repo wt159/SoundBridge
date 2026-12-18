@@ -100,60 +100,11 @@ void ID3::Iterator::getString(std::string *id, std::string *comment) const
     }
 }
 
-// comment fields (COM/COMM) contain an initial short descriptor, followed by \0,
-// followed by more data. The data following the \0 can be retrieved by setting
-// "otherdata" to true.
-void ID3::Iterator::getstring(std::string *id, bool otherdata) const
+// 按 ID3 文本编码把 payload 追加进 id（原 getstring 内联段，纯搬运；
+// 含 0x02/0x01 未支持编码的历史注释块）。
+static void appendID3String(std::string *id, const uint8_t *frameData, size_t n,
+                            uint8_t encoding)
 {
-    id->append("");
-
-    const uint8_t *frameData = mFrameData;
-    if (frameData == NULL) {
-        return;
-    }
-
-    uint8_t encoding = *frameData;
-
-    if (mParent.mVersion == ID3_V1 || mParent.mVersion == ID3_V1_1) {
-        if (mOffset == 126 || mOffset == 127) {
-            // Special treatment for the track number and genre.
-            char tmp[16];
-            snprintf(tmp, sizeof(tmp), "%d", (int)*frameData);
-
-            id->append(tmp);
-            return;
-        }
-
-        // this is supposed to be ISO-8859-1, but pass it up as-is to the caller, who will figure
-        // out the real encoding
-        id->append((const char *)frameData, mFrameSize);
-        return;
-    }
-
-    if (mFrameSize < getHeaderLength() + 1) {
-        return;
-    }
-    size_t n = mFrameSize - getHeaderLength() - 1;
-    if (otherdata) {
-        if (n < 5) {
-            return;
-        }
-        // skip past the encoding, language, and the 0 separator
-        frameData += 4;
-        int32_t i  = n - 4;
-        while (--i >= 0 && *++frameData != 0)
-            ;
-        int skipped = (frameData - mFrameData);
-        if (skipped >= (int)n) {
-            return;
-        }
-        n -= skipped;
-    }
-
-    if (n <= 0) {
-        return;
-    }
-
     if (encoding == 0x00) {
         // supposedly ISO 8859-1
         id->append((const char *)frameData + 1, n);
@@ -250,6 +201,64 @@ void ID3::Iterator::getstring(std::string *id, bool otherdata) const
     }
 }
 
+// comment fields (COM/COMM) contain an initial short descriptor, followed by \0,
+// followed by more data. The data following the \0 can be retrieved by setting
+// "otherdata" to true.
+void ID3::Iterator::getstring(std::string *id, bool otherdata) const
+{
+    id->append("");
+
+    const uint8_t *frameData = mFrameData;
+    if (frameData == NULL) {
+        return;
+    }
+
+    uint8_t encoding = *frameData;
+
+    if (mParent.mVersion == ID3_V1 || mParent.mVersion == ID3_V1_1) {
+        if (mOffset == 126 || mOffset == 127) {
+            // Special treatment for the track number and genre.
+            char tmp[16];
+            snprintf(tmp, sizeof(tmp), "%d", (int)*frameData);
+
+            id->append(tmp);
+            return;
+        }
+
+        // this is supposed to be ISO-8859-1, but pass it up as-is to the caller, who will figure
+        // out the real encoding
+        id->append((const char *)frameData, mFrameSize);
+        return;
+    }
+
+    if (mFrameSize < getHeaderLength() + 1) {
+        return;
+    }
+    size_t n = mFrameSize - getHeaderLength() - 1;
+    if (otherdata) {
+        if (n < 5) {
+            return;
+        }
+        // skip past the encoding, language, and the 0 separator
+        frameData += 4;
+        int32_t i  = n - 4;
+        while (--i >= 0 && *++frameData != 0)
+            ;
+        int skipped = (frameData - mFrameData);
+        if (skipped >= (int)n) {
+            return;
+        }
+        n -= skipped;
+    }
+
+    if (n <= 0) {
+        return;
+    }
+
+    appendID3String(id, frameData, n, encoding);
+
+}
+
 const uint8_t *ID3::Iterator::getData(size_t *length) const
 {
     *length = 0;
@@ -280,172 +289,198 @@ size_t ID3::Iterator::getHeaderLength() const
     }
 }
 
+// ID3v2.2 帧定位（原 findFrame 内联段，纯搬运）：0=结束，1=命中，2=继续下一帧。
+int ID3::Iterator::findV22Frame()
+{
+    if (mOffset + 6 > mParent.mSize) {
+        return 0;
+    }
+
+    if (!memcmp(&mParent.mData[mOffset], "\0\0\0", 3)) {
+        return 0;
+    }
+
+    mFrameSize = (mParent.mData[mOffset + 3] << 16) | (mParent.mData[mOffset + 4] << 8)
+        | mParent.mData[mOffset + 5];
+
+    if (mFrameSize == 0) {
+        return 0;
+    }
+    mFrameSize += 6; // add tag id and size field
+
+    // Prevent integer overflow in validation
+    if (SIZE_MAX - mOffset <= mFrameSize) {
+        return 0;
+    }
+
+    if (mOffset + mFrameSize > mParent.mSize) {
+        LOG_DEBUG(LOG_TAG,
+                  "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
+                  mOffset, mFrameSize, mParent.mSize - mOffset - (size_t)6);
+        return 0;
+    }
+
+    mFrameData = &mParent.mData[mOffset + 6];
+
+    if (!mID) {
+        return 1;
+    }
+
+    char id[4];
+    memcpy(id, &mParent.mData[mOffset], 3);
+    id[3] = '\0';
+
+    if (!strcmp(id, mID)) {
+        return 1;
+    }
+    return 2;
+}
+
+// ID3v2.3 / v2.4 帧定位（原 findFrame 内联段，纯搬运）：0=结束，1=命中，2=继续下一帧。
+int ID3::Iterator::findV23Frame()
+{
+    if (mOffset + 10 > mParent.mSize) {
+        return 0;
+    }
+
+    if (!memcmp(&mParent.mData[mOffset], "\0\0\0\0", 4)) {
+        return 0;
+    }
+
+    size_t baseSize = 0;
+    if (mParent.mVersion == ID3_V2_4) {
+        if (!ID3::ParseSyncsafeInteger(&mParent.mData[mOffset + 4], &baseSize)) {
+            return 0;
+        }
+    } else {
+        baseSize = U32_AT(&mParent.mData[mOffset + 4]);
+    }
+
+    if (baseSize == 0) {
+        return 0;
+    }
+
+    // Prevent integer overflow when adding
+    if (SIZE_MAX - 10 <= baseSize) {
+        return 0;
+    }
+
+    mFrameSize = 10 + baseSize; // add tag id, size field and flags
+
+    // Prevent integer overflow in validation
+    if (SIZE_MAX - mOffset <= mFrameSize) {
+        return 0;
+    }
+
+    if (mOffset + mFrameSize > mParent.mSize) {
+        LOG_DEBUG(LOG_TAG,
+                  "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
+                  mOffset, mFrameSize, mParent.mSize - mOffset - (size_t)10);
+        return 0;
+    }
+
+    uint16_t flags = U16_AT(&mParent.mData[mOffset + 8]);
+
+    if ((mParent.mVersion == ID3_V2_4 && (flags & 0x000c))
+        || (mParent.mVersion == ID3_V2_3 && (flags & 0x00c0))) {
+        // Compression or encryption are not supported at this time.
+        // Per-frame unsynchronization and data-length indicator
+        // have already been taken care of.
+
+        LOG_DEBUG(LOG_TAG,
+                  "Skipping unsupported frame (compression, encryption "
+                  "or per-frame unsynchronization flagged");
+
+        return 2;
+    }
+
+    mFrameData = &mParent.mData[mOffset + 10];
+
+    if (!mID) {
+        return 1;
+    }
+
+    char id[5];
+    memcpy(id, &mParent.mData[mOffset], 4);
+    id[4] = '\0';
+
+    if (!strcmp(id, mID)) {
+        return 1;
+    }
+    return 2;
+}
+
+// ID3v1 字段定位（原 findFrame 内联段，纯搬运）：0=结束，1=命中，2=继续。
+int ID3::Iterator::findV1Frame()
+{
+    CHECK(mParent.mVersion == ID3_V1 || mParent.mVersion == ID3_V1_1);
+
+    if (mOffset >= mParent.mSize) {
+        return 0;
+    }
+
+    mFrameData = &mParent.mData[mOffset];
+
+    switch (mOffset) {
+    case 3:
+    case 33:
+    case 63:
+        mFrameSize = 30;
+        break;
+    case 93:
+        mFrameSize = 4;
+        break;
+    case 97:
+        if (mParent.mVersion == ID3_V1) {
+            mFrameSize = 30;
+        } else {
+            mFrameSize = 29;
+        }
+        break;
+    case 126:
+        mFrameSize = 1;
+        break;
+    case 127:
+        mFrameSize = 1;
+        break;
+    default:
+        CHECK(!"Should not be here, invalid offset.");
+        break;
+    }
+
+    if (!mID) {
+        return 1;
+    }
+
+    std::string id;
+    getID(&id);
+
+    if (id == mID) {
+        return 1;
+    }
+    return 2;
+}
+
 void ID3::Iterator::findFrame()
 {
     for (;;) {
         mFrameData = NULL;
         mFrameSize = 0;
 
+        int result = 0;
         if (mParent.mVersion == ID3_V2_2) {
-            if (mOffset + 6 > mParent.mSize) {
-                return;
-            }
-
-            if (!memcmp(&mParent.mData[mOffset], "\0\0\0", 3)) {
-                return;
-            }
-
-            mFrameSize = (mParent.mData[mOffset + 3] << 16) | (mParent.mData[mOffset + 4] << 8)
-                | mParent.mData[mOffset + 5];
-
-            if (mFrameSize == 0) {
-                return;
-            }
-            mFrameSize += 6; // add tag id and size field
-
-            // Prevent integer overflow in validation
-            if (SIZE_MAX - mOffset <= mFrameSize) {
-                return;
-            }
-
-            if (mOffset + mFrameSize > mParent.mSize) {
-                LOG_DEBUG(LOG_TAG,
-                          "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
-                          mOffset, mFrameSize, mParent.mSize - mOffset - (size_t)6);
-                return;
-            }
-
-            mFrameData = &mParent.mData[mOffset + 6];
-
-            if (!mID) {
-                break;
-            }
-
-            char id[4];
-            memcpy(id, &mParent.mData[mOffset], 3);
-            id[3] = '\0';
-
-            if (!strcmp(id, mID)) {
-                break;
-            }
+            result = findV22Frame();
         } else if (mParent.mVersion == ID3_V2_3 || mParent.mVersion == ID3_V2_4) {
-            if (mOffset + 10 > mParent.mSize) {
-                return;
-            }
-
-            if (!memcmp(&mParent.mData[mOffset], "\0\0\0\0", 4)) {
-                return;
-            }
-
-            size_t baseSize = 0;
-            if (mParent.mVersion == ID3_V2_4) {
-                if (!ParseSyncsafeInteger(&mParent.mData[mOffset + 4], &baseSize)) {
-                    return;
-                }
-            } else {
-                baseSize = U32_AT(&mParent.mData[mOffset + 4]);
-            }
-
-            if (baseSize == 0) {
-                return;
-            }
-
-            // Prevent integer overflow when adding
-            if (SIZE_MAX - 10 <= baseSize) {
-                return;
-            }
-
-            mFrameSize = 10 + baseSize; // add tag id, size field and flags
-
-            // Prevent integer overflow in validation
-            if (SIZE_MAX - mOffset <= mFrameSize) {
-                return;
-            }
-
-            if (mOffset + mFrameSize > mParent.mSize) {
-                LOG_DEBUG(LOG_TAG,
-                          "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
-                          mOffset, mFrameSize, mParent.mSize - mOffset - (size_t)10);
-                return;
-            }
-
-            uint16_t flags = U16_AT(&mParent.mData[mOffset + 8]);
-
-            if ((mParent.mVersion == ID3_V2_4 && (flags & 0x000c))
-                || (mParent.mVersion == ID3_V2_3 && (flags & 0x00c0))) {
-                // Compression or encryption are not supported at this time.
-                // Per-frame unsynchronization and data-length indicator
-                // have already been taken care of.
-
-                LOG_DEBUG(LOG_TAG,
-                          "Skipping unsupported frame (compression, encryption "
-                          "or per-frame unsynchronization flagged");
-
-                mOffset += mFrameSize;
-                continue;
-            }
-
-            mFrameData = &mParent.mData[mOffset + 10];
-
-            if (!mID) {
-                break;
-            }
-
-            char id[5];
-            memcpy(id, &mParent.mData[mOffset], 4);
-            id[4] = '\0';
-
-            if (!strcmp(id, mID)) {
-                break;
-            }
+            result = findV23Frame();
         } else {
-            CHECK(mParent.mVersion == ID3_V1 || mParent.mVersion == ID3_V1_1);
-
-            if (mOffset >= mParent.mSize) {
-                return;
-            }
-
-            mFrameData = &mParent.mData[mOffset];
-
-            switch (mOffset) {
-            case 3:
-            case 33:
-            case 63:
-                mFrameSize = 30;
-                break;
-            case 93:
-                mFrameSize = 4;
-                break;
-            case 97:
-                if (mParent.mVersion == ID3_V1) {
-                    mFrameSize = 30;
-                } else {
-                    mFrameSize = 29;
-                }
-                break;
-            case 126:
-                mFrameSize = 1;
-                break;
-            case 127:
-                mFrameSize = 1;
-                break;
-            default:
-                CHECK(!"Should not be here, invalid offset.");
-                break;
-            }
-
-            if (!mID) {
-                break;
-            }
-
-            std::string id;
-            getID(&id);
-
-            if (id == mID) {
-                break;
-            }
+            result = findV1Frame();
         }
-
+        if (result == 0) {
+            return;
+        }
+        if (result == 1) {
+            break;
+        }
         mOffset += mFrameSize;
     }
 }

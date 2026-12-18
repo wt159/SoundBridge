@@ -57,6 +57,7 @@ public:
 
 private:
     sdk_utils::status_t init();
+    bool parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset, off64_t fileSize);
     // 切片面在**播放期**创建（规格 4.3：demux 由解码侧持有、随任务释放）。
     PcmPacketReader *reader();
     void commonChunk2AudioSpec(const AIFF::CommonChunk *cChunk, AudioSpec &audioSpec);

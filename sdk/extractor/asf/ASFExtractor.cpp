@@ -458,6 +458,339 @@ status_t ASFExtractor::parseHeaderObject(off64_t startOffset, ASF::HeaderObject 
     LOGI("%s: exit", __func__);
     return OK;
 }
+// 读一个 ASF 数据包的头部（EC + 解析信息字段，原 parseDataObject 内联段，纯搬运）。
+// stopLoop = true 表示流尾部读不到首字节，调用方按原语义退出扫描循环。
+status_t ASFExtractor::readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt, bool &stopLoop)
+{
+    uint8_t firstByte   = 0;
+    if (m_dataSource->readAt(offset, &firstByte, 1) < 1) {
+        stopLoop = true;
+        return OK;
+    }
+    offset += 1;
+
+    uint8_t lengthTypeFlags = 0;
+    uint8_t propertyFlags   = 0;
+    bool ecPresent          = (firstByte & 0x80) != 0;
+    if (ecPresent) {
+        pkt.ec.errorCorrectionFlag = firstByte;
+        int lenType                = pkt.ec.errorCorrectionFlag & 0x0F;
+        int lenBytes               = 0;
+        switch (lenType) {
+        case PayloadInfoLengthType_0bit:
+            lenBytes = 0;
+            break;
+        case PayloadInfoLengthType_8bit:
+            lenBytes = 1;
+            break;
+        case PayloadInfoLengthType_16bit:
+            lenBytes = 2;
+            break;
+        case PayloadInfoLengthType_32bit:
+            lenBytes = 4;
+            break;
+        default:
+            lenBytes = 0;
+            break;
+        }
+        uint32_t ecDataLen = 0;
+        if (lenBytes > 0) {
+            uint8_t tmp[4] = { 0 };
+            if (m_dataSource->readAt(offset, tmp, lenBytes) < lenBytes) {
+                return NO_INIT;
+            }
+            switch (lenBytes) {
+            case 1:
+                ecDataLen = tmp[0];
+                break;
+            case 2:
+                ecDataLen = U16LE_AT(&tmp[0]);
+                break;
+            case 4:
+                ecDataLen = U32LE_AT(&tmp[0]);
+                break;
+            default:
+                ecDataLen = 0;
+                break;
+            }
+            offset += lenBytes;
+        }
+        if (ecDataLen > 0) {
+            offset += ecDataLen;
+        }
+        if (m_dataSource->readAt(offset, &lengthTypeFlags, 1) < 1) {
+            return NO_INIT;
+        }
+        offset += 1;
+        if (m_dataSource->readAt(offset, &propertyFlags, 1) < 1) {
+            return NO_INIT;
+        }
+        offset += 1;
+    } else {
+        lengthTypeFlags = firstByte;
+        if (m_dataSource->readAt(offset, &propertyFlags, 1) < 1) {
+            return NO_INIT;
+        }
+        offset += 1;
+    }
+
+    pkt.info.lengthTypeFlags  = lengthTypeFlags;
+    pkt.info.propertyFlags    = propertyFlags;
+    int sequenceTypeByte      = pkt.info.getSequenceTypeByte();
+    int paddingLengthTypeByte = pkt.info.getPaddingLengthTypeByte();
+    int packetLengthTypeByte  = pkt.info.getPacketLengthTypeByte();
+    int infoSize = sequenceTypeByte + paddingLengthTypeByte + packetLengthTypeByte + 6;
+    if (infoSize < 6) {
+        return NO_INIT;
+    }
+    std::vector<uint8_t> info(static_cast<size_t>(infoSize));
+    if (m_dataSource->readAt(offset, info.data(), info.size()) < (ssize_t)info.size()) {
+        return NO_INIT;
+    }
+    offset += info.size();
+
+    auto splitLengthByArray = [](uint32_t &len, int typeByte, uint8_t *array) {
+        switch (typeByte) {
+        case 1:
+            len = array[0];
+            break;
+        case 2:
+            len = U16LE_AT(&array[0]);
+            break;
+        case 4:
+            len = U32LE_AT(&array[0]);
+            break;
+        default:
+            len = 0;
+            break;
+        }
+    };
+
+    splitLengthByArray(pkt.info.packetLength, packetLengthTypeByte, &info[0]);
+    splitLengthByArray(pkt.info.sequence, sequenceTypeByte, &info[packetLengthTypeByte]);
+    splitLengthByArray(pkt.info.paddingLength, paddingLengthTypeByte,
+                       &info[packetLengthTypeByte + sequenceTypeByte]);
+    pkt.info.sendTime
+        = U32LE_AT(&info[packetLengthTypeByte + sequenceTypeByte + paddingLengthTypeByte]);
+    pkt.info.duration
+        = U16LE_AT(&info[packetLengthTypeByte + sequenceTypeByte + paddingLengthTypeByte + 4]);
+
+    return OK;
+}
+
+// 从 source 读可变长无符号整数（原 parsePayloadData 内 lambda，纯搬运为文件内静态函数）。
+static bool readPayloadVarUInt(DataSourceBase *source, off64_t &offset, off64_t packetEnd,
+                               uint32_t &out, int byteCount)
+{
+    out = 0;
+    if (byteCount <= 0) {
+        return true;
+    }
+    if (byteCount > 4) {
+        return false;
+    }
+    if (offset + byteCount > packetEnd) {
+        return false;
+    }
+    uint8_t tmp[4] = { 0 };
+    if (source->readAt(offset, tmp, byteCount) < byteCount) {
+        return false;
+    }
+    switch (byteCount) {
+    case 1:
+        out = tmp[0];
+        break;
+    case 2:
+        out = U16LE_AT(&tmp[0]);
+        break;
+    case 4:
+        out = U32LE_AT(&tmp[0]);
+        break;
+    default:
+        out = 0;
+        break;
+    }
+    offset += byteCount;
+    return true;
+}
+
+// 多负载分支（原 parsePayloadData 内联段，纯搬运）。
+status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd,
+                                              ASF::DataPacket &dataPacket,
+                                              std::vector<uint8_t> &audioData)
+{
+if (offset + 1 > packetEnd) {
+    return NO_INIT;
+}
+uint8_t payloadFlags = 0;
+if (m_dataSource->readAt(offset, &payloadFlags, 1) < 1) {
+    return NO_INIT;
+}
+offset += 1;
+
+int payloadLengthType     = (payloadFlags >> 6) & 0x03;
+int payloadCount          = payloadFlags & 0x3F;
+int payloadLengthTypeByte = 0;
+switch (payloadLengthType) {
+case PayloadInfoLengthType_8bit:
+    payloadLengthTypeByte = 1;
+    break;
+case PayloadInfoLengthType_16bit:
+    payloadLengthTypeByte = 2;
+    break;
+case PayloadInfoLengthType_32bit:
+    payloadLengthTypeByte = 4;
+    break;
+default:
+    payloadLengthTypeByte = 0;
+    break;
+}
+
+if (payloadCount <= 0) {
+    return NO_INIT;
+}
+
+for (int i = 0; i < payloadCount; ++i) {
+    uint32_t streamNum = 0;
+    int streamNumLen   = dataPacket.info.getStreamNumberLengthTypeByte();
+    if (streamNumLen == 0) {
+        streamNumLen = 1;
+    }
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, streamNum, streamNumLen)) {
+        return NO_INIT;
+    }
+    uint8_t streamNumber = static_cast<uint8_t>(streamNum & 0x7F);
+
+    uint32_t mediaObjectNumber = 0;
+    int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber, mediaObjNumLenTypeByte)) {
+        return NO_INIT;
+    }
+
+    uint32_t offsetIntoMediaObject = 0;
+    int offsetIntoMediaObjLenTypeByte
+        = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
+        return NO_INIT;
+    }
+
+    uint32_t replicatedDataLength = 0;
+    int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength, replicatedDataLenTypeByte)) {
+        return NO_INIT;
+    }
+    if (replicatedDataLength > 0) {
+        if (offset + replicatedDataLength > packetEnd - dataPacket.info.paddingLength) {
+            replicatedDataLength
+                = static_cast<uint32_t>(packetEnd - dataPacket.info.paddingLength - offset);
+        }
+        offset += replicatedDataLength;
+    }
+
+    uint32_t payloadLen = 0;
+    if (payloadLengthTypeByte > 0) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, payloadLen, payloadLengthTypeByte)) {
+            return NO_INIT;
+        }
+    } else {
+        off64_t remain = packetEnd - dataPacket.info.paddingLength - offset;
+        if (remain < 0) {
+            remain = 0;
+        }
+        if (i != payloadCount - 1) {
+            int remainingPayloads = payloadCount - i;
+            payloadLen            = remainingPayloads > 0
+                           ? static_cast<uint32_t>(remain / remainingPayloads)
+                           : 0;
+        } else {
+            payloadLen = static_cast<uint32_t>(remain);
+        }
+    }
+
+    if (payloadLen > 0) {
+        if (offset + payloadLen > packetEnd - dataPacket.info.paddingLength) {
+            payloadLen
+                = static_cast<uint32_t>(packetEnd - dataPacket.info.paddingLength - offset);
+        }
+        std::vector<uint8_t> payload(payloadLen);
+        if (m_dataSource->readAt(offset, payload.data(), payload.size())
+            < (ssize_t)payload.size()) {
+            return NO_INIT;
+        }
+        if (streamNumber == m_audioStreamNumber) {
+            size_t oldSize = audioData.size();
+            audioData.resize(oldSize + payload.size());
+            memcpy(audioData.data() + oldSize, payload.data(), payload.size());
+        }
+        offset += payloadLen;
+    }
+}
+    return OK;
+}
+
+// 单负载分支（原 parsePayloadData 内联段，纯搬运）。
+status_t ASFExtractor::appendSinglePayload(off64_t &offset, off64_t packetEnd,
+                                           ASF::DataPacket &dataPacket,
+                                           std::vector<uint8_t> &audioData)
+{
+if (offset + 1 > packetEnd) {
+    return NO_INIT;
+}
+uint8_t streamNumByte = 0;
+if (m_dataSource->readAt(offset, &streamNumByte, 1) < 1) {
+    return NO_INIT;
+}
+offset               += 1;
+uint8_t streamNumber  = streamNumByte & 0x7F;
+
+uint32_t mediaObjectNumber = 0;
+int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
+if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber, mediaObjNumLenTypeByte)) {
+    return NO_INIT;
+}
+
+uint32_t offsetIntoMediaObject = 0;
+int offsetIntoMediaObjLenTypeByte
+    = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
+if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
+    return NO_INIT;
+}
+
+uint32_t replicatedDataLength = 0;
+int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
+if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength, replicatedDataLenTypeByte)) {
+    return NO_INIT;
+}
+if (replicatedDataLength > 0) {
+    if (offset + replicatedDataLength > packetEnd - dataPacket.info.paddingLength) {
+        replicatedDataLength
+            = static_cast<uint32_t>(packetEnd - dataPacket.info.paddingLength - offset);
+    }
+    offset += replicatedDataLength;
+}
+
+off64_t payloadLen64 = packetEnd - dataPacket.info.paddingLength - offset;
+if (payloadLen64 < 0) {
+    LOGW("payload length negative, skip packet");
+    return OK;
+}
+uint32_t payloadLen = static_cast<uint32_t>(payloadLen64);
+if (payloadLen > 0) {
+    std::vector<uint8_t> payload(payloadLen);
+    if (m_dataSource->readAt(offset, payload.data(), payload.size())
+        < (ssize_t)payload.size()) {
+        return NO_INIT;
+    }
+    if (streamNumber == m_audioStreamNumber) {
+        size_t oldSize = audioData.size();
+        audioData.resize(oldSize + payload.size());
+        memcpy(audioData.data() + oldSize, payload.data(), payload.size());
+    }
+    offset += payloadLen;
+}
+    return OK;
+}
+
 status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dataObj)
 {
     off64_t offset  = startOffset;
@@ -486,118 +819,15 @@ status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dat
     size_t packetCount = 0;
     while (offset + 1 <= dataEnd) {
         off64_t packetStart = offset;
-        uint8_t firstByte   = 0;
-        if (m_dataSource->readAt(offset, &firstByte, 1) < 1) {
+        DataPacket pkt;
+        bool stopLoop = false;
+        const status_t headerStatus = readDataPacketHeader(offset, pkt, stopLoop);
+        if (headerStatus != OK) {
+            return headerStatus;
+        }
+        if (stopLoop) {
             break;
         }
-        offset += 1;
-
-        DataPacket pkt;
-        uint8_t lengthTypeFlags = 0;
-        uint8_t propertyFlags   = 0;
-        bool ecPresent          = (firstByte & 0x80) != 0;
-        if (ecPresent) {
-            pkt.ec.errorCorrectionFlag = firstByte;
-            int lenType                = pkt.ec.errorCorrectionFlag & 0x0F;
-            int lenBytes               = 0;
-            switch (lenType) {
-            case PayloadInfoLengthType_0bit:
-                lenBytes = 0;
-                break;
-            case PayloadInfoLengthType_8bit:
-                lenBytes = 1;
-                break;
-            case PayloadInfoLengthType_16bit:
-                lenBytes = 2;
-                break;
-            case PayloadInfoLengthType_32bit:
-                lenBytes = 4;
-                break;
-            default:
-                lenBytes = 0;
-                break;
-            }
-            uint32_t ecDataLen = 0;
-            if (lenBytes > 0) {
-                uint8_t tmp[4] = { 0 };
-                if (m_dataSource->readAt(offset, tmp, lenBytes) < lenBytes) {
-                    return NO_INIT;
-                }
-                switch (lenBytes) {
-                case 1:
-                    ecDataLen = tmp[0];
-                    break;
-                case 2:
-                    ecDataLen = U16LE_AT(&tmp[0]);
-                    break;
-                case 4:
-                    ecDataLen = U32LE_AT(&tmp[0]);
-                    break;
-                default:
-                    ecDataLen = 0;
-                    break;
-                }
-                offset += lenBytes;
-            }
-            if (ecDataLen > 0) {
-                offset += ecDataLen;
-            }
-            if (m_dataSource->readAt(offset, &lengthTypeFlags, 1) < 1) {
-                return NO_INIT;
-            }
-            offset += 1;
-            if (m_dataSource->readAt(offset, &propertyFlags, 1) < 1) {
-                return NO_INIT;
-            }
-            offset += 1;
-        } else {
-            lengthTypeFlags = firstByte;
-            if (m_dataSource->readAt(offset, &propertyFlags, 1) < 1) {
-                return NO_INIT;
-            }
-            offset += 1;
-        }
-
-        pkt.info.lengthTypeFlags  = lengthTypeFlags;
-        pkt.info.propertyFlags    = propertyFlags;
-        int sequenceTypeByte      = pkt.info.getSequenceTypeByte();
-        int paddingLengthTypeByte = pkt.info.getPaddingLengthTypeByte();
-        int packetLengthTypeByte  = pkt.info.getPacketLengthTypeByte();
-        int infoSize = sequenceTypeByte + paddingLengthTypeByte + packetLengthTypeByte + 6;
-        if (infoSize < 6) {
-            return NO_INIT;
-        }
-        std::vector<uint8_t> info(static_cast<size_t>(infoSize));
-        if (m_dataSource->readAt(offset, info.data(), info.size()) < (ssize_t)info.size()) {
-            return NO_INIT;
-        }
-        offset += info.size();
-
-        auto splitLengthByArray = [](uint32_t &len, int typeByte, uint8_t *array) {
-            switch (typeByte) {
-            case 1:
-                len = array[0];
-                break;
-            case 2:
-                len = U16LE_AT(&array[0]);
-                break;
-            case 4:
-                len = U32LE_AT(&array[0]);
-                break;
-            default:
-                len = 0;
-                break;
-            }
-        };
-
-        splitLengthByArray(pkt.info.packetLength, packetLengthTypeByte, &info[0]);
-        splitLengthByArray(pkt.info.sequence, sequenceTypeByte, &info[packetLengthTypeByte]);
-        splitLengthByArray(pkt.info.paddingLength, paddingLengthTypeByte,
-                           &info[packetLengthTypeByte + sequenceTypeByte]);
-        pkt.info.sendTime
-            = U32LE_AT(&info[packetLengthTypeByte + sequenceTypeByte + paddingLengthTypeByte]);
-        pkt.info.duration
-            = U16LE_AT(&info[packetLengthTypeByte + sequenceTypeByte + paddingLengthTypeByte + 4]);
 
         if (pkt.info.packetLength == 0) {
             pkt.info.packetLength = m_headerObj.fpObj.minDataPacketSize;
@@ -681,203 +911,15 @@ sdk_utils::status_t ASFExtractor::parsePayloadData(off64_t stOffset, ASF::DataPa
         dataPacket.info.paddingLength = packetLen;
     }
 
-    auto readVarUInt = [&](uint32_t &out, int byteCount) -> bool {
-        out = 0;
-        if (byteCount <= 0) {
-            return true;
-        }
-        if (byteCount > 4) {
-            return false;
-        }
-        if (offset + byteCount > packetEnd) {
-            return false;
-        }
-        uint8_t tmp[4] = { 0 };
-        if (m_dataSource->readAt(offset, tmp, byteCount) < byteCount) {
-            return false;
-        }
-        switch (byteCount) {
-        case 1:
-            out = tmp[0];
-            break;
-        case 2:
-            out = U16LE_AT(&tmp[0]);
-            break;
-        case 4:
-            out = U32LE_AT(&tmp[0]);
-            break;
-        default:
-            out = 0;
-            break;
-        }
-        offset += byteCount;
-        return true;
-    };
-
     if (dataPacket.info.isMultiplePayloads()) {
         LOGD("Multiple Payloads Present");
-        if (offset + 1 > packetEnd) {
+        if (appendMultiplePayloads(offset, packetEnd, dataPacket, audioData) != OK) {
             return NO_INIT;
-        }
-        uint8_t payloadFlags = 0;
-        if (m_dataSource->readAt(offset, &payloadFlags, 1) < 1) {
-            return NO_INIT;
-        }
-        offset += 1;
-
-        int payloadLengthType     = (payloadFlags >> 6) & 0x03;
-        int payloadCount          = payloadFlags & 0x3F;
-        int payloadLengthTypeByte = 0;
-        switch (payloadLengthType) {
-        case PayloadInfoLengthType_8bit:
-            payloadLengthTypeByte = 1;
-            break;
-        case PayloadInfoLengthType_16bit:
-            payloadLengthTypeByte = 2;
-            break;
-        case PayloadInfoLengthType_32bit:
-            payloadLengthTypeByte = 4;
-            break;
-        default:
-            payloadLengthTypeByte = 0;
-            break;
-        }
-
-        if (payloadCount <= 0) {
-            return NO_INIT;
-        }
-
-        for (int i = 0; i < payloadCount; ++i) {
-            uint32_t streamNum = 0;
-            int streamNumLen   = dataPacket.info.getStreamNumberLengthTypeByte();
-            if (streamNumLen == 0) {
-                streamNumLen = 1;
-            }
-            if (!readVarUInt(streamNum, streamNumLen)) {
-                return NO_INIT;
-            }
-            uint8_t streamNumber = static_cast<uint8_t>(streamNum & 0x7F);
-
-            uint32_t mediaObjectNumber = 0;
-            int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
-            if (!readVarUInt(mediaObjectNumber, mediaObjNumLenTypeByte)) {
-                return NO_INIT;
-            }
-
-            uint32_t offsetIntoMediaObject = 0;
-            int offsetIntoMediaObjLenTypeByte
-                = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
-            if (!readVarUInt(offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
-                return NO_INIT;
-            }
-
-            uint32_t replicatedDataLength = 0;
-            int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
-            if (!readVarUInt(replicatedDataLength, replicatedDataLenTypeByte)) {
-                return NO_INIT;
-            }
-            if (replicatedDataLength > 0) {
-                if (offset + replicatedDataLength > packetEnd - dataPacket.info.paddingLength) {
-                    replicatedDataLength
-                        = static_cast<uint32_t>(packetEnd - dataPacket.info.paddingLength - offset);
-                }
-                offset += replicatedDataLength;
-            }
-
-            uint32_t payloadLen = 0;
-            if (payloadLengthTypeByte > 0) {
-                if (!readVarUInt(payloadLen, payloadLengthTypeByte)) {
-                    return NO_INIT;
-                }
-            } else {
-                off64_t remain = packetEnd - dataPacket.info.paddingLength - offset;
-                if (remain < 0) {
-                    remain = 0;
-                }
-                if (i != payloadCount - 1) {
-                    int remainingPayloads = payloadCount - i;
-                    payloadLen            = remainingPayloads > 0
-                                   ? static_cast<uint32_t>(remain / remainingPayloads)
-                                   : 0;
-                } else {
-                    payloadLen = static_cast<uint32_t>(remain);
-                }
-            }
-
-            if (payloadLen > 0) {
-                if (offset + payloadLen > packetEnd - dataPacket.info.paddingLength) {
-                    payloadLen
-                        = static_cast<uint32_t>(packetEnd - dataPacket.info.paddingLength - offset);
-                }
-                std::vector<uint8_t> payload(payloadLen);
-                if (m_dataSource->readAt(offset, payload.data(), payload.size())
-                    < (ssize_t)payload.size()) {
-                    return NO_INIT;
-                }
-                if (streamNumber == m_audioStreamNumber) {
-                    size_t oldSize = audioData.size();
-                    audioData.resize(oldSize + payload.size());
-                    memcpy(audioData.data() + oldSize, payload.data(), payload.size());
-                }
-                offset += payloadLen;
-            }
         }
     } else {
         LOGD("Single Payload Present");
-        if (offset + 1 > packetEnd) {
+        if (appendSinglePayload(offset, packetEnd, dataPacket, audioData) != OK) {
             return NO_INIT;
-        }
-        uint8_t streamNumByte = 0;
-        if (m_dataSource->readAt(offset, &streamNumByte, 1) < 1) {
-            return NO_INIT;
-        }
-        offset               += 1;
-        uint8_t streamNumber  = streamNumByte & 0x7F;
-
-        uint32_t mediaObjectNumber = 0;
-        int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
-        if (!readVarUInt(mediaObjectNumber, mediaObjNumLenTypeByte)) {
-            return NO_INIT;
-        }
-
-        uint32_t offsetIntoMediaObject = 0;
-        int offsetIntoMediaObjLenTypeByte
-            = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
-        if (!readVarUInt(offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
-            return NO_INIT;
-        }
-
-        uint32_t replicatedDataLength = 0;
-        int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
-        if (!readVarUInt(replicatedDataLength, replicatedDataLenTypeByte)) {
-            return NO_INIT;
-        }
-        if (replicatedDataLength > 0) {
-            if (offset + replicatedDataLength > packetEnd - dataPacket.info.paddingLength) {
-                replicatedDataLength
-                    = static_cast<uint32_t>(packetEnd - dataPacket.info.paddingLength - offset);
-            }
-            offset += replicatedDataLength;
-        }
-
-        off64_t payloadLen64 = packetEnd - dataPacket.info.paddingLength - offset;
-        if (payloadLen64 < 0) {
-            LOGW("payload length negative, skip packet");
-            return OK;
-        }
-        uint32_t payloadLen = static_cast<uint32_t>(payloadLen64);
-        if (payloadLen > 0) {
-            std::vector<uint8_t> payload(payloadLen);
-            if (m_dataSource->readAt(offset, payload.data(), payload.size())
-                < (ssize_t)payload.size()) {
-                return NO_INIT;
-            }
-            if (streamNumber == m_audioStreamNumber) {
-                size_t oldSize = audioData.size();
-                audioData.resize(oldSize + payload.size());
-                memcpy(audioData.data() + oldSize, payload.data(), payload.size());
-            }
-            offset += payloadLen;
         }
     }
 

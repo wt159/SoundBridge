@@ -110,17 +110,10 @@ bool ID3::ParseSyncsafeInteger(const uint8_t encoded[4], size_t *x)
     return true;
 }
 
-bool ID3::parseV2(DataSourceBase *source, off64_t offset)
+// ID3v2 头读取与合法性校验（原 parseV2 内联段，纯搬运）。
+bool ID3::parseID3V2Header(DataSourceBase *source, off64_t offset, ID3Header &header,
+                            size_t &size)
 {
-    struct id3_header {
-        char id[3];
-        uint8_t version_major;
-        uint8_t version_minor;
-        uint8_t flags;
-        uint8_t enc_size[4];
-    };
-
-    id3_header header;
     if (source->readAt(offset, &header, sizeof(header)) != (ssize_t)sizeof(header)) {
         return false;
     }
@@ -161,13 +154,109 @@ bool ID3::parseV2(DataSourceBase *source, off64_t offset)
         return false;
     }
 
-    size_t size;
     if (!ParseSyncsafeInteger(header.enc_size, &size)) {
         return false;
     }
 
     if (size > kMaxMetadataSize) {
         LOG_ERROR(LOG_TAG, "skipping huge ID3 metadata of size %zu", size);
+        return false;
+    }
+    return true;
+}
+
+// 处理 v2.3 / v2.4 可选扩展头（原 parseV2 内联段，纯搬运）。
+bool ID3::applyV2ExtendedHeader(uint8_t versionMajor, uint8_t flags)
+{
+    mFirstFrameOffset = 0;
+    if (versionMajor == 3 && (flags & 0x40)) {
+        // Version 2.3 has an optional extended header.
+
+        if (mSize < 4) {
+            free(mData);
+            mData = NULL;
+
+            return false;
+        }
+
+        size_t extendedHeaderSize = U32_AT(&mData[0]);
+        if (extendedHeaderSize > SIZE_MAX - 4) {
+            free(mData);
+            mData = NULL;
+            LOG_ERROR(LOG_TAG, "b/24623447, extendedHeaderSize is too large");
+            return false;
+        }
+        extendedHeaderSize += 4;
+
+        if (extendedHeaderSize > mSize) {
+            free(mData);
+            mData = NULL;
+
+            return false;
+        }
+
+        mFirstFrameOffset = extendedHeaderSize;
+
+        uint16_t extendedFlags = 0;
+        if (extendedHeaderSize >= 6) {
+            extendedFlags = U16_AT(&mData[4]);
+
+            if (extendedHeaderSize >= 10) {
+                size_t paddingSize = U32_AT(&mData[6]);
+
+                if (paddingSize > SIZE_MAX - mFirstFrameOffset) {
+                    LOG_ERROR(LOG_TAG, "b/24623447, paddingSize is too large");
+                }
+                if (paddingSize > mSize - mFirstFrameOffset) {
+                    free(mData);
+                    mData = NULL;
+
+                    return false;
+                }
+
+                mSize -= paddingSize;
+            }
+
+            if (extendedFlags & 0x8000) {
+                LOG_DEBUG(LOG_TAG, "have crc");
+            }
+        }
+    } else if (versionMajor == 4 && (flags & 0x40)) {
+        // Version 2.4 has an optional extended header, that's different
+        // from Version 2.3's...
+
+        if (mSize < 4) {
+            free(mData);
+            mData = NULL;
+
+            return false;
+        }
+
+        size_t ext_size;
+        if (!ParseSyncsafeInteger(mData, &ext_size)) {
+            free(mData);
+            mData = NULL;
+
+            return false;
+        }
+
+        if (ext_size < 6 || ext_size > mSize) {
+            free(mData);
+            mData = NULL;
+
+            return false;
+        }
+
+        mFirstFrameOffset = ext_size;
+    }
+    return true;
+}
+
+bool ID3::parseV2(DataSourceBase *source, off64_t offset)
+{
+    size_t size = 0;
+    ID3Header header;
+    if (!parseID3V2Header(source, offset, header, size)) {
         return false;
     }
 
@@ -225,88 +314,9 @@ bool ID3::parseV2(DataSourceBase *source, off64_t offset)
         removeUnsynchronization();
     }
 
-    mFirstFrameOffset = 0;
-    if (header.version_major == 3 && (header.flags & 0x40)) {
-        // Version 2.3 has an optional extended header.
-
-        if (mSize < 4) {
-            free(mData);
-            mData = NULL;
-
-            return false;
-        }
-
-        size_t extendedHeaderSize = U32_AT(&mData[0]);
-        if (extendedHeaderSize > SIZE_MAX - 4) {
-            free(mData);
-            mData = NULL;
-            LOG_ERROR(LOG_TAG, "b/24623447, extendedHeaderSize is too large");
-            return false;
-        }
-        extendedHeaderSize += 4;
-
-        if (extendedHeaderSize > mSize) {
-            free(mData);
-            mData = NULL;
-
-            return false;
-        }
-
-        mFirstFrameOffset = extendedHeaderSize;
-
-        uint16_t extendedFlags = 0;
-        if (extendedHeaderSize >= 6) {
-            extendedFlags = U16_AT(&mData[4]);
-
-            if (extendedHeaderSize >= 10) {
-                size_t paddingSize = U32_AT(&mData[6]);
-
-                if (paddingSize > SIZE_MAX - mFirstFrameOffset) {
-                    LOG_ERROR(LOG_TAG, "b/24623447, paddingSize is too large");
-                }
-                if (paddingSize > mSize - mFirstFrameOffset) {
-                    free(mData);
-                    mData = NULL;
-
-                    return false;
-                }
-
-                mSize -= paddingSize;
-            }
-
-            if (extendedFlags & 0x8000) {
-                LOG_DEBUG(LOG_TAG, "have crc");
-            }
-        }
-    } else if (header.version_major == 4 && (header.flags & 0x40)) {
-        // Version 2.4 has an optional extended header, that's different
-        // from Version 2.3's...
-
-        if (mSize < 4) {
-            free(mData);
-            mData = NULL;
-
-            return false;
-        }
-
-        size_t ext_size;
-        if (!ParseSyncsafeInteger(mData, &ext_size)) {
-            free(mData);
-            mData = NULL;
-
-            return false;
-        }
-
-        if (ext_size < 6 || ext_size > mSize) {
-            free(mData);
-            mData = NULL;
-
-            return false;
-        }
-
-        mFirstFrameOffset = ext_size;
+    if (!applyV2ExtendedHeader(header.version_major, header.flags)) {
+        return false;
     }
-
     if (header.version_major == 2) {
         mVersion = ID3_V2_2;
     } else if (header.version_major == 3) {

@@ -85,6 +85,57 @@ int64_t FLACExtractor::packetBytePosition() const
     return m_reader != nullptr ? m_reader->position() : 0;
 }
 
+// STREAMINFO 块读取（#608 D1：从 init 抽出，语句与顺序不变）。
+// 成功返回 NO_ERROR，并把摘要写入 spec / maxFrameBytes；失败返回 NO_INIT。
+static status_t readFlacStreamInfo(DataSourceBase *source, off64_t offset, AudioSpec &spec,
+                                   size_t &maxFrameBytes)
+{
+    const size_t kStreamInfoSize = 34;
+    std::vector<uint8_t> data(kStreamInfoSize);
+    if (source->readAt(offset, data.data(), data.size())
+        < static_cast<ssize_t>(data.size())) {
+        return NO_INIT;
+    }
+    MetaDataBlock_StreamInfo streamInfo;
+    streamInfo.minBlockSize = ((data[0] & 0xff) << 8) | (data[1] & 0xff);
+    streamInfo.maxBlockSize = ((data[2] & 0xff) << 8) | (data[3] & 0xff);
+    streamInfo.minFrameSize
+        = ((data[4] & 0xff) << 16) | ((data[5] & 0xff) << 8) | (data[6] & 0xff);
+    streamInfo.maxFrameSize
+        = ((data[7] & 0xff) << 16) | ((data[8] & 0xff) << 8) | (data[9] & 0xff);
+    streamInfo.sampleRate = ((data[10] & 0xff) << 12)
+        | ((data[11] & 0xff) << 4) | ((data[12] & 0xff) >> 4);
+    streamInfo.channels = ((data[12] & 0x0e) >> 1) + 1;
+    streamInfo.bitsPerSample
+        = (((data[12] & 0x01) << 4) | ((data[13] & 0xff) >> 4)) + 1;
+    streamInfo.totalSamples = ((uint64_t)(data[13] & 0x0f) << 32)
+        | ((data[14] & 0xff) << 24) | ((data[15] & 0xff) << 16)
+        | ((data[16] & 0xff) << 8) | (data[17] & 0xff);
+    memcpy(streamInfo.md5, &data[18], 16);
+    LOGD("minBlockSize: %d, maxBlockSize: %d, minFrameSize: %d, maxFrameSize: %d, "
+         "sampleRate: %d, channels: %d, bitsPerSample: %d, totalSamples: %d",
+         streamInfo.minBlockSize, streamInfo.maxBlockSize, streamInfo.minFrameSize,
+         streamInfo.maxFrameSize, streamInfo.sampleRate, streamInfo.channels,
+         streamInfo.bitsPerSample, streamInfo.totalSamples);
+    maxFrameBytes      = streamInfo.maxFrameSize;
+    spec.sampleRate     = streamInfo.sampleRate;
+    spec.numChannel     = streamInfo.channels;
+    spec.bitsPerSample  = streamInfo.bitsPerSample;
+    spec.bytesPerSample = spec.bitsPerSample >> 3;
+    spec.format         = getAudioFormatByBitPreSample(spec.bitsPerSample);
+    spec.samples        = streamInfo.totalSamples;
+    // sampleRate > 0 是硬不变量（规格 5.4 H2）：只有它成立才做除法，
+    // 否则 durationMs 保持 0 并且这份头判为坏，不许把 sr=0 带出去。
+    spec.durationMs = 0;
+    if (spec.sampleRate > 0) {
+        spec.durationMs = ((uint64_t)spec.samples * 1000) / spec.sampleRate;
+    } else {
+        LOGE("invalid sampleRate 0 in STREAMINFO");
+        return NO_INIT;
+    }
+    return NO_ERROR;
+}
+
 status_t FLACExtractor::init()
 {
     // Check file format
@@ -131,47 +182,10 @@ status_t FLACExtractor::init()
                     LOGE("invalid STREAMINFO block size: %d", size);
                     return NO_INIT;
                 }
-                std::vector<uint8_t> data(kStreamInfoSize);
-                if (m_dataSource->readAt(offset, data.data(), data.size())
-                    < static_cast<ssize_t>(data.size())) {
-                    return NO_INIT;
-                }
-                block.data.streamInfo.minBlockSize = ((data[0] & 0xff) << 8) | (data[1] & 0xff);
-                block.data.streamInfo.maxBlockSize = ((data[2] & 0xff) << 8) | (data[3] & 0xff);
-                block.data.streamInfo.minFrameSize
-                    = ((data[4] & 0xff) << 16) | ((data[5] & 0xff) << 8) | (data[6] & 0xff);
-                block.data.streamInfo.maxFrameSize
-                    = ((data[7] & 0xff) << 16) | ((data[8] & 0xff) << 8) | (data[9] & 0xff);
-                block.data.streamInfo.sampleRate = ((data[10] & 0xff) << 12)
-                    | ((data[11] & 0xff) << 4) | ((data[12] & 0xff) >> 4);
-                block.data.streamInfo.channels = ((data[12] & 0x0e) >> 1) + 1;
-                block.data.streamInfo.bitsPerSample
-                    = (((data[12] & 0x01) << 4) | ((data[13] & 0xff) >> 4)) + 1;
-                block.data.streamInfo.totalSamples = ((uint64_t)(data[13] & 0x0f) << 32)
-                    | ((data[14] & 0xff) << 24) | ((data[15] & 0xff) << 16)
-                    | ((data[16] & 0xff) << 8) | (data[17] & 0xff);
-                memcpy(block.data.streamInfo.md5, &data[18], 16);
-                LOGD("minBlockSize: %d, maxBlockSize: %d, minFrameSize: %d, maxFrameSize: %d, "
-                     "sampleRate: %d, channels: %d, bitsPerSample: %d, totalSamples: %d",
-                     block.data.streamInfo.minBlockSize, block.data.streamInfo.maxBlockSize,
-                     block.data.streamInfo.minFrameSize, block.data.streamInfo.maxFrameSize,
-                     block.data.streamInfo.sampleRate, block.data.streamInfo.channels,
-                     block.data.streamInfo.bitsPerSample, block.data.streamInfo.totalSamples);
-                m_maxFrameBytes      = block.data.streamInfo.maxFrameSize;
-                m_spec.sampleRate     = block.data.streamInfo.sampleRate;
-                m_spec.numChannel     = block.data.streamInfo.channels;
-                m_spec.bitsPerSample  = block.data.streamInfo.bitsPerSample;
-                m_spec.bytesPerSample = m_spec.bitsPerSample >> 3;
-                m_spec.format         = getAudioFormatByBitPreSample(m_spec.bitsPerSample);
-                m_spec.samples        = block.data.streamInfo.totalSamples;
-                // sampleRate > 0 是硬不变量（规格 5.4 H2）：只有它成立才做除法，
-                // 否则 durationMs 保持 0 并且这份头判为坏，不许把 sr=0 带出去。
-                m_spec.durationMs = 0;
-                if (m_spec.sampleRate > 0) {
-                    m_spec.durationMs = ((uint64_t)m_spec.samples * 1000) / m_spec.sampleRate;
-                } else {
-                    LOGE("invalid sampleRate 0 in STREAMINFO");
-                    return NO_INIT;
+                status_t streamInfoStatus
+                    = readFlacStreamInfo(m_dataSource, offset, m_spec, m_maxFrameBytes);
+                if (streamInfoStatus != NO_ERROR) {
+                    return streamInfoStatus;
                 }
             } else if (block.header.type == PADDING) {
                 LOGD("block header type is PADDING");
