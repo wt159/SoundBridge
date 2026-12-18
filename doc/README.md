@@ -29,7 +29,7 @@
 
 ## ADR
 
-架构决策记录位于 [`docs/adr/`](../docs/adr/)（0001–0024）：覆盖状态三态、错误码、播放列表编辑、随机语义、版本与分发形态、UI 自动化注入缝等。新决策请先读 [`docs/agents/domain.md`](../docs/agents/domain.md)。
+架构决策记录位于 [`docs/adr/`](../docs/adr/)（0001–0024）：覆盖状态三态（0004）、错误码（0001）、播放列表编辑（0018）、随机语义（0022）、版本与分发形态（0023 / 0024）、UI 自动化与注入缝（0012 / 0015 / 0016 / 0017）、软件音量（0013）等。重点：[ADR 0004](../docs/adr/0004-player-state-three-values.md)（状态三值）、[ADR 0012](../docs/adr/0012-app-ui-contract.md)（app UI 契约）、[ADR 0015](../docs/adr/0015-popup-base-and-list-mask-removal.md)（Popup 基类与列表遮罩）、[ADR 0016](../docs/adr/0016-app-ui-test-injection-seams.md)（UI 测试注入缝）、[ADR 0017](../docs/adr/0017-app-ui-test-host-and-target-budget.md)（UI 测试宿主与目标预算）。新决策请先读 [`docs/agents/domain.md`](../docs/agents/domain.md)。
 
 ## 历史文档（原文保留，不代表现状）
 
@@ -46,4 +46,10 @@
 
 ## 研究快照
 
-`docs/research/` 保存各次调研的时点快照（原文不回填），用于追溯决策依据；不作为现行规格。
+`docs/research/` 保存各次调研的时点快照（原文不回填），用于追溯决策依据；不作为现行规格。索引见目录内 26 个文件，例如：
+
+- UI 自动化与 CI：[`app-ui-test-feasibility.md`](../docs/research/app-ui-test-feasibility.md)、[`app-ui-test-ci-capability.md`](../docs/research/app-ui-test-ci-capability.md)
+- 设备注入与可观测性：[`audio-device-injection-facts.md`](../docs/research/audio-device-injection-facts.md)、[`device-double-evidence.md`](../docs/research/device-double-evidence.md)、[`observability-facts.md`](../docs/research/observability-facts.md)
+- 契约与基线：[`public-api-contract-facts.md`](../docs/research/public-api-contract-facts.md)、[`coverage-baseline-facts.md`](../docs/research/coverage-baseline-facts.md)、[`random-semantics-facts.md`](../docs/research/random-semantics-facts.md)、[`volume-gain-insertion.md`](../docs/research/volume-gain-insertion.md)
+- 网络源与数据源：[`network-audio-sources-survey.md`](../docs/research/network-audio-sources-survey.md)、[`network-datasource-facts.md`](../docs/research/network-datasource-facts.md)、[`datasource-reopen-facts.md`](../docs/research/datasource-reopen-facts.md)
+- 历史决策与迁移评估：[`testsdksuite-migration-eval.md`](../docs/research/testsdksuite-migration-eval.md)、[`asan-core-channel.md`](../docs/research/asan-core-channel.md)

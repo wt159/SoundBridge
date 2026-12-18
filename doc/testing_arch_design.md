@@ -51,7 +51,7 @@
 
 ```
 sdk/test/
-├── CMakeLists.txt                 # 测试入口配置 (统一)
+├── CMakeLists.txt                 # 测试入口配置 (双轨)
 ├── TestSdkSuite.cpp              # 遗留入口 (双轨之一,保留兼容)
 ├── UnitTestsMain.cpp             # doctest main + LogWrapper 初始化
 ├── unit/
@@ -183,7 +183,7 @@ cmake --build build --target coverage
 | MusicPlayList | ~27 | 播放列表操作 |
 | Player API | ~15 | MusicPlayer、Public Player |
 | MediaCoverage | 2 | 全格式解码覆盖度与时长基线（见 `doc/format-support.md`） |
-| **总计** | **~280** | 统一框架 |
+| **总计** | **~280** | 双轨（新用例 doctest） |
 
 ### 5.1 本次新增测试
 

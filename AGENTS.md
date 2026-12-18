@@ -102,10 +102,10 @@ cmake --build build --target package_portable
 
 ## NOTES
 - `doc/` 与 `README.md` 提供背景，但真实构建/测试入口以当前 `CMakeLists.txt` 为准。
-- **CI 有四个工作流**：`sdk-coverage`（Linux x86_64，含覆盖率门禁）、`sdk-windows`（windows-latest + MinGW）、`invariants`（轻量静态审计，覆盖 `doc/**` / `docs/**` 等纯文档提交）与 `release-windows`（Windows 发布流水线：tag `v*` / `workflow_dispatch` 触发，preflight 跑 G1–G4，只创建草稿 Release）。静态不变量审计已是 CI 硬门禁：前两者各在构建前跑 `python3 scripts/audit_invariants.py --ctest`（Windows 用 `python` 并设 `PYTHONUTF8=1`，否则默认 cp1252 下中文输出会 `UnicodeEncodeError` 假红），`invariants.yml` 跑不带 `--ctest` 的版本。
+- **CI 有四个工作流**：`sdk-coverage`（Linux x86_64，含覆盖率门禁）、`sdk-windows`（windows-latest + MinGW）、`invariants`（轻量静态审计，覆盖 `doc/**` / `docs/**` 等纯文档提交）与 `release-windows`（Windows 发布流水线：tag `v*` / `workflow_dispatch` 触发，preflight 跑 G1–G3（仅 tag push）、build 跑 G4，只创建草稿 Release）。静态不变量审计已是 CI 硬门禁：前两者各在构建前跑 `python3 scripts/audit_invariants.py --ctest`（Windows 用 `python` 并设 `PYTHONUTF8=1`，否则默认 cp1252 下中文输出会 `UnicodeEncodeError` 假红），`invariants.yml` 跑不带 `--ctest` 的版本。
   - **分支保护（2026-12-17 #579）**：`master` 启用 classic branch protection（`enforce_admins: true`，禁 force push / 删分支），唯一 required status check 是 `invariants`（check 名 = job id）；`invariants.yml` 的 `pull_request` 无条件跑（无 `paths`），`push` 仍按 paths。**不要**把 `coverage` / `windows` 设 required——纯文档 PR 不触发它们，会永久 Pending。
   - **审计项 13**（#580 新增 `audit_ctest_properties()`，随 `--ctest` 用 `ctest --show-only=json-v1` 校验 15 个目标的 `TIMEOUT` 与 `SB_MEDIA_DIR=` / `sdk_app_ui_tests` 环境）。**警告面（#580 定向推翻 #565 D4 的「不扩 -Wextra」一句）**：根 `CMakeLists.txt` 对首方目标 `-Werror -Wextra`；两套 toolchain / `cmake/utils.cmake` / ARM / 第三方 228 条告警不动。
-  `invariants` / `sdk-windows` / `sdk-coverage` 的 `push` 都只对 `master` 生效且带 `paths` 过滤，分支验证走 `pull_request`（`invariants` 的 `pull_request` 无条件跑，两条主 workflow 的 `pull_request` 带 `paths`；`release-windows` 不走 push，由 tag `v*` / `workflow_dispatch` 触发）；需要单独验证某个分支用
+  `invariants` / `sdk-windows` / `sdk-coverage` 的 `push` 都只对 `master` 生效且带 `paths` 过滤，分支验证走 `pull_request`（`invariants` 的 `pull_request` 无条件跑，两条主 workflow 的 `pull_request` 带 `paths`；`release-windows` 不随分支 push 触发，仅 tag push `v*` / `workflow_dispatch` 触发）；需要单独验证某个分支用
   `gh workflow run <name> --ref <branch>`。Windows 侧的 3rdparty 走 `sdk/3rdparty/dist` 缓存，
   实测冷缓存约 24 分钟、缓存命中约 7 分钟（2026-11-07：run 42346594655 热 7m33s；改为只装
   qtbase 后 run 42372880538 热 7m13s，setup 那一步 141s → 97s）；改动 `sdk/3rdparty` 的构建输入（CMakeLists / build_option /

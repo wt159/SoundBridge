@@ -346,4 +346,4 @@ canonical 术语是 **「边解边播」**：一种数据供给契约，解码�
 
 1. **目标数 14 → 15**：`:208-209,320,322,328` 的「14 个 `sdk_*` / 7 组 `TestSdkSuite` + 7 组 `UnitTests` 分组 / 14/14 全绿」是 2026-11-07/08 时点记录（含 `:328` 的 2026-11-08 更正注记），原文保留；现行 15 个 `sdk_*` 目标（注册 `sdk/test/CMakeLists.txt:80-146`、`:236-286` 与 `app/CMakeLists.txt:124-128`）。
 2. **TIMEOUT 现值**：`:208,328` 的「坏输入四段 120、快集 / streaming / interaction 180」为当时值；现值为 60/60/180/120（legacy 7 目标 60；坏输入四段 60，`sdk/test/CMakeLists.txt:248-251,262`；`sdk_unit_tests` / `sdk_streaming_tests` / `sdk_interaction_tests` 180；`sdk_app_ui_tests` 120，`app/CMakeLists.txt:127`）。
-3. **行号漂移**：`:328` 引用的 `sdk/test/CMakeLists.txt:223` 锚点已漂移（`sdk_streaming_tests` 现注册于 `:266-274`）；按 #611 D3 只登记不回填。
+3. **行号漂移**：`:328` 引用的 `sdk/test/CMakeLists.txt:223` 锚点已漂移（`sdk_streaming_tests` 现注册于 `:265-274`）；按 #611 D3 只登记不回填。
