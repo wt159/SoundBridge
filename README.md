@@ -34,7 +34,7 @@ git clone git@github.com:wt159/SoundBridge.git
 | 组件 | 版本 | 说明 |
 |------|------|------|
 | Qt | 5.14.2 `mingw73_64` | 需同时安装 `Tools/mingw730_64`（含 `g++`、`mingw32-make`、`windeployqt`） |
-| CMake | **3.x**（实测 3.31.6） | 不能装 4.x：根 `CMakeLists.txt` 声明 `cmake_minimum_required(VERSION 3.2)`，CMake 4 已移除对 <3.5 的兼容 |
+| CMake | **3.x**（实测 3.31.6） | 不能装 4.x：根 `CMakeLists.txt` 声明 `cmake_minimum_required(VERSION 3.5)`，CMake 4 已移除对 <3.5 的兼容 |
 | Git for Windows | 任意 | 构建 FFmpeg 需要其中的 `bash`、`sed`、`pr` 等 |
 | Python 3.9+ | 任意 | 仅在用脚本安装 Qt 时需要（`aqtinstall`） |
 
@@ -321,23 +321,29 @@ LD_LIBRARY_PATH=./package/SoundBridge_portable/lib ./package/SoundBridge_portabl
 .\scripts\run_sdk_tests.ps1
 ```
 
+该脚本只把 `TestSdkSuite.exe` 与运行依赖复制到 `package/SoundBridge_test_runtime` 并依次运行 legacy `TestSdkSuite` 的 `core` / `resample` / `decode` / `all` 分组，不执行 CTest，也不覆盖 doctest `UnitTests` 与 `sdk_app_ui_tests`；完整回归用下面的 `ctest` 命令。
+
 ### 自定义 windeployqt 路径（可选）
 
 ```powershell
 .\scripts\run_sdk_tests.ps1 -QtRootPath '<qt-root>' -QtVersion '<qt-version>' -QtMingwDir '<qt-mingw-dir>'
 ```
 
-### CTest 分组（与 AGENTS.md 一致）
+### CTest 目标总览（15 个）
 
-以下命令在 `build` 目录执行：
+以下命令在 `build` 目录执行。`sdk/test/CMakeLists.txt` 注册 14 个目标，第 15 个 `sdk_app_ui_tests` 注册在 `app/CMakeLists.txt:124-128`。
 
 ```bat
 cmake --build . --target TestSdkSuite
 
+REM legacy TestSdkSuite 分组（7 个）
 ctest -R sdk_core_tests --output-on-failure
 ctest -R sdk_resample_tests --output-on-failure
 ctest -R sdk_decode_tests --output-on-failure
-ctest -R sdk_all_tests --output-on-failure
+ctest -R sdk_player_tests --output-on-failure
+ctest -R sdk_extractor_iso_tests --output-on-failure
+ctest -R sdk_media_smoke --output-on-failure
+ctest -R sdk_extractor_spec_tests --output-on-failure
 ```
 
 ### UnitTests（Doctest）
@@ -346,8 +352,21 @@ ctest -R sdk_all_tests --output-on-failure
 # 构建 UnitTests
 cmake --build . --target UnitTests
 
-# 运行所有单元测试
+# 快集单元测试（-tse= 排除坏输入四段 / StreamingBudget / 交互套件，不是全量）
 ctest -R sdk_unit_tests --output-on-failure
+
+# 坏输入四段（55 例，并行时摊到不同核）
+ctest -R sdk_badinput_rejection_tests --output-on-failure
+ctest -R sdk_badinput_frames_tests --output-on-failure
+ctest -R sdk_badinput_duration_tests --output-on-failure
+ctest -R sdk_badinput_tags_tests --output-on-failure
+
+# 流式与交互套件
+ctest -R sdk_streaming_tests --output-on-failure
+ctest -R sdk_interaction_tests --output-on-failure
+
+# 全量 15 个目标（含 sdk_app_ui_tests）
+ctest -R sdk_ --output-on-failure
 ```
 
 ### 轻量解封装/解码冒烟测试
@@ -373,5 +392,5 @@ ctest -R sdk_media_smoke --output-on-failure
 - `audio/resample`：`ctest -R sdk_resample_tests --output-on-failure`
 - `audio/decode`：`ctest -R sdk_decode_tests --output-on-failure`
 - `audio/device`：`ctest -R sdk_unit_tests --output-on-failure`
-- `extractor / 媒体格式兼容`：`ctest -R sdk_decode_tests --output-on-failure` + `ctest -R sdk_media_smoke --output-on-failure`
+- `extractor / 媒体格式兼容`：`ctest -R sdk_decode_tests --output-on-failure` + `ctest -R sdk_extractor_iso_tests --output-on-failure` + `ctest -R sdk_extractor_spec_tests --output-on-failure` + `ctest -R sdk_media_smoke --output-on-failure`
 - `跨模块或发布前`：`ctest -R sdk_ --output-on-failure`

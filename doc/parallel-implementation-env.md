@@ -11,6 +11,7 @@
 >
 > 当前构建与测试命令以根 `README.md` / `AGENTS.md` 为准；测试分组见
 > `sdk/test/CMakeLists.txt`（2026-11-06 起按耗时拆为四组 ctest）。
+> 2026-12-19 #636 续注：ctest 现 15 目标（+`sdk_app_ui_tests`，ADR 0017）；legacy 7 目标与坏输入四段 TIMEOUT 60，快集 / streaming / 交互 180；`sdk/test/CMakeLists.txt:62-65` 行号漂移按 #611 D3 只登记不回填。
 
 ## 哪些还有效（2026-11-07 复核）
 

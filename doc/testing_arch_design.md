@@ -6,15 +6,15 @@
 
 | 框架 | 用途 | 状态 |
 |------|------|------|
-| **Doctest** | 单元测试主力 | ✅ 统一框架 |
-| **TestSdkSuite** | 遗留自定义测试 | ⚠️ 已废弃 (保留向后兼容) |
+| **Doctest** | 单元测试主力（新用例默认） | ✅ 现行主入口 |
+| **TestSdkSuite** | 遗留自定义测试（7 个 ctest 目标） | ✅ 双轨之一（#568 裁维持：不迁移、不删除） |
 
 ### 1.2 测试目标
 
-1. **统一测试框架**：所有测试使用 doctest
+1. **双轨测试体系**：新用例默认写 doctest；legacy `TestSdkSuite` 按 #568 裁决维持（不迁移、不删除）
 2. **提升测试覆盖率**：2026-04 首测为 33.17%（现值见 CI），通过 Linux-only 覆盖率门禁持续改善
 3. **支持代码覆盖率**：集成 lcov/genhtml
-4. **简化维护**：单一断言风格，单一入口
+4. **简化维护**：新用例统一 doctest 断言风格；legacy 分组保留向后兼容
 
 ---
 
@@ -38,8 +38,8 @@
                           ▼                                 ▼
                    ┌───────────────┐               ┌─────────────────┐
                    │ UnitTests     │               │ TestSdkSuite    │
-                   │ doctest       │               │ deprecated      │
-                   │ 统一测试入口   │               │ 向后兼容        │
+                   │ doctest(新用例)│               │ 双轨之一(#568)  │
+                   │ 新用例主入口    │               │ 向后兼容        │
                    └───────────────┘               └─────────────────┘
                           │
               ┌───────────┼───────────┬─────────────┐
@@ -51,8 +51,8 @@
 
 ```
 sdk/test/
-├── CMakeLists.txt                 # 测试入口配置 (统一)
-├── TestSdkSuite.cpp              # 遗留入口 (已废弃,保留兼容)
+├── CMakeLists.txt                 # 测试入口配置 (双轨)
+├── TestSdkSuite.cpp              # 遗留入口 (双轨之一,保留兼容)
 ├── UnitTestsMain.cpp             # doctest main + LogWrapper 初始化
 ├── unit/
 │   ├── test_cosmos.cpp              # Cosmos 组件测试
@@ -65,7 +65,7 @@ sdk/test/
 │   ├── test_decode.cpp               # AudioDecode 模块测试
 │   ├── test_playlist.cpp             # MusicPlayList 测试
 │   ├── test_player.cpp               # Player API 测试
-│   └── test_media_smoke.cpp          # 媒体冒烟测试
+│   └── test_media_coverage.cpp       # 媒体覆盖率测试
 ├── fixtures/
 │   ├── RealMediaFixture.hpp          # 真实媒体测试固件
 │   └── TestProcess.hpp               # 进程号 / 建目录：并行测试的路径隔离
@@ -93,10 +93,10 @@ cmake --build build --target UnitTests
 ### 3.2 运行测试
 
 ```bash
-# 运行所有 SDK 测试
+# 运行所有 SDK 测试 (15 个 sdk_* 目标，含 sdk_app_ui_tests)
 ctest --test-dir build -R sdk_ --output-on-failure
 
-# 运行单元测试 (主入口)
+# 快集单元测试 (sdk_unit_tests 经 -tse= 排除坏输入四段 / StreamingBudget / 交互套件，不是全量)
 ctest --test-dir build -R sdk_unit_tests --output-on-failure
 
 # 运行覆盖率报告
@@ -157,7 +157,7 @@ cmake --build build --target coverage
 ### 4.5 判据写法与覆盖率的权威口径（指针）
 
 - **判据写法**（同源 A-T1–A-T4 / 跳过 / 零断言 / 变异取证）以 [`test-integrity-spec.md`](test-integrity-spec.md) 为准，本文件不重复条款。
-- **覆盖率门禁**的唯一真源是 `scripts/coverage/run_linux.sh:17` 与 `sdk/test/CMakeLists.txt:309`（两处必须同时改）；本文件 §4.1 表内数字是 2026-04 时点快照，不作基线。
+- **覆盖率门禁**的唯一真源是 `scripts/coverage/run_linux.sh:17` 与 `sdk/test/CMakeLists.txt:327`（两处必须同时改）；本文件 §4.1 表内数字是 2026-04 时点快照，不作基线。
 
 ---
 
@@ -183,7 +183,7 @@ cmake --build build --target coverage
 | MusicPlayList | ~27 | 播放列表操作 |
 | Player API | ~15 | MusicPlayer、Public Player |
 | MediaCoverage | 2 | 全格式解码覆盖度与时长基线（见 `doc/format-support.md`） |
-| **总计** | **~280** | 统一框架 |
+| **总计** | **~280** | 双轨（新用例 doctest） |
 
 ### 5.1 本次新增测试
 
@@ -236,10 +236,10 @@ std::unique_ptr<ExtractorHelper> extractor = fixture.create("music.wav", ".wav",
 ### 7.1 已完成
 
 - [x] Phase 1: CMake 配置统一
-- [x] Phase 2: Legacy 测试迁移到 doctest
+- [x] Phase 2: Legacy 测试按 #568 裁维持双轨（不迁移、不删除）
 - [x] PlayerMocks.hpp 创建
 - [x] test_player.cpp (Player API 测试)
-- [x] test_media_smoke.cpp (媒体冒烟测试)
+- [x] test_media_coverage.cpp (媒体覆盖率测试)
 - [x] test_audio_common.cpp (AudioCommon 测试)
 - [x] test_extractor_isolated.cpp (Extractor 隔离测试)
 - [x] 修复 TestSdkSuite player 测试使用 RealMediaFixture

@@ -1,5 +1,8 @@
 # SoundBridge 项目完整技术分析报告
 
+> **历史文档（2026-11 时点，原文保留）**：本文是 2026-11 的完整技术分析报告，§3.2 双线程模型等优化设想未落地、不代表现状、亦勿当待办；`:161` 的 #76 局部更正保留。
+> 现行真源：[`player-state-contract.md`](player-state-contract.md)、[`streaming-playback-spec.md`](streaming-playback-spec.md) 与 `sdk/` 源码。
+
 ---
 
 ## 第一部分：项目架构分析

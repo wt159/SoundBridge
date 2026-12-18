@@ -1,5 +1,8 @@
 # SDL 音频接口 Push 模式重构实施计划
 
+> **历史文档（2026-04 时点，原文保留）**：本文是 2026-04-02 的 SDL push 模式重构实施计划，重构已落地（现行 `sdk/audio/device/AudioDevice.h` 即 push 实现）；步骤复选框未回填，勿当待办。
+> 现行真源：[`streaming-playback-spec.md`](streaming-playback-spec.md)、[`error-and-instrumentation-spec.md`](error-and-instrumentation-spec.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 将 SDL 音频播放从 callback 被动模式改为 push 主动模式，移除 AudioDataCallback 接口，使用 write() 主动写入
