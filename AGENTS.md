@@ -39,7 +39,7 @@ SoundBridge 是 C++11 + Qt5 Widgets 的跨平台音乐播放器；核心工作�
 | 提取器工厂 | `sdk/extractor/ExtractorFactory.cpp` | 扩展名注册 + magic sniff |
 | 公共错误/状态 | `sdk/utils/ErrorUtils.h`, `sdk/ErrorCode.hpp` | 内部 `status_t` vs 对外 `ErrorCode` |
 | 构建入口 | `CMakeLists.txt`, `sdk/CMakeLists.txt`, `app/CMakeLists.txt` | 根负责 toolchain / package_portable |
-| 测试总入口 | `sdk/test/CMakeLists.txt`, `sdk/test/TestSdkSuite.cpp` | CTest 分组都从这里注册 |
+| 测试总入口 | `sdk/test/CMakeLists.txt`, `sdk/test/TestSdkSuite.cpp`, `app/CMakeLists.txt` | CTest 分组从这里注册；`sdk_app_ui_tests` 注册在 `app/CMakeLists.txt:124-128` |
 
 ## CODE MAP
 | 符号/组件 | 位置 | 角色 |
@@ -102,10 +102,10 @@ cmake --build build --target package_portable
 
 ## NOTES
 - `doc/` 与 `README.md` 提供背景，但真实构建/测试入口以当前 `CMakeLists.txt` 为准。
-- **CI 有三个工作流**：`sdk-coverage`（Linux x86_64，含覆盖率门禁）、`sdk-windows`（windows-latest + MinGW）与 `invariants`（轻量静态审计，覆盖 `doc/**` / `docs/**` 等纯文档提交）。静态不变量审计已是 CI 硬门禁：前两者各在构建前跑 `python3 scripts/audit_invariants.py --ctest`（Windows 用 `python` 并设 `PYTHONUTF8=1`，否则默认 cp1252 下中文输出会 `UnicodeEncodeError` 假红），`invariants.yml` 跑不带 `--ctest` 的版本。
+- **CI 有四个工作流**：`sdk-coverage`（Linux x86_64，含覆盖率门禁）、`sdk-windows`（windows-latest + MinGW）、`invariants`（轻量静态审计，覆盖 `doc/**` / `docs/**` 等纯文档提交）与 `release-windows`（Windows 发布流水线：tag `v*` / `workflow_dispatch` 触发，preflight 跑 G1–G4，只创建草稿 Release）。静态不变量审计已是 CI 硬门禁：前两者各在构建前跑 `python3 scripts/audit_invariants.py --ctest`（Windows 用 `python` 并设 `PYTHONUTF8=1`，否则默认 cp1252 下中文输出会 `UnicodeEncodeError` 假红），`invariants.yml` 跑不带 `--ctest` 的版本。
   - **分支保护（2026-12-17 #579）**：`master` 启用 classic branch protection（`enforce_admins: true`，禁 force push / 删分支），唯一 required status check 是 `invariants`（check 名 = job id）；`invariants.yml` 的 `pull_request` 无条件跑（无 `paths`），`push` 仍按 paths。**不要**把 `coverage` / `windows` 设 required——纯文档 PR 不触发它们，会永久 Pending。
   - **审计项 13**（#580 新增 `audit_ctest_properties()`，随 `--ctest` 用 `ctest --show-only=json-v1` 校验 15 个目标的 `TIMEOUT` 与 `SB_MEDIA_DIR=` / `sdk_app_ui_tests` 环境）。**警告面（#580 定向推翻 #565 D4 的「不扩 -Wextra」一句）**：根 `CMakeLists.txt` 对首方目标 `-Werror -Wextra`；两套 toolchain / `cmake/utils.cmake` / ARM / 第三方 228 条告警不动。
-  三个工作流的 `push` 都只对 `master` 生效，分支验证走 `pull_request`；需要单独验证某个分支用
+  `invariants` / `sdk-windows` / `sdk-coverage` 的 `push` 都只对 `master` 生效且带 `paths` 过滤，分支验证走 `pull_request`（`invariants` 的 `pull_request` 无条件跑，两条主 workflow 的 `pull_request` 带 `paths`；`release-windows` 不走 push，由 tag `v*` / `workflow_dispatch` 触发）；需要单独验证某个分支用
   `gh workflow run <name> --ref <branch>`。Windows 侧的 3rdparty 走 `sdk/3rdparty/dist` 缓存，
   实测冷缓存约 24 分钟、缓存命中约 7 分钟（2026-11-07：run 42346594655 热 7m33s；改为只装
   qtbase 后 run 42372880538 热 7m13s，setup 那一步 141s → 97s）；改动 `sdk/3rdparty` 的构建输入（CMakeLists / build_option /
@@ -120,13 +120,13 @@ cmake --build build --target package_portable
   这一点：四个 `UnitTests` 进程共用 `./log/unittest_<秒级时间戳>.log`，同一秒启动就撞名，先打开的
   那个轮转/删除时另一个 `open` 直接 EIO（实测 5 轮 1 次，报 `Failed to open file for writing:
   Input/output error`）。现在日志名与临时目录都带进程号（`sdk/test/fixtures/TestProcess.hpp` 的
-  `sb_test::processId()`），坏输入 55 例按实测耗时切成四段（24/27/15/28 s）摊到各核，
+  `sb_test::processId()`），坏输入 55 例按 2026-11-29 复测耗时切成四段（最坏值 duration 17.14 / frames 28.65 / tags 25.38 / rejection 28.88 s；口径见 `sdk/test/CMakeLists.txt:214-216`，旧记 24/27/15/28 s 已作废）摊到各核，
   `sdk-windows.yml` 用 `ctest -j4`。实测：串行 197.58s → `-j4` 58~76s；`-j4` 连跑 10 轮、
   `-j8` 超订连跑 5 轮全绿。新增用例若往固定名字的共享路径写东西，会把这个稳定性还回去。
 - **`if:` 不含状态检查函数时，Actions 会自动套一层隐式 `success()`**。所以「构建成功就回写缓存」这类
   步骤必须显式写 `(!cancelled()) && ...`，否则前面的用例一红它就跟着被跳过（2026-11-07 踩过：
   冷构建 24 分钟做完、缓存没写回，下一轮又白等一次冷构建）。
-- **判定 CI 成败只认 `gh run view <id> --json status,conclusion,attempt`**。`gh run watch <id> --exit-status | tail` 未加 `set -o pipefail` 时退出码取 `tail` 的 0，失败 run 会被看成成功（2026-11-08 踩过一次假绿）。纯 `doc/` / `docs/` / `AGENTS.md` 提交不触发 `sdk-coverage` / `sdk-windows`：两者的 `push` 与 `pull_request` 都带 `paths` 过滤（`CMakeLists.txt` / `cmake/**` / `app/**` / `scripts/**` / `sdk/**` / workflow 自身），这类提交不出现在这两条 workflow 的 run 列表里属预期；它们只由轻量 `invariants` 工作流跑静态审计（见上），别误判成「CI 挂了没跑」。
+- **判定 CI 成败只认 `gh run view <id> --json status,conclusion,attempt`**。`gh run watch <id> --exit-status | tail` 未加 `set -o pipefail` 时退出码取 `tail` 的 0，失败 run 会被看成成功（2026-11-08 踩过一次假绿）。纯 `doc/` / `docs/` / `AGENTS.md` 提交不触发 `sdk-coverage` / `sdk-windows`：两者的 `push` 与 `pull_request` 都带 `paths` 过滤（`CMakeLists.txt` / `cmake/**` / `app/**` / `scripts/**` / `sdk/**` / `.github/workflows/**`（#631 收敛）/ `VERSION` / `THIRD-PARTY-NOTICES.txt` / `licenses/**` / `installer/**`），这类提交不出现在这两条 workflow 的 run 列表里属预期；它们只由轻量 `invariants` 工作流跑静态审计（见上），别误判成「CI 挂了没跑」。
 - **判 flake 四条证据**：① 同一代码在 PR run 已绿；② 失败目标不在本次改动文件；③ 该目标常态耗时吻合；④ `gh run rerun <id> --failed` 全绿。Linux 侧有低概率单目标 flake（2026-11-08：`sdk_badinput_rejection_tests` 的 `getMusicCount()==1` 20s 等待超时；PR #111 合并后 `sdk_interaction_tests` 的 `seek to middle moves position forward` 还出现过 `SIGSEGV` 进程崩溃、14 断言全过的新形态）。**别为此放宽超时或改动 BadInput 55 例基线**，只做一次 rerun 取证。当 ② 不成立时用替代取证：比对 merge commit 与 PR 分支头的 tree（相同即逐字节同代码）、用 doctest suite 过滤器确认失败用例与新增用例零交集、确认生产包装层默认关闭时行为等价。日志里 grep 到的 `sigsegv` 多数是 g3log 示例 `main_sigsegv.cpp` 的编译输出，别当成历史崩溃。
 - **异步事件的会话起点一律按事件内容定位，不要用固定快照下标猜**（2026-11-09 `afterMonotonic` 基线假红，[#115](https://github.com/wt159/SoundBridge/issues/115) / [#116](https://github.com/wt159/SoundBridge/issues/116)）：`sdk/test/unit/test_player_integration.cpp` 的 `position callbacks stay monotonic and a legal seek still rewinds` 曾用 `beforeCount+1` 当「seek 后的新会话起点」，但 `Player::seek` 经 `m_workQueue.asyncRunTask` 异步生效，`first` 快照到 seek 生效之间旧会话仍会追加 position；只要追加 ≥1 个值，合法回退 100 就落在 `beforeCount+k`，被 `afterMonotonic` 误判为「新会话内回退」→ `sdk_interaction_tests` 低概率假红（11-09 PR #114 稳定性对照两组各 9/10、11-08 C1/C5 master 9/10 同源）。正解是在序列中定位实际回退点 `rewindAt`（首个 `< before`），只检查其后的新会话单调；真回退仍会被抓到、断言条数与所有数值不变，**这不是放宽判据**。修判据前必须先抓到失败序列实证（临时诊断只写 stdout、取证后零残留），再做「注入真回退必红 / 还原绿」的变异验证与同轮数 `-j4` 对照；备选「生产 `resetFloor` 二次上报」若成立须另开新票，不在测试票里改生产代码。**本 effort 只解决基线假红**；`42488656322` 的 SIGSEGV 根因仍未定位（无复现、无栈，CI=Linux / 本机=Windows 不可外推），不随本票修复。#115 / #116 已按全套闸门放行，PR [#117](https://github.com/wt159/SoundBridge/pull/117) 合并为 `b482b900e`；实测修复版 10/10 全绿 0 假红、master 同轮数 9/10 且第 5 轮自然复现同一假红。
 - **新增测试专用钩子（哪怕默认关闭）也要走稳定性闸门**：release/acquire 内存序、只在控制线程读写、绝不落解码线程 / 消费主循环 / 判据主循环；放行前必须做 master 与分支**同轮数** `ctest -j4` 对照（2026-11-08 C1/C5：分支 10/10 vs master 9/10 才放行），单目标串行绿不算证据。落在解码线程或判据主循环的额外写会把 `-j4` 假红率从 0 抬到约 30%（O1 对照实验）。（2026-11-09 反例：#112 / #113 / PR #114 的 `stop()` 清槽 + 两个测试钩子，虽通过变异验证、两轴 review 与 PR 阶段 CI 双绿，但分支两组 `-j4` 各 9/10、master 同轮数 10/10，按「假红率高于基线即撤回」的闸门**全部撤回、PR 关闭、改动未进 master**；取证与 resolution 见 [PR #114](https://github.com/wt159/SoundBridge/pull/114)。CI 双绿不能替代同轮数对照；失败用例与改动零交集也不是事后放宽闸门的理由。）
