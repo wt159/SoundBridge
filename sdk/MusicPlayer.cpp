@@ -531,6 +531,10 @@ void MusicPlayer::Impl::_play()
         return;
     }
     if (m_audioDev->start() != 0) {
+        // #625：start 失败先回收播放任务（停解码线程并释放 ring / decoder / 租约），
+        // 再走既有错误收尾（onMusicPlayListError 负责 stop()+close() 设备、回调、
+        // StoppedState）；失败后不再残留后台解码线程与 m_prefillWaitedTask 命中。
+        m_musicList->stopCurrentTask();
         onMusicPlayListError(ErrorCode::AudioDeviceStartFailed, "audio device start failed",
                              static_cast<int>(cur->index), cur->fileProperties.fullPath);
         return;

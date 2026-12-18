@@ -453,4 +453,90 @@ TEST_SUITE("LiveSourceReconnect")
         CHECK(server.playlistHangCount() >= 1);
         CHECK(server.segmentRequestCount() == 0);   // open 阶段就没拿到清单正文
     }
+
+    // 裁决 #624 / 规格 §10.1② 第三项「停发分片」（冻结 playlist 窗口、不推进）：
+    // mock 的 setLiveWindowFrozen(true) 冻结后，清单重载始终回最后已下发的同一窗口
+    // （MEDIA-SEQUENCE 不推进、无 ENDLIST）。FFmpeg 4.4.4 hls 在冻结窗口下不是无界
+    // 死循环而是有界长重载（max_reload / m3u8_hold_counters 各 1000，0.5s 重载间隔
+    // 约 500s 才 EOF，源码推断），本用例只在防挂死守卫窗内做事件计数断言：
+    // hls 持续重载冻结窗口、不再取新段、position 停滞、零重连、零错误 / 状态变化、
+    // duration 恒 0；末尾 stop() 以 5s future 守卫证明取消有限时间返回（同 LiveSmoke
+    // 场景 3）。墙钟只作防挂死守卫，不基于墙钟数值断言。
+    // 能红变异：去掉 server.setLiveWindowFrozen(true) → 窗口继续推进，稳定窗内
+    // segmentRequestCount() 与 watch.maxPosMs 继续增长，断言红。
+    TEST_CASE("frozen playlist window stalls without reconnect and stop returns")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.liveWindowPath = "/live";
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+
+        DispatchCallback cb;
+        std::shared_ptr<MusicPlayList> playlist = loadPlayList(cb, { server.url("/live") });
+        REQUIRE(playlist->getMusicCount() == 1);
+        REQUIRE(cb.currentBufs.size() == 1);
+        REQUIRE(cb.errors.empty());
+        MusicPropertiesPtr props = cb.currentBufs.front();
+        REQUIRE(props->signalProperties.durationMs == 0);
+
+        AudioRingBuffer ring(1 << 20);
+        AudioSpec devSpec = props->signalProperties.spec;
+        AudioStreamDecoder decoder(&ring, devSpec);
+        REQUIRE(decoder.start(props->processProperties.extractor.get()) == sdk_utils::OK);
+
+        LiveWatch watch{ring, decoder};
+        // 稳态起播到有位置量级后再冻结（供给节奏 ~0.5s 一片，守卫 20s 只防挂死）。
+        REQUIRE(pollUntil([&watch]() { return watch.maxPosMs >= 200; }, 20000, &watch));
+
+        const long long liveBeforeFreeze = server.requestCountFor("/live");
+        const long long segsBeforeFreeze = server.segmentRequestCount();
+        const int attemptsBeforeFreeze   = decoder.liveReconnectAttempts();
+        server.setLiveWindowFrozen(true);
+
+        // 稳定窗：连续两轮各 4 次重载（0.5s 节奏 ≈2s/轮，单轮守卫 10s 只防挂死）。
+        // 首轮吸收冻结瞬间已下发窗口的残余段；次轮起必须零新段、position 不动
+        // （停滞而非继续推进）。最多三轮，任一轮达稳且完成最少两轮即止。
+        long long segsSettled = segsBeforeFreeze;
+        uint64_t posSettled   = watch.maxPosMs;
+        bool settled          = false;
+        for (int round = 0; round < 3; ++round) {
+            const long long liveRef = server.requestCountFor("/live");
+            const long long segRef  = server.segmentRequestCount();
+            const uint64_t posRef   = watch.maxPosMs;
+            REQUIRE(pollUntil([&server, liveRef]() {
+                return server.requestCountFor("/live") >= liveRef + 4;
+            }, 10000, &watch));
+            segsSettled = segRef;
+            posSettled  = posRef;
+            settled = server.segmentRequestCount() == segRef && watch.maxPosMs == posRef;
+            if (settled && round >= 1) {
+                break;
+            }
+        }
+        CHECK(settled);                                                   // 稳定窗内零变化
+        CHECK(server.requestCountFor("/live") >= liveBeforeFreeze + 8);   // 冻结后 hls 仍持续重载
+        CHECK(server.segmentRequestCount() == segsSettled);               // 稳定窗内零新段
+        CHECK(server.segmentRequestCount() <= segsBeforeFreeze + 2);      // 冻结窗口最多再取完已下发 2 段
+        CHECK(watch.maxPosMs == posSettled);                              // position 停滞
+        CHECK(decoder.liveReconnectAttempts() == attemptsBeforeFreeze);   // 零重连尝试
+        CHECK(server.failCount() == 0);
+        CHECK(watch.sawError == false);
+        CHECK(watch.sawSeekingOrEos == false);
+        CHECK(watch.durationNonZero == false);
+        CHECK(watch.posRegressed == false);
+        CHECK(decoder.state() == StreamDecoderState::DECODING);
+
+        // 取消：冻结窗口的等待循环每 100ms 查 ff_check_interrupt，stop() 应在守卫内返回。
+        std::future<void> stopDone = std::async(std::launch::async, [&decoder]() {
+            decoder.stop();
+        });
+        const std::future_status stopStatus = stopDone.wait_for(std::chrono::seconds(5));
+        CHECK(stopStatus == std::future_status::ready);
+        if (stopStatus == std::future_status::ready) {
+            stopDone.get();
+        }
+        CHECK(decoder.state() == StreamDecoderState::IDLE);
+    }
 }

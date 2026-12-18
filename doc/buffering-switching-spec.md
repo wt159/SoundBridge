@@ -398,3 +398,7 @@ P2 落地前必须完成 P1 的可观测性，否则无法判断软取消是否�
 
 以上均为时点计数口径的接续，**判据数值、阈值、`TIMEOUT`、快 / 全量集划分、用例数与全部结论一字不动**；
 原行保留不改。逐处落点见 #533 resolution。
+
+## 时点注记（2026-12-18，地图 #622 / 裁决 #625 / 落地 #626）
+
+本文既有行一字不动。本注记只登记 §7.2「`start()` 失败的边界」中「清理语义不在本规格范围内」已闭环：设备半边见既有更正（`onMusicPlayListError()` 在上报前已 `stop()` + `close()` 设备）；任务半边由裁决 #625 落地——`MusicPlayer::Impl::_play()` 的 `m_audioDev->start() != 0` 分支先 `m_musicList->stopCurrentTask()` 回收解码任务，再走既有 `onMusicPlayListError`（错误回调、`StoppedState`、不跳轨），失败后 `metricsForTest()` 零值；判据见 `test_player_integration.cpp` 的 C3 扩展与 `a start failure leaves no task behind and a retry plays`（不新增 ctest 目标）。既有四条断言语义不变，C3 按 #625 扩展 4 条仪表零值断言，ADR 0011 末尾补记同步。

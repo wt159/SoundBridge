@@ -72,3 +72,7 @@ ADR 0010 曾否决「设备后端替身」，理由是该 effort 的目的地不
 ## 补记（2026-12-18，死代码清理 #609）
 
 `sdk/test/mocks/AudioMocks.hpp`（34 行、零引用）已随地图 #606 / 裁决 #609 删除，其回调用例早由 `PlayerMocks.hpp` 与 `AudioDeviceDouble.hpp` 覆盖。上文为该文件存在时的时点记录，既有行一字不动；本补记只登记删除事实与边界：注入缝语义（ADR 0010 / 0011）不变，`AudioDeviceDouble` 与生产 `IAudioDevice` 方法签名不变。
+
+## 补记（2026-12-18，start 失败清理语义 #625 / 落地 #626）
+
+上文「`start()` 失败的边界」中「失败后设备仍 open、解码任务仍 start，清理语义另开票」为决策时点表述：设备半边已由 `doc/buffering-switching-spec.md` §7.2 的更正（2026-11-21，`onMusicPlayListError()` 上报前已 `stop()` + `close()` 设备）更正，任务半边由本条补记闭环。裁决（地图 #622 / 裁决 #625）：采用最小生产改动——`MusicPlayer::Impl::_play()` 的 `m_audioDev->start() != 0` 分支先 `m_musicList->stopCurrentTask()`（停解码线程并 join、清 `m_currentTask`、释放 ring / decoder / 租约，`m_prefillWaitedTask` 随任务销毁过期），再走既有 `onMusicPlayListError(ErrorCode::AudioDeviceStartFailed, ...)`（其内 `stop()` + `close()` 设备、错误回调、`StoppedState`、不跳轨，不改 `onMusicPlayListError` 本体）；未改 `AudioDevice::start()` 的幂等语义（未 open 返回 −1、已 open 幂等 0），未新增接缝或 `ForTest` 读出口。失败后可观察契约：错误码 / 回调序 / `state() == StoppedState` / `startCalls() == 1` 不变；错误回调结束时任务已回收 ⇒ `metricsForTest()` 为零值快照、`retiredTaskExpiredForTest() == true`；再次 `play()` 重建任务并成功起播（`startCalls() == 2`、不补报第二条错误）。判据落点（`MusicPlayer Interactive Paths`）：扩展现有用例 C3 增加 `metricsForTest()` 零值断言，并新增用例 `a start failure leaves no task behind and a retry plays`；删 `stopCurrentTask()` 调用时两用例各 4 条（共 8 条）仪表断言必红（变异取证实测 2 例 / 8 断言败）；`retiredTaskExpiredForTest()` 在该路径不写退役槽、恒为 true，仅作回归护栏，不作判别点。`AudioDeviceOpenFailed` 同源分支不在本裁决范围，现状不变。本节既有行一字不动。
