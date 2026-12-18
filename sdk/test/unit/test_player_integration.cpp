@@ -1586,7 +1586,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK(stateAtRead == MusicPlayerState::PlayingState);
     }
 
-    // C3：start 失败上报错误码且不进入 Playing；不断言清理（规格 §7.2 边界）。
+    // C3：start 失败上报错误码且不进入 Playing；#625 起同时断言失败时播放任务已回收
+    // （metricsForTest() 无当前任务 → 零值快照；删 stopCurrentTask() 则旧任务仍活，断言红）。
     TEST_CASE("a device start failure is reported and playback does not start")
     {
         TempMediaDir temp("startfail");
@@ -1612,6 +1613,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         player.play();
         const bool reported                = waitFor([&listener]() { return listener.error_count.load() > 0; }, 3000);
         const MusicPlayerState stateAtRead = player.state();
+        const StreamMetrics metricsAtRead  = player.metricsForTest();
         player.stop();
 
         CHECK_MESSAGE(reported, "start 失败没有上报错误");
@@ -1621,6 +1623,77 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK_MESSAGE(stateAtRead == MusicPlayerState::StoppedState,
                       "start 失败后状态不是 StoppedState，实际 " << static_cast<int>(stateAtRead));
         CHECK(deviceDouble->startCalls() == 1);
+        CHECK_MESSAGE(metricsAtRead.packetsPulled == 0,
+                      "start 失败后仍残留播放任务，packetsPulled=" << metricsAtRead.packetsPulled);
+        CHECK_MESSAGE(metricsAtRead.peakHeldBytes == 0,
+                      "start 失败后仍残留播放任务，peakHeldBytes=" << metricsAtRead.peakHeldBytes);
+        CHECK_MESSAGE(metricsAtRead.initScanUs == 0,
+                      "start 失败后仍残留播放任务，initScanUs=" << metricsAtRead.initScanUs);
+        CHECK_MESSAGE(metricsAtRead.startToFirstPcmUs == 0,
+                      "start 失败后仍残留播放任务，startToFirstPcmUs=" << metricsAtRead.startToFirstPcmUs);
+    }
+
+    // 裁决 #625：start 失败先回收播放任务（_play() 失败分支 stopCurrentTask()），再走既有
+    // 错误收尾；一次性 failStartAtCall(1) 脚本在失败收尾 close() 时清零，第二次 play()
+    // 重建任务并成功起播（startCalls()==2、error_count 不增、新任务仪表非零）。
+    // 删 stopCurrentTask() 调用：首次失败后旧任务仍活 → metricsForTest() 非零，本用例红。
+    TEST_CASE("a start failure leaves no task behind and a retry plays")
+    {
+        TempMediaDir temp("startretry");
+        if (!writeAllBytes(temp.file("only.wav"), makeSilentWavBytes(8))) {
+            skipCase("cannot synthesize silent wav");
+            return;
+        }
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        player.addMusicDir(temp.dir());
+        if (!waitFor([&player]() { return player.getMusicCount() == 1; }, 5000)) {
+            skipCase("single-track playlist did not load");
+            return;
+        }
+
+        auto innerDevice  = std::make_shared<AudioDevice>();
+        auto deviceDouble = std::make_shared<AudioDeviceDouble>(innerDevice);
+        deviceDouble->failStartAtCall(1);
+        REQUIRE(player.setAudioDeviceForTest(deviceDouble));
+
+        player.play();
+        REQUIRE_MESSAGE(waitFor([&listener]() { return listener.error_count.load() > 0; }, 3000),
+                        "start 失败没有上报错误");
+        CHECK(listener.last_error_code.load() == ErrorCode::AudioDeviceStartFailed);
+        CHECK(player.state() == MusicPlayerState::StoppedState);
+        CHECK(deviceDouble->startCalls() == 1);
+        CHECK(deviceDouble->isOpen() == false);
+        const StreamMetrics failedMetrics = player.metricsForTest();
+        CHECK_MESSAGE(failedMetrics.packetsPulled == 0,
+                      "start 失败后仍残留播放任务，packetsPulled=" << failedMetrics.packetsPulled);
+        CHECK_MESSAGE(failedMetrics.peakHeldBytes == 0,
+                      "start 失败后仍残留播放任务，peakHeldBytes=" << failedMetrics.peakHeldBytes);
+        CHECK_MESSAGE(failedMetrics.initScanUs == 0,
+                      "start 失败后仍残留播放任务，initScanUs=" << failedMetrics.initScanUs);
+        CHECK_MESSAGE(failedMetrics.startToFirstPcmUs == 0,
+                      "start 失败后仍残留播放任务，startToFirstPcmUs=" << failedMetrics.startToFirstPcmUs);
+        CHECK(player.retiredTaskExpiredForTest() == true);
+
+        // 第二次 play：一次性脚本已复位，任务重建后成功起播；不再补报第二条错误。
+        player.play();
+        REQUIRE_MESSAGE(waitForState(player, MusicPlayerState::PlayingState, 3000),
+                        "start 失败后的重试没有进入 PlayingState");
+        CHECK(deviceDouble->startCalls() == 2);
+        CHECK(listener.error_count.load() == 1);
+        const StreamMetrics retryMetrics = player.metricsForTest();
+        const bool retryHasMetrics         = retryMetrics.packetsPulled >= 1
+                                             || retryMetrics.peakHeldBytes > 0
+                                             || retryMetrics.initScanUs > 0
+                                             || retryMetrics.startToFirstPcmUs > 0;
+        CHECK_MESSAGE(retryHasMetrics, "重试后新任务没有仪表数据");
+
+        player.stop();
+        CHECK(waitForState(player, MusicPlayerState::StoppedState, 3000));
+        player.stop();   // stop 幂等
+        CHECK(player.state() == MusicPlayerState::StoppedState);
     }
 
     // C5：消费拍里的退役槽回收（规格 §5.1 / §5.3、§7.2「更正（2026-11-21，变异实测）」）。
