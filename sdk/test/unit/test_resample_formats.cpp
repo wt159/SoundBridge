@@ -97,7 +97,7 @@ TEST_SUITE("AudioResample Error Handling")
         AudioSpec outSpec = makeOutputSpec();
         AudioResample resample(inSpec, outSpec);
 
-        resample.initCheck();
+        CHECK(resample.initCheck() == sdk_utils::OK);
     }
 
     TEST_CASE("resample with invalid channel count")

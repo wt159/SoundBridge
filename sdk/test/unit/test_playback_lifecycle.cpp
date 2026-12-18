@@ -1,5 +1,6 @@
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
@@ -39,18 +40,7 @@ constexpr uint64_t kBytesPerMs = (uint64_t)kSampleRate * kChannels * kBytesPerSa
 // 峰值上界里的固定开销项：ffmpeg AVIO 缓冲余量，与 test_streaming_budget.cpp 同名同值。
 constexpr size_t kAvioHeadroomBytes = 64 * 1024;
 
-AudioSpec makeSpec(uint64_t durationMs)
-{
-    AudioSpec spec;
-    spec.sampleRate     = kSampleRate;
-    spec.numChannel     = kChannels;
-    spec.bitsPerSample  = 16;
-    spec.bytesPerSample = kBytesPerSample;
-    spec.format         = AudioFormatS16;
-    spec.samples        = 0;
-    spec.durationMs     = durationMs;
-    return spec;
-}
+using sb_test::makeSpec;
 
 // PCM 内容带位置指纹：每 1024 字节抬一格。用来判断「消费端拿到的到底是哪一段」——
 // 只有内容本身能区分「seek 到 900 ms」与「seek 到 1900 ms」，位置计数器分不出来。
@@ -99,27 +89,7 @@ bool waitUntil(const std::function<bool()> &predicate, int timeoutMs)
 }
 
 // 消费端驱动：从 ring 取走恰好 bytes 字节（跨多次 read），超时返回已取到的量。
-size_t drainBytes(AudioRingBuffer &ring, size_t bytes, int timeoutMs = 5000)
-{
-    std::vector<char> buf(4096);
-    size_t total = 0;
-    int waited   = 0;
-    while (total < bytes && waited <= timeoutMs) {
-        const size_t avail = ring.availableRead();
-        if (avail == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            waited += 2;
-            continue;
-        }
-        const size_t once = std::min({ buf.size(), avail, bytes - total });
-        const size_t got  = ring.read(buf.data(), once);
-        if (got == 0) {
-            break;
-        }
-        total += got;
-    }
-    return total;
-}
+using sb_test::drainBytes;
 
 // 播放列表侧的接缝：不接设备、不进 10 ms push，只看任务所有权。
 struct RecordingPlayListCallback : public sdk::MusicPlayListCallback {

@@ -441,17 +441,7 @@ private:
             if (req.size() > 64 * 1024) return;
         }
         const int index = m_requests.fetch_add(1);
-        if (index < m_config.redirects) {
-            const std::string body = "redirecting";
-            const std::string location = m_config.redirectLocation.empty()
-                ? std::string("/final.wav") : m_config.redirectLocation;
-            const std::string resp = "HTTP/1.1 302 Found\r\n"
-                                     "Location: " + location + "\r\n"
-                                     "Content-Length: " + std::to_string(body.size()) + "\r\n"
-                                     "Connection: close\r\n\r\n" + body;
-            sendAll(client, resp);
-            return;
-        }
+        if (handleRedirect(client, index)) return;
         // P2-1/P2-2 清单端点：命中 playlistMap / playlistPath（剥 query）返回
         // 200 + mpegurl + 文本，未命中路径由默认分支按素材字节应答
         // （hls demuxer 以相对 URI 拉 segment）。
@@ -470,8 +460,35 @@ private:
             std::lock_guard<std::mutex> lock(m_countMutex);
             ++m_pathCounts[reqPath];
         }
-        // P3 断流注入（规格 §10.1 ②）：按请求序号计数，不分路径——playlist 重载
-        // 与 segment 请求都会被命中，覆盖「提取器以 EOF/失败收场」的两个失败面。
+        if (handleRequestFailure(client, index)) return;
+        if (!m_config.liveWindowPath.empty() && handleLiveWindow(client, reqPath)) return;
+        if (!m_config.icyStreamPath.empty() && reqPath == m_config.icyStreamPath) {
+            handleIcyStream(client, req);
+            return;
+        }
+        if (handlePlaylistResponse(client, reqPath)) return;
+        if (handleContinuousStream(client, reqPath)) return;
+        handleRangeResponse(client, req, index);
+    }
+
+    bool handleRedirect(Socket client, int index)
+    {
+        if (index >= m_config.redirects) return false;
+        const std::string body = "redirecting";
+        const std::string location = m_config.redirectLocation.empty()
+            ? std::string("/final.wav") : m_config.redirectLocation;
+        const std::string resp = "HTTP/1.1 302 Found\r\n"
+                                 "Location: " + location + "\r\n"
+                                 "Content-Length: " + std::to_string(body.size()) + "\r\n"
+                                 "Connection: close\r\n\r\n" + body;
+        sendAll(client, resp);
+        return true;
+    }
+
+    // P3 断流注入（规格 §10.1 ②）：按请求序号计数，不分路径——playlist 重载
+    // 与 segment 请求都会被命中，覆盖「提取器以 EOF/失败收场」的两个失败面。
+    bool handleRequestFailure(Socket client, int index)
+    {
         if (m_config.failRequests > 0 && index >= m_config.failFromRequest
             && index < m_config.failFromRequest + m_config.failRequests) {
             m_failCount.fetch_add(1);
@@ -479,136 +496,151 @@ private:
                                      "Content-Length: 0\r\n"
                                      "Connection: close\r\n\r\n";
             sendAll(client, resp);
-            return;
+            return true;
         }
-        // P3 窗口化 LIVE（票 #159）：清单端点每次取回回当前 2 段窗口并推进序号；
-        // segment 端点按序号回独立完整 wav（fixture PCM 环回切片）。
-        if (!m_config.liveWindowPath.empty()) {
-            if (reqPath == m_config.liveWindowPath) {
-                const int seq = m_liveSeq.fetch_add(1);
-                // P3-3 首次 open 超时面（票 #162）：发完响应头不发 body，客户端
-                // rw_timeout（3s）到点以 EOF 收场。与下方 404 注入窗口互斥。
-                const int hangFrom = m_hangPlaylistFromSeq.load(std::memory_order_relaxed);
-                const int hangCount = m_hangPlaylistFetches.load(std::memory_order_relaxed);
-                if (hangCount > 0 && seq >= hangFrom && seq < hangFrom + hangCount) {
-                    m_playlistHangCount.fetch_add(1);
-                    const std::string resp = "HTTP/1.1 200 OK\r\n"
-                                             "Content-Type: application/vnd.apple.mpegurl\r\n"
-                                             "Content-Length: 4096\r\n"
+        return false;
+    }
+
+    // P3 窗口化 LIVE（票 #159）：清单端点每次取回回当前 2 段窗口并推进序号；
+    // segment 端点按序号回独立完整 wav（fixture PCM 环回切片）。
+    bool handleLiveWindow(Socket client, const std::string &reqPath)
+    {
+        if (reqPath == m_config.liveWindowPath) {
+            const int seq = m_liveSeq.fetch_add(1);
+            // P3-3 首次 open 超时面（票 #162）：发完响应头不发 body，客户端
+            // rw_timeout（3s）到点以 EOF 收场。与下方 404 注入窗口互斥。
+            const int hangFrom = m_hangPlaylistFromSeq.load(std::memory_order_relaxed);
+            const int hangCount = m_hangPlaylistFetches.load(std::memory_order_relaxed);
+            if (hangCount > 0 && seq >= hangFrom && seq < hangFrom + hangCount) {
+                m_playlistHangCount.fetch_add(1);
+                const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                         "Content-Type: application/vnd.apple.mpegurl\r\n"
+                                         "Content-Length: 4096\r\n"
+                                         "Connection: close\r\n\r\n";
+                sendAll(client, resp);
+                holdOpenWithoutBody(client);
+                return true;
+            }
+            // 断流注入 v2：命中 [fromSeq, fromSeq+count) 的取回回 404（不计入
+            // 请求序号注入面，两者互不干扰）。取回本身已推进 m_liveSeq。
+            if (m_failPlaylistFetches.load(std::memory_order_relaxed) > 0) {
+                const int from = m_failPlaylistFromSeq.load(std::memory_order_relaxed);
+                const int count = m_failPlaylistFetches.load(std::memory_order_relaxed);
+                if (seq >= from && seq < from + count) {
+                    m_failCount.fetch_add(1);
+                    const std::string resp = "HTTP/1.1 404 Not Found\r\n"
+                                             "Content-Length: 0\r\n"
                                              "Connection: close\r\n\r\n";
                     sendAll(client, resp);
-                    holdOpenWithoutBody(client);
-                    return;
+                    return true;
                 }
-                // 断流注入 v2：命中 [fromSeq, fromSeq+count) 的取回回 404（不计入
-                // 请求序号注入面，两者互不干扰）。取回本身已推进 m_liveSeq。
-                if (m_failPlaylistFetches.load(std::memory_order_relaxed) > 0) {
-                    const int from = m_failPlaylistFromSeq.load(std::memory_order_relaxed);
-                    const int count = m_failPlaylistFetches.load(std::memory_order_relaxed);
-                    if (seq >= from && seq < from + count) {
-                        m_failCount.fetch_add(1);
-                        const std::string resp = "HTTP/1.1 404 Not Found\r\n"
-                                                 "Content-Length: 0\r\n"
-                                                 "Connection: close\r\n\r\n";
-                        sendAll(client, resp);
-                        return;
-                    }
-                }
-                std::string text = "#EXTM3U\r\n"
-                                   "#EXT-X-VERSION:3\r\n"
-                                   "#EXT-X-TARGETDURATION:1\r\n"
-                                   "#EXT-X-MEDIA-SEQUENCE:" + std::to_string(seq) + "\r\n"
-                                   "#EXTINF:0.5,\r\nseg" + std::to_string(seq) + ".ts\r\n"
-                                   "#EXTINF:0.5,\r\nseg" + std::to_string(seq + 1) + ".ts\r\n";
-                std::string resp = "HTTP/1.1 200 OK\r\n"
-                                   "Content-Type: application/vnd.apple.mpegurl\r\n"
-                                   "Content-Length: " + std::to_string(text.size()) + "\r\n"
-                                   "Connection: close\r\n\r\n";
-                resp += text;
-                sendAll(client, resp);
-                return;
             }
-            // seg<N>.ts（N 非负十进制，可带前导 '/'）：独立完整 wav = 44 字节头 +
-            // 160KB PCM 环回切片（段音频 5s，盖过 find_stream_info 的 4s 分析窗）。
-            // 请求路径恒带前导斜杠（http://host/segN.ts，reqPath 原样
-            // 入表、键也是 "/segN.ts"），所以先剥斜杠再匹配——否则落到兜底分支回
-            // 整份 fixture，窗口序号与消费速度失步，FFmpeg 陷入无包重载死循环。
-            std::string segPath = reqPath;
-            if (!segPath.empty() && segPath[0] == '/') segPath.erase(0, 1);
-            if (segPath.size() > 6 && segPath.compare(0, 3, "seg") == 0
-                && segPath.compare(segPath.size() - 3, 3, ".ts") == 0) {
-                long long seqVal = -1;
-                if (parseInt64(segPath.substr(3, segPath.size() - 6), seqVal) && seqVal >= 0) {
-                    const int segReqSeq = m_segmentRequests.fetch_add(1);
-                    // P3-3 停发注入（票 #162）：按 segment 请求序号命中窗口。404 与
-                    // 发头不发 body 互斥、前者优先；两者都不计入 m_failCount（既有用例
-                    // 对 playlist 404 计数有精确断言）。
-                    const int failFrom = m_failSegmentFromSeq.load(std::memory_order_relaxed);
-                    const int failCount = m_failSegmentFetches.load(std::memory_order_relaxed);
-                    if (failCount > 0 && segReqSeq >= failFrom && segReqSeq < failFrom + failCount) {
-                        m_segmentFailCount.fetch_add(1);
-                        const std::string resp = "HTTP/1.1 404 Not Found\r\n"
-                                                 "Content-Length: 0\r\n"
-                                                 "Connection: close\r\n\r\n";
-                        sendAll(client, resp);
-                        return;
-                    }
-                    const int hangFrom = m_hangSegmentFromSeq.load(std::memory_order_relaxed);
-                    const int hangCount = m_hangSegmentFetches.load(std::memory_order_relaxed);
-                    if (hangCount > 0 && segReqSeq >= hangFrom && segReqSeq < hangFrom + hangCount) {
-                        const std::vector<uint8_t> body = liveSegmentBytes(m_bytes, (int)seqVal);
-                        m_segmentHangCount.fetch_add(1);
-                        std::string resp = "HTTP/1.1 200 OK\r\n"
-                                           "Content-Type: video/mp2t\r\n"
-                                           "Content-Length: " + std::to_string(body.empty() ? 1 : body.size()) + "\r\n"
-                                           "Connection: close\r\n\r\n";
-                        sendAll(client, resp);
-                        holdOpenWithoutBody(client);
-                        return;
-                    }
-                    const std::vector<uint8_t> body = liveSegmentBytes(m_bytes, (int)seqVal);
-                    if (!body.empty()) {
-                        std::string resp = "HTTP/1.1 200 OK\r\n"
-                                           "Content-Type: video/mp2t\r\n"
-                                           "Content-Length: " + std::to_string(body.size()) + "\r\n"
-                                           "Connection: close\r\n\r\n";
-                        resp.append((const char *)body.data(), body.size());
-                        sendAll(client, resp);
-                        return;
-                    }
-                }
+            std::string text = "#EXTM3U\r\n"
+                               "#EXT-X-VERSION:3\r\n"
+                               "#EXT-X-TARGETDURATION:1\r\n"
+                               "#EXT-X-MEDIA-SEQUENCE:" + std::to_string(seq) + "\r\n"
+                               "#EXTINF:0.5,\r\nseg" + std::to_string(seq) + ".ts\r\n"
+                               "#EXTINF:0.5,\r\nseg" + std::to_string(seq + 1) + ".ts\r\n";
+            std::string resp = "HTTP/1.1 200 OK\r\n"
+                               "Content-Type: application/vnd.apple.mpegurl\r\n"
+                               "Content-Length: " + std::to_string(text.size()) + "\r\n"
+                               "Connection: close\r\n\r\n";
+            resp += text;
+            sendAll(client, resp);
+            return true;
+        }
+        // seg<N>.ts（N 非负十进制，可带前导 '/'）：独立完整 wav = 44 字节头 +
+        // 160KB PCM 环回切片（段音频 5s，盖过 find_stream_info 的 4s 分析窗）。
+        // 请求路径恒带前导斜杠（http://host/segN.ts，reqPath 原样
+        // 入表、键也是 "/segN.ts"），所以先剥斜杠再匹配——否则落到兜底分支回
+        // 整份 fixture，窗口序号与消费速度失步，FFmpeg 陷入无包重载死循环。
+        std::string segPath = reqPath;
+        if (!segPath.empty() && segPath[0] == '/') segPath.erase(0, 1);
+        if (segPath.size() > 6 && segPath.compare(0, 3, "seg") == 0
+            && segPath.compare(segPath.size() - 3, 3, ".ts") == 0) {
+            long long seqVal = -1;
+            if (parseInt64(segPath.substr(3, segPath.size() - 6), seqVal) && seqVal >= 0) {
+                return handleLiveSegment(client, seqVal);
             }
         }
-        // P3 ICY 直播端点（规格 §10.1 ③）：Icy-* 头按客户端请求条件回（可红可绿），
-        // icy-metaint 恒在（真实 shoutcast 同构，票 #159 ①），body 为 mp3 字节
-        // 无限推送、不回 EOF（裸无限字节流）。
-        if (!m_config.icyStreamPath.empty() && reqPath == m_config.icyStreamPath) {
-            const bool metaRequested
-                = lowerCopy(req).find("icy-metadata: 1") != std::string::npos;
-            std::string icyResp = "HTTP/1.1 200 OK\r\n"
-                                  "Content-Type: audio/mpeg\r\n"
-                                  "Connection: close\r\n";
-            if (metaRequested) icyResp += "icy-name: mock-radio\r\n";
-            icyResp += "icy-metaint: 8192\r\n\r\n";
-            sendAll(client, icyResp);
-            // 每 8192 字节音频后插一个 1 字节「无元数据」块（0x00）：FFmpeg http
-            // 协议按 metaint 剥离元数据块，demuxer 收到干净 mp3。
-            const size_t kMetaInt = 8192;
-            size_t sent = 0;
-            const std::string metaBlock("\x00", 1);
-            while (!m_stop.load() && !m_mp3Bytes.empty()) {
-                const size_t once = std::min(kMetaInt - (sent % kMetaInt), m_mp3Bytes.size() - sent);
-                std::string chunk((const char *)m_mp3Bytes.data() + sent, once);
-                if (!sendAllGuarded(client, chunk)) break;
-                sent += once;
-                if (sent % kMetaInt == 0) {
-                    if (!sendAllGuarded(client, metaBlock)) break;
-                }
-                if (sent >= m_mp3Bytes.size()) sent = 0;   // 环回：无限循环推送
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            return;
+        return false;
+    }
+
+    bool handleLiveSegment(Socket client, long long seqVal)
+    {
+        const int segReqSeq = m_segmentRequests.fetch_add(1);
+        // P3-3 停发注入（票 #162）：按 segment 请求序号命中窗口。404 与
+        // 发头不发 body 互斥、前者优先；两者都不计入 m_failCount（既有用例
+        // 对 playlist 404 计数有精确断言）。
+        const int failFrom = m_failSegmentFromSeq.load(std::memory_order_relaxed);
+        const int failCount = m_failSegmentFetches.load(std::memory_order_relaxed);
+        if (failCount > 0 && segReqSeq >= failFrom && segReqSeq < failFrom + failCount) {
+            m_segmentFailCount.fetch_add(1);
+            const std::string resp = "HTTP/1.1 404 Not Found\r\n"
+                                     "Content-Length: 0\r\n"
+                                     "Connection: close\r\n\r\n";
+            sendAll(client, resp);
+            return true;
         }
+        const int hangFrom = m_hangSegmentFromSeq.load(std::memory_order_relaxed);
+        const int hangCount = m_hangSegmentFetches.load(std::memory_order_relaxed);
+        if (hangCount > 0 && segReqSeq >= hangFrom && segReqSeq < hangFrom + hangCount) {
+            const std::vector<uint8_t> body = liveSegmentBytes(m_bytes, (int)seqVal);
+            m_segmentHangCount.fetch_add(1);
+            std::string resp = "HTTP/1.1 200 OK\r\n"
+                               "Content-Type: video/mp2t\r\n"
+                               "Content-Length: " + std::to_string(body.empty() ? 1 : body.size()) + "\r\n"
+                               "Connection: close\r\n\r\n";
+            sendAll(client, resp);
+            holdOpenWithoutBody(client);
+            return true;
+        }
+        const std::vector<uint8_t> body = liveSegmentBytes(m_bytes, (int)seqVal);
+        if (!body.empty()) {
+            std::string resp = "HTTP/1.1 200 OK\r\n"
+                               "Content-Type: video/mp2t\r\n"
+                               "Content-Length: " + std::to_string(body.size()) + "\r\n"
+                               "Connection: close\r\n\r\n";
+            resp.append((const char *)body.data(), body.size());
+            sendAll(client, resp);
+            return true;
+        }
+        return false;
+    }
+
+    // P3 ICY 直播端点（规格 §10.1 ③）：Icy-* 头按客户端请求条件回（可红可绿），
+    // icy-metaint 恒在（真实 shoutcast 同构，票 #159 ①），body 为 mp3 字节
+    // 无限推送、不回 EOF（裸无限字节流）。
+    void handleIcyStream(Socket client, const std::string &req)
+    {
+        const bool metaRequested
+            = lowerCopy(req).find("icy-metadata: 1") != std::string::npos;
+        std::string icyResp = "HTTP/1.1 200 OK\r\n"
+                              "Content-Type: audio/mpeg\r\n"
+                              "Connection: close\r\n";
+        if (metaRequested) icyResp += "icy-name: mock-radio\r\n";
+        icyResp += "icy-metaint: 8192\r\n\r\n";
+        sendAll(client, icyResp);
+        // 每 8192 字节音频后插一个 1 字节「无元数据」块（0x00）：FFmpeg http
+        // 协议按 metaint 剥离元数据块，demuxer 收到干净 mp3。
+        const size_t kMetaInt = 8192;
+        size_t sent = 0;
+        const std::string metaBlock("\x00", 1);
+        while (!m_stop.load() && !m_mp3Bytes.empty()) {
+            const size_t once = std::min(kMetaInt - (sent % kMetaInt), m_mp3Bytes.size() - sent);
+            std::string chunk((const char *)m_mp3Bytes.data() + sent, once);
+            if (!sendAllGuarded(client, chunk)) break;
+            sent += once;
+            if (sent % kMetaInt == 0) {
+                if (!sendAllGuarded(client, metaBlock)) break;
+            }
+            if (sent >= m_mp3Bytes.size()) sent = 0;   // 环回：无限循环推送
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    bool handlePlaylistResponse(Socket client, const std::string &reqPath)
+    {
         std::string hlsText;
         if (!reqPath.empty()) {
             std::map<std::string, std::string>::const_iterator it
@@ -626,7 +658,7 @@ private:
                                "Connection: close\r\n\r\n";
             resp += hlsText;
             sendAll(client, resp);
-            return;
+            return true;
         }
         // 清单式响应：忽略 Range，返回整份 #EXTM3U 文本（200），用于验证
         // 无扩展名 URL 命中清单内容时被静态点播门禁明确拒绝。
@@ -644,43 +676,53 @@ private:
                                "Connection: close\r\n\r\n";
             resp += playlist;
             sendAll(client, resp);
-            return;
+            return true;
         }
+        return false;
+    }
+
+    bool handleContinuousStream(Socket client, const std::string &reqPath)
+    {
         // 连续流素材：seg0 = wav 头（data 声明两份 PCM 总长）+ 前半数据；
         // seg1 = 其余部分（重复一份 PCM 补满声明长度）。wav demuxer 跨段连续供数。
-        if (m_config.hlsContinuousStream
-            && (reqPath.find("seg0") != std::string::npos
-                || reqPath.find("seg1") != std::string::npos)) {
-            const bool first = reqPath.find("seg0") != std::string::npos;
-            const uint32_t dataSize = (m_bytes.size() >= 44)
-                ? (uint32_t)m_bytes[40] | ((uint32_t)m_bytes[41] << 8)
-                  | ((uint32_t)m_bytes[42] << 16) | ((uint32_t)m_bytes[43] << 24)
-                : 0;
-            const uint32_t pcmTotal = (dataSize > 0 && 44 + (size_t)dataSize <= m_bytes.size())
-                ? dataSize : 0;
-            if (pcmTotal == 0) return;
-            const uint32_t half = pcmTotal / 2;
-            std::vector<uint8_t> body;
-            if (first) {
-                std::vector<uint8_t> header(m_bytes.begin(), m_bytes.begin() + 44);
-                const uint32_t riffSize = 36 + pcmTotal * 2;
-                const uint32_t declared = pcmTotal * 2;
-                std::memcpy(header.data() + 4, &riffSize, 4);
-                std::memcpy(header.data() + 40, &declared, 4);
-                body.swap(header);
-                body.insert(body.end(), m_bytes.begin() + 44, m_bytes.begin() + 44 + half);
-            } else {
-                body.assign(m_bytes.begin() + 44 + half, m_bytes.begin() + 44 + pcmTotal);
-                body.insert(body.end(), m_bytes.begin() + 44, m_bytes.begin() + 44 + half);
-            }
-            std::string resp = "HTTP/1.1 200 OK\r\n"
-                               "Content-Type: video/mp2t\r\n"
-                               "Content-Length: " + std::to_string(body.size()) + "\r\n"
-                               "Connection: close\r\n\r\n";
-            resp.append((const char *)body.data(), body.size());
-            sendAll(client, resp);
-            return;
+        if (!(m_config.hlsContinuousStream
+              && (reqPath.find("seg0") != std::string::npos
+                  || reqPath.find("seg1") != std::string::npos))) {
+            return false;
         }
+        const bool first = reqPath.find("seg0") != std::string::npos;
+        const uint32_t dataSize = (m_bytes.size() >= 44)
+            ? (uint32_t)m_bytes[40] | ((uint32_t)m_bytes[41] << 8)
+              | ((uint32_t)m_bytes[42] << 16) | ((uint32_t)m_bytes[43] << 24)
+            : 0;
+        const uint32_t pcmTotal = (dataSize > 0 && 44 + (size_t)dataSize <= m_bytes.size())
+            ? dataSize : 0;
+        if (pcmTotal == 0) return true;
+        const uint32_t half = pcmTotal / 2;
+        std::vector<uint8_t> body;
+        if (first) {
+            std::vector<uint8_t> header(m_bytes.begin(), m_bytes.begin() + 44);
+            const uint32_t riffSize = 36 + pcmTotal * 2;
+            const uint32_t declared = pcmTotal * 2;
+            std::memcpy(header.data() + 4, &riffSize, 4);
+            std::memcpy(header.data() + 40, &declared, 4);
+            body.swap(header);
+            body.insert(body.end(), m_bytes.begin() + 44, m_bytes.begin() + 44 + half);
+        } else {
+            body.assign(m_bytes.begin() + 44 + half, m_bytes.begin() + 44 + pcmTotal);
+            body.insert(body.end(), m_bytes.begin() + 44, m_bytes.begin() + 44 + half);
+        }
+        std::string resp = "HTTP/1.1 200 OK\r\n"
+                           "Content-Type: video/mp2t\r\n"
+                           "Content-Length: " + std::to_string(body.size()) + "\r\n"
+                           "Connection: close\r\n\r\n";
+        resp.append((const char *)body.data(), body.size());
+        sendAll(client, resp);
+        return true;
+    }
+
+    void handleRangeResponse(Socket client, const std::string &req, int index)
+    {
         long long start = 0, end = 0;
         const bool hasRange = parseRange(req, start, end);
         const long long total = (long long)m_bytes.size();

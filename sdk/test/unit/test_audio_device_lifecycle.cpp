@@ -13,8 +13,8 @@ TEST_SUITE("AudioDevice Lifecycle")
     TEST_CASE("default construction initializes")
     {
         AudioDevice device;
-        // getDeviceSpec() 恒返回 0 且回填构造时的默认规格（AudioDevice.cpp:100-104），
-        // 所以「返回 0」不构成判据；要判的是回填的内容（先例 test_audio_device.cpp:157-167）。
+        // getDeviceSpec() 恒返回 0 且回填构造时的默认规格（AudioDevice::getDeviceSpec → Impl::getAudioSpec），
+        // 所以「返回 0」不构成判据；要判的是回填的内容（先例见 test_audio_device.cpp 的 "Default audio spec values"）。
         AudioSpec spec;
         CHECK(device.getDeviceSpec(spec) == 0);
         CHECK(spec.sampleRate == 44100);
@@ -48,7 +48,7 @@ TEST_SUITE("AudioDevice Lifecycle")
             return;
         }
         CHECK(device.isOpen());
-        // 重复 open 必须被拒（AudioDevice.cpp:108-110）：放行会覆盖 m_deviceID，
+        // 重复 open 必须被拒（AudioDevice::Impl::open 的 m_isOpen 检查）：放行会覆盖 m_deviceID，
         // 先前那个 SDL 句柄再也没人关得掉。
         CHECK_MESSAGE(device.open() == -1, "重复 open 必须返回 -1");
         CHECK(device.isOpen()); // 被拒的那次不得把已有设备关掉
@@ -68,7 +68,7 @@ TEST_SUITE("AudioDevice Lifecycle")
     TEST_CASE("start without open is safe")
     {
         AudioDevice device;
-        // 未 open 才是失败（AudioDevice.cpp:148-151）；与「播放中重复 play()」的
+        // 未 open 才是失败（AudioDevice::Impl::start 的 m_isOpen 检查）；与「播放中重复 play()」的
         // 幂等成功必须区分开，否则 AudioDeviceStartFailed 会被误报。
         CHECK_MESSAGE(device.start() == -1, "未 open 时 start 必须返回 -1");
         CHECK(!device.isOpen());
@@ -98,7 +98,7 @@ TEST_SUITE("AudioDevice Lifecycle")
         }
         CHECK(device.isOpen());
         CHECK(device.start() == 0);
-        // 重复 start 是幂等成功，不是失败（AudioDevice.cpp:152-154）：
+        // 重复 start 是幂等成功，不是失败（AudioDevice::Impl::start 的 m_isStart 早退）：
         // _play() 在播放中重复调用会走到这里，报错会污染错误计数。
         CHECK_MESSAGE(device.start() == 0, "重复 start 必须幂等成功");
         CHECK(device.stop() == 0);

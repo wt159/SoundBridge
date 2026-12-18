@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include "../fixtures/SkipGuard.hpp"
 #include <string>
 #include <algorithm>
@@ -30,51 +31,8 @@ AudioSpec makeDevSpec()
     return spec;
 }
 
-[[maybe_unused]] bool waitForDecoderState(AudioStreamDecoder &decoder,
-                                          StreamDecoderState expectedState, int timeoutMs)
-{
-    const int pollMs = 5;
-    int elapsed      = 0;
-    while (elapsed <= timeoutMs) {
-        const StreamDecoderState state = decoder.state();
-        if (state == expectedState) {
-            return true;
-        }
-        if (state == StreamDecoderState::ERROR) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
-        elapsed += pollMs;
-    }
-    return false;
-}
-
-bool waitForDecoderStateWithDrain(AudioStreamDecoder &decoder, AudioRingBuffer &ring,
-                                  StreamDecoderState expectedState, int timeoutMs)
-{
-    const int pollMs = 5;
-    int elapsed      = 0;
-    std::vector<char> drain(4096);
-    while (elapsed <= timeoutMs) {
-        while (ring.availableRead() > 0) {
-            const size_t once = std::min(drain.size(), ring.availableRead());
-            if (ring.read(drain.data(), once) == 0) {
-                break;
-            }
-        }
-
-        const StreamDecoderState state = decoder.state();
-        if (state == expectedState) {
-            return true;
-        }
-        if (state == StreamDecoderState::ERROR) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
-        elapsed += pollMs;
-    }
-    return false;
-}
+using sb_test::waitForDecoderState;
+using sb_test::waitForDecoderStateWithDrain;
 
 // P1-1：可观测注入指针的合成数据源。override setAbortFlag 仍委托基类保存，
 // 于是 abortRequested() 走基类默认实现，injectedFlag() 暴露绑定状态供断言。

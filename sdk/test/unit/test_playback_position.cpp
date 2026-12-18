@@ -1,3 +1,4 @@
+#include "../fixtures/TestHelpers.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
@@ -9,7 +10,6 @@
 #include <cstdint>
 #include <memory>
 #include <thread>
-#include <vector>
 
 // 播放位置单轨化（#58 / 规格 #55 第 3、4 节）。
 //
@@ -23,24 +23,10 @@
 // 2400 字节正好 25 ms，作为消费步长。
 namespace {
 
-constexpr int kSampleRate     = 48000;
-constexpr int kChannels       = 1;
-constexpr int kBytesPerSample = 2;
 constexpr size_t kChunkBytes  = 2400; // 25 ms
 constexpr uint64_t kBytesPerMs = 96;
 
-AudioSpec makeSpec(uint64_t durationMs)
-{
-    AudioSpec spec;
-    spec.sampleRate     = kSampleRate;
-    spec.numChannel     = kChannels;
-    spec.bitsPerSample  = 16;
-    spec.bytesPerSample = kBytesPerSample;
-    spec.format         = AudioFormatS16;
-    spec.samples        = 0;
-    spec.durationMs     = durationMs;
-    return spec;
-}
+using sb_test::makeSpec;
 
 size_t pcmBytesForMs(uint64_t ms)
 {
@@ -71,27 +57,7 @@ private:
 };
 
 // 消费端驱动：从 ring 取走恰好 bytes 字节（跨多次 read），超时返回已取到的量。
-size_t drainBytes(AudioRingBuffer &ring, size_t bytes, int timeoutMs = 5000)
-{
-    std::vector<char> buf(4096);
-    size_t total = 0;
-    int waited   = 0;
-    while (total < bytes && waited <= timeoutMs) {
-        const size_t avail = ring.availableRead();
-        if (avail == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            waited += 2;
-            continue;
-        }
-        const size_t once = std::min({ buf.size(), avail, bytes - total });
-        const size_t got  = ring.read(buf.data(), once);
-        if (got == 0) {
-            break;
-        }
-        total += got;
-    }
-    return total;
-}
+using sb_test::drainBytes;
 
 } // namespace
 

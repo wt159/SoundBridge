@@ -296,7 +296,7 @@ class AppUiTests : public QObject {
     Q_OBJECT
 
 private slots:
-    // ---- S 区（状态，10 条）----
+    // ---- S 区（状态）----
     void s1_play_pause_stop_checked_and_subtitle();
     void s2_stopped_keeps_title_and_duration();
     void s3_error_subtitle_clears_on_track_change();
@@ -369,7 +369,7 @@ private slots:
     void vol3_volume_persisted_and_restored();
     void vol4_mute_toggle_keeps_volume_value();
 
-    // ---- M 区（播放列表面板，5 条）----
+    // ---- M 区（播放列表面板）----
     void m1_menu_enabled_follows_playlist();
     void m2_panel_rows_and_bold_current();
     void m3_panel_row_click_selects_and_closes();

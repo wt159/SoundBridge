@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioDecode.h>
@@ -12,7 +13,6 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace doctest {
@@ -202,51 +202,8 @@ createRealMediaExtractorForProcess(const RealMediaFixture &fixture, const std::s
     return fixture.create(fileName, extension, source);
 }
 
-bool waitForDecoderState(AudioStreamDecoder &decoder, StreamDecoderState expectedState,
-                         int timeoutMs)
-{
-    const int pollMs = 5;
-    int elapsed      = 0;
-    while (elapsed <= timeoutMs) {
-        const StreamDecoderState state = decoder.state();
-        if (state == expectedState) {
-            return true;
-        }
-        if (state == StreamDecoderState::ERROR) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
-        elapsed += pollMs;
-    }
-    return false;
-}
-
-bool waitForDecoderStateWithDrain(AudioStreamDecoder &decoder, AudioRingBuffer &ring,
-                                  StreamDecoderState expectedState, int timeoutMs)
-{
-    const int pollMs = 5;
-    int elapsed      = 0;
-    std::vector<char> drain(4096);
-    while (elapsed <= timeoutMs) {
-        while (ring.availableRead() > 0) {
-            const size_t once = std::min(drain.size(), ring.availableRead());
-            if (ring.read(drain.data(), once) == 0) {
-                break;
-            }
-        }
-
-        const StreamDecoderState state = decoder.state();
-        if (state == expectedState) {
-            return true;
-        }
-        if (state == StreamDecoderState::ERROR) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(pollMs));
-        elapsed += pollMs;
-    }
-    return false;
-}
+using sb_test::waitForDecoderState;
+using sb_test::waitForDecoderStateWithDrain;
 
 static std::vector<AudioBuffer::AudioBufferPtr> copyPacketizedMeta(const ExtractorHelper &extractor)
 {
