@@ -1,5 +1,8 @@
 # Extractor Doctest Migration Implementation Plan
 
+> **历史文档（2026-03-30 时点，原文保留）**：本文是 2026-03-30 迁移计划；#359 / #568 已裁 `TestSdkSuite` 双轨维持（不迁移、不删除），extractor 已由 `UnitTests` 覆盖，步骤复选框未回填勿当待办。
+> 现行真源：`doc/test-integrity-spec.md` §11 与 #568 注记。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Move the first real-media extractor assertions from `TestSdkSuite` into `UnitTests` so extractor coverage starts shifting to the doctest-based suite without destabilizing the existing compatibility harness.

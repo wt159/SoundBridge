@@ -1,5 +1,8 @@
 # SoundBridge SDK 覆盖率计算与 CI 门禁方案
 
+> **历史文档（2026-04 时点，原文保留）**：本文是 2026-04-08 v3.0 覆盖率方案，「待实施 / 后续提升计划」为历史计划勿当待办；既有局部时点标注保留。
+> 现行真源：覆盖率门禁 `scripts/coverage/run_linux.sh:17` 与 `sdk/test/CMakeLists.txt:327`（33%）；测试体系见 [`test-integrity-spec.md`](test-integrity-spec.md)。
+
 **文档版本**: v3.0  
 **更新日期**: 2026-04-08  
 **目标**: 建立 Linux-only 覆盖率采集、报告与 CI 门禁（阈值以 `scripts/coverage/run_linux.sh` 为准，当前 33%）
