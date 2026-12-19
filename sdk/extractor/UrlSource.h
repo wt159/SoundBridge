@@ -11,7 +11,9 @@
 // AudioStreamDecoder 的注入链零改动。
 //
 // 构造期做一次性的头部嗅探（只读、短超时、与直通 open 同一 protocol_whitelist），
-// 结果供分派层做内容层清单判定与 VOD 特征检查（#143 契约 §2）。
+// 结果供分派层做内容层清单判定与 VOD 特征检查（#143 契约 §2）。嗅探按块流式
+// 扫描全清单（有界，见 .cpp 的扫描上限）提取 VOD / LIVE 特征词，前缀字节另存
+// 作清单起始判定与 master playlist 的 variant URI 解析。
 // 嗅探失败只反映在 initCheck 上，取消接缝不受影响。
 // 所有 URL 解析与 FFmpeg 细节封在本 .cpp 内，头文件不暴露平台类型。
 class UrlSource : public DataSource, public NonCopyable {
@@ -27,7 +29,8 @@ public:
 
     // 构造期头部嗅探结果（内容层判定，#143 契约 §2）：
     // headLooksLikePlaylist —— 跳过 BOM/空白后以 #EXTM3U / <?xml 起始；
-    // headHasVodFeatures    —— 含 #EXT-X-ENDLIST 或 #EXT-X-PLAYLIST-TYPE:VOD。
+    // headHasVodFeatures    —— 全清单（有界流式扫描，见 .cpp 扫描上限）含
+    //   #EXT-X-ENDLIST 或 #EXT-X-PLAYLIST-TYPE:VOD（尾部命中亦算）。
     // headLooksLikeLivePlaylist —— P3 LIVE 正面特征集（#152 D17）：#EXTM3U 起始
     //   （<?xml 归 .mpd / P4 拒绝，不放行）+ 无 ENDLIST + 无 PLAYLIST-TYPE:VOD
     //   + 至少一条分片 / variant 行（#EXTINF 或 #EXT-X-STREAM-INF）。
@@ -50,13 +53,27 @@ public:
     static bool isMpdExtensionUrl(const std::string &url);
 
 private:
+    // 全清单流式扫描得到的特征词命中（跨读块边界安全）；VOD 特征可能在清单尾部，
+    // 不能只看头部保留前缀。
+    struct HeadFeatures {
+        HeadFeatures()
+            : endList(false), playlistTypeVod(false), extInf(false), streamInf(false)
+        {
+        }
+        bool endList;           // #EXT-X-ENDLIST
+        bool playlistTypeVod;   // #EXT-X-PLAYLIST-TYPE:VOD
+        bool extInf;            // #EXTINF
+        bool streamInf;         // #EXT-X-STREAM-INF
+    };
+
     bool sniffHead();
-    bool fetchHead(const std::string &url, std::vector<uint8_t> &head);
-    void classifyHead();
+    bool fetchHead(const std::string &url, std::vector<uint8_t> &head, HeadFeatures &features);
+    void classifyHead(const std::vector<uint8_t> &head, const HeadFeatures &features);
 
     std::string m_name;
     std::string m_url;
     std::vector<uint8_t> m_head;
+    HeadFeatures m_headFeatures;
     bool m_headPlaylist;
     bool m_headVod;
     bool m_headLive;

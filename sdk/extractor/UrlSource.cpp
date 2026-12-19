@@ -16,13 +16,16 @@ using namespace sdk_utils;
 
 namespace {
 
-// 头部嗅探上限：清单头部字节足够做清单类与 VOD 特征判定。到达上限即停
-// （#EXT-X-ENDLIST 在超长清单尾部时嗅探不到 → 按无 VOD 特征拒绝）：
-// 宁可把超长 VOD 保守归到「无 ENDLIST」侧，也不放行无界读取（#143 契约 §2）。
-// 时点注记（2026-11-15，票 #162）：原措辞「误拒成 LIVE」属 P2 时点；P3
-// （#152 D18 / 规格 §9.2）后 LIVE / EVENT 已放行，本处只保留嗅探上限语义，
-// 不再含「拒绝」结论。放行判据见 test_http_source.cpp 的 EVENT 用例。
+// 头部保留上限：清单起始判定（BOM / 空白 / #EXTM3U / <?xml）与 master playlist
+// 首个 variant URI 解析只需前缀，存前 512 KiB 即可。
+// 全清单特征扫描上限：VOD 特征（#EXT-X-ENDLIST / #EXT-X-PLAYLIST-TYPE:VOD）按
+// RFC 8216 可能位于清单尾部，只看头部前缀会把超长 VOD 误判为 LIVE（#152 §9.3
+// 登记的已知误判面）。嗅探改为按块流式扫描整个清单直到 EOF 或本上限，特征词
+// 跨块匹配（不把超过头部上限的字节留在 m_head）；到达扫描上限仍未 EOF 时按
+// 既有正面特征集口径处理（不无界读取，#143 契约 §2）。
 const size_t kHeadSniffMaxBytes = 512 * 1024;
+const size_t kHeadScanMaxBytes  = 4 * 1024 * 1024;
+const size_t kFeatureOverlapBytes = 23;   // 最长特征词 "#EXT-X-PLAYLIST-TYPE:VOD" 24 字节 - 1
 const int kHeadSniffTimeoutUs = 3 * 1000 * 1000;   // 3s，与 HttpSource socket 超时口径一致
 
 std::string urlPath(const std::string &url)
@@ -60,6 +63,23 @@ bool containsAscii(const std::vector<uint8_t> &bytes, const char *text)
         if (std::memcmp(bytes.data() + i, text, len) == 0) return true;
     }
     return false;
+}
+
+// 前缀（跳过 UTF-8 BOM / 空白后）是否可能是清单开头：'#'（#EXTM3U）或 '<'（<?xml）。
+// 只有清单才把特征扫描延长到 kHeadScanMaxBytes：ICY / 音频等非清单流在头部保留
+// 上限处即停，避免构造期嗅探卡在无限字节流上（ICY 直播端点不回 EOF）。
+bool prefixMayBePlaylist(const std::vector<uint8_t> &head)
+{
+    size_t i = 0;
+    if (head.size() >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) {
+        i = 3;
+    }
+    while (i < head.size()
+           && (head[i] == ' ' || head[i] == '\t' || head[i] == '\r' || head[i] == '\n')) {
+        ++i;
+    }
+    if (i >= head.size()) return true;   // 仍全是空白：前缀未定，保守继续
+    return head[i] == '#' || head[i] == '<';
 }
 
 // master playlist（#EXT-X-STREAM-INF）里首个 variant URI：紧随该 tag 的第一个
@@ -122,7 +142,8 @@ bool UrlSource::isMpdExtensionUrl(const std::string &url)
 }
 
 UrlSource::UrlSource(const char *url)
-    : m_headPlaylist(false)
+    : m_headFeatures()
+    , m_headPlaylist(false)
     , m_headVod(false)
     , m_headLive(false)
     , m_initCheck(NO_INIT)
@@ -164,10 +185,10 @@ ssize_t UrlSource::readAt(off64_t offset, void *data, size_t size)
 
 bool UrlSource::sniffHead()
 {
-    if (!fetchHead(m_url, m_head)) {
+    if (!fetchHead(m_url, m_head, m_headFeatures)) {
         return false;
     }
-    classifyHead();
+    classifyHead(m_head, m_headFeatures);
 
     // P3（#152 / 规格 §9.3）：master playlist 本身无 ENDLIST，VOD/LIVE 语义由
     // variant 承载。跟随首个 variant URI 复查一次，语义是「判形态」：variant 有
@@ -179,9 +200,11 @@ bool UrlSource::sniffHead()
         if (firstVariantUri(m_head, variantUri)) {
             const std::string variantUrl = resolveUrl(m_url, variantUri);
             std::vector<uint8_t> variantHead;
-            if (!variantUrl.empty() && fetchHead(variantUrl, variantHead)) {
+            HeadFeatures variantFeatures;
+            if (!variantUrl.empty() && fetchHead(variantUrl, variantHead, variantFeatures)) {
                 m_head.swap(variantHead);
-                classifyHead();
+                m_headFeatures = variantFeatures;
+                classifyHead(m_head, m_headFeatures);
             } else {
                 m_headLive = false;
             }
@@ -192,8 +215,10 @@ bool UrlSource::sniffHead()
     return true;
 }
 
-bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head)
+bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head,
+                          HeadFeatures &features)
 {
+    features = HeadFeatures();
     avformat_network_init();   // 幂等：原生 URL 层的网络协议初始化
 
     AVIOContext *avio = nullptr;
@@ -216,12 +241,19 @@ bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head)
     bool readFailed = false;
     uint8_t buf[4096];
     head.clear();
-    while (head.size() < kHeadSniffMaxBytes) {
+    size_t scanned = 0;
+    bool scanExtended = false;      // 头部保留满后是否继续流式扫描（仅清单类）
+    std::vector<uint8_t> overlap;   // 上一读块尾部：保证特征词跨块边界也能命中
+    while (scanned < kHeadScanMaxBytes) {
         if (sbAbortRequested(this)) {
             aborted = true;
             break;
         }
-        const int n = avio_read(avio, buf, (int)sizeof(buf));
+        int want = (int)sizeof(buf);
+        if (kHeadScanMaxBytes - scanned < (size_t)want) {
+            want = (int)(kHeadScanMaxBytes - scanned);
+        }
+        const int n = avio_read(avio, buf, want);
         if (n < 0 && n != AVERROR_EOF) {
             // 读错误与 EOF 必须区分：n == 0 / AVERROR_EOF 才是正常结束；
             // 取消导致的错误优先按取消记录。
@@ -234,7 +266,33 @@ bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head)
             break;
         }
         if (n <= 0) break;
-        head.insert(head.end(), buf, buf + (size_t)n);
+        scanned += (size_t)n;
+        if (head.size() < kHeadSniffMaxBytes) {
+            const size_t room = kHeadSniffMaxBytes - head.size();
+            const size_t keep = ((size_t)n < room) ? (size_t)n : room;
+            head.insert(head.end(), buf, buf + keep);
+        }
+        overlap.insert(overlap.end(), buf, buf + (size_t)n);
+        if (!features.endList && containsAscii(overlap, "#EXT-X-ENDLIST")) {
+            features.endList = true;
+        }
+        if (!features.playlistTypeVod
+            && containsAscii(overlap, "#EXT-X-PLAYLIST-TYPE:VOD")) {
+            features.playlistTypeVod = true;
+        }
+        if (!features.extInf && containsAscii(overlap, "#EXTINF")) {
+            features.extInf = true;
+        }
+        if (!features.streamInf && containsAscii(overlap, "#EXT-X-STREAM-INF")) {
+            features.streamInf = true;
+        }
+        if (overlap.size() > kFeatureOverlapBytes) {
+            overlap.erase(overlap.begin(), overlap.end() - kFeatureOverlapBytes);
+        }
+        if (!scanExtended && head.size() >= kHeadSniffMaxBytes) {
+            scanExtended = prefixMayBePlaylist(head);
+            if (!scanExtended) break;
+        }
     }
     avio_closep(&avio);
     if (aborted) {
@@ -247,39 +305,37 @@ bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head)
     return true;
 }
 
-void UrlSource::classifyHead()
+void UrlSource::classifyHead(const std::vector<uint8_t> &head, const HeadFeatures &features)
 {
     // 内容嗅探层（与 HttpSource 的 looksLikePlaylist 内容分支同一语义）：
     // 跳过 UTF-8 BOM 与空白后，以 #EXTM3U / <?xml 起始即清单类。
     // Content-Type 分支不经此路（avio 不暴露响应头）：仅 CT 命中的清单
     // 落回 HttpSource 的探测判定，仍是明确拒绝，不静默（语义保守）。
     size_t i = 0;
-    if (m_head.size() >= 3 && m_head[0] == 0xEF && m_head[1] == 0xBB && m_head[2] == 0xBF) {
+    if (head.size() >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) {
         i = 3;
     }
-    while (i < m_head.size()
-           && (m_head[i] == ' ' || m_head[i] == '\t'
-               || m_head[i] == '\r' || m_head[i] == '\n')) {
+    while (i < head.size()
+           && (head[i] == ' ' || head[i] == '\t'
+               || head[i] == '\r' || head[i] == '\n')) {
         ++i;
     }
-    const char *body = (const char *)m_head.data() + i;
-    const size_t bodyLen = m_head.size() - i;
+    const char *body = (const char *)head.data() + i;
+    const size_t bodyLen = head.size() - i;
     const bool extm3u = bodyLen >= 7 && std::memcmp(body, "#EXTM3U", 7) == 0;
     const bool xml = bodyLen >= 5 && std::memcmp(body, "<?xml", 5) == 0;
     m_headPlaylist = extm3u || xml;
     if (m_headPlaylist) {
         // VOD 特征（#143 契约 §2）：#EXT-X-ENDLIST 或 #EXT-X-PLAYLIST-TYPE:VOD。
-        m_headVod = containsAscii(m_head, "#EXT-X-ENDLIST")
-                    || containsAscii(m_head, "#EXT-X-PLAYLIST-TYPE:VOD");
+        // features 来自全清单扫描（不再只看 512 KiB 前缀），尾部 ENDLIST 也能命中。
+        m_headVod = features.endList || features.playlistTypeVod;
         // P3 LIVE 正面特征集（#152 D17/D18）：#EXTM3U 起始 + 无 ENDLIST
         // + 无 PLAYLIST-TYPE:VOD + 至少一条分片 / variant 行。只凭「有 EXTM3U
         // 且无 ENDLIST」不够——会把空清单 / 伪清单 / 坏清单放进来再无限重试。
         // PLAYLIST-TYPE:EVENT 归 LIVE 放行（D18）；<?xml 起始（.mpd/P4）不放行。
-        // 已知误判面（规格 §9.3 显式登记）：超长清单尾部 ENDLIST 嗅探不到 →
-        // VOD 误判为 LIVE；不放宽嗅探长度（会动 P2 判据数值）。
+        // 扫描到 kHeadScanMaxBytes 仍未 EOF 的超长清单沿用同一正面特征集。
         m_headLive = extm3u && !m_headVod
-                     && (containsAscii(m_head, "#EXTINF")
-                         || containsAscii(m_head, "#EXT-X-STREAM-INF"));
+                     && (features.extInf || features.streamInf);
     } else {
         m_headVod = false;
         m_headLive = false;

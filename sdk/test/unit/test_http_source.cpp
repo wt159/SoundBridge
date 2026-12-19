@@ -755,6 +755,21 @@ std::string makeFileEscapePlaylist(const std::string &fileUrl)
            "#EXT-X-ENDLIST\r\n";
 }
 
+// 超长 VOD 清单：只在尾部放 #EXT-X-ENDLIST（不带 PLAYLIST-TYPE:VOD），总长
+// 超过 512 KiB 头部保留上限，用于覆盖「尾部 ENDLIST」判据（全清单流式扫描）。
+std::string makeLongVodPlaylist(size_t segments)
+{
+    std::string text =
+        "#EXTM3U\r\n"
+        "#EXT-X-VERSION:3\r\n"
+        "#EXT-X-TARGETDURATION:10\r\n";
+    for (size_t i = 0; i < segments; ++i) {
+        text += "#EXTINF:10.0,\r\nseg" + std::to_string(i) + ".ts\r\n";
+    }
+    text += "#EXT-X-ENDLIST\r\n";
+    return text;
+}
+
 // 本地路径 → file: URL（确知存在的素材路径；若白名单失效，hls demuxer 能
 // 真把它打开，从而该判据的变异注入「白名单含 file」必红，排除假绿）。
 // Windows 上本 FFmpeg 构建只认 "file:D:/..." 形态（file:/// 与 file:// 均
@@ -856,6 +871,30 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(extractor != nullptr);
         CHECK(extractor->getAudioSpec().durationMs > 0);
         CHECK(extractor->getDataSource() == &source);
+    }
+
+    // 超长 VOD 清单（超过 512 KiB 头部保留上限）：ENDLIST 只在尾部时也必须判为
+    // VOD，不能因前缀截断被误判为 LIVE。能红变异：fetchHead 退回只读 512 KiB 前缀
+    // → headHasVodFeatures() 为 false、headLooksLikeLivePlaylist() 为 true。
+    TEST_CASE("long VOD playlist with ENDLIST beyond the head cap is still VOD")
+    {
+        const std::string text = makeLongVodPlaylist(20000);
+        REQUIRE(text.size() > 512 * 1024);
+        REQUIRE(text.size() < 4 * 1024 * 1024);   // 在扫描上限内 → 全量扫描
+        REQUIRE(text.find("#EXT-X-PLAYLIST-TYPE:VOD") == std::string::npos);
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.playlistPath = "/long-vod.m3u8";
+        cfg.playlistText = text;
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+
+        UrlSource source(server.url("/long-vod.m3u8").c_str());
+        REQUIRE(source.initCheck() == sdk_utils::OK);
+        CHECK(source.headLooksLikePlaylist() == true);
+        CHECK(source.headHasVodFeatures() == true);
+        CHECK(source.headLooksLikeLivePlaylist() == false);
     }
 
     // 能红变异：删掉 HlsExtractor::open() 入口对 m_audioSpec/m_declaredDurationUs/m_codecExtraData
