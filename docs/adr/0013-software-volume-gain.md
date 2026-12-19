@@ -44,3 +44,7 @@
 - 增益数学被抽成可测的纯函数（`sdk/audio/common/PcmGain.hpp`），判据 `UI-VOL1` / `UI-VOL2` 由 `PcmGain` 单测套件承担，不需要真实声卡。
 - 已知且被文档化的延迟：改动在 ≈1.5 s 内最终一致。要改善只能改 `kQueueThreshold`（欠流余量 1.5 s → 0.18 s）或在音量变化时清队列（丢已缓冲 PCM、可能有可听断点），两者都不在本图内。
 - `m_devSpec` 与 SDL `obtained` 的既有错配（设备不重采样时可能不一致）不在本 ADR 处理范围；增益按 `m_devSpec` 解释字节，与重采样目标一致。
+
+## 补记（2026-12-19，`m_devSpec` / `obtained` 错配闭环）
+
+上文「`m_devSpec` 与 SDL `obtained` 的既有错配……不在本 ADR 处理范围」已闭环。核实 SDL 2.28.1 源码：`allowed_changes = 0` 时 `obtained` 恒保留请求的 `freq / format / channels`（`prepare_audiospec` 直接拷贝 desired；硬件不匹配由 SDL 内部转换流处理，不回头改 `obtained`），因此「后端 obtain 到非 S16」在当前调用下不会发生。代码侧移除 `AudioDevice::Impl::m_devSpec` 第二份状态，`getDeviceSpec()` 从单一真源 `m_sdlSpec` 派生（open 前请求规格、open 后 obtained）；`open()` 在 `SDL_OpenAudioDevice` 成功后再校验 `obtained` 与请求规格的 PCM 字段一致，不一致则 `SDL_CloseAudioDevice` 并返回 −1，避免带着错配进入播放链路。`IAudioDevice` 11 方法边界、公开 API、增益按 `m_devSpec.format` 分派的既有口径均不变；`MusicPlayer::Impl` 构造期取一次的形态保持（解码/重采样目标在 open 前固定，SDL 契约 + open 守卫保证该副本与会话内实际输出规格一致）。

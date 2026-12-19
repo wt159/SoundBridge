@@ -13,7 +13,6 @@ private:
     int m_deviceNum;
     int m_driverNum;
     SDL_AudioSpec m_sdlSpec;
-    AudioSpec m_devSpec;
     bool m_isOpen;
     bool m_isStart;
     std::map<uint64_t, AudioDevSpec> m_devSpecList;
@@ -41,13 +40,14 @@ public:
 private:
     void printInfo();
     void printfSDLAudioSpec(SDL_AudioSpec *spec);
-    void SDLAudioSpec2AudioSpec(SDL_AudioSpec *sdlSpec, AudioSpec &spec);
+    void SDLAudioSpec2AudioSpec(const SDL_AudioSpec &sdlSpec, AudioSpec &spec);
 };
 
 AudioDevice::Impl::Impl()
     : m_deviceID(0)
     , m_deviceNum(0)
     , m_driverNum(0)
+    , m_sdlSpec()
     , m_isOpen(false)
     , m_isStart(false)
 {
@@ -99,8 +99,6 @@ AudioDevice::Impl::Impl()
     m_sdlSpec.samples  = m_defaultSamples;
     m_sdlSpec.callback = NULL;
     m_sdlSpec.userdata = nullptr;
-
-    SDLAudioSpec2AudioSpec(&m_sdlSpec, m_devSpec);
 }
 
 AudioDevice::Impl::~Impl()
@@ -125,7 +123,9 @@ int AudioDevice::Impl::selectDevice(uint64_t id)
 
 int AudioDevice::Impl::getAudioSpec(AudioSpec &spec)
 {
-    spec = m_devSpec;
+    // 单一真源：由 m_sdlSpec 派生。open 前是请求规格，open 成功后是 SDL 回填的 obtained；
+    // open() 的守卫保证两者的 PCM 字段一致（见下），所以调用方不依赖“缓存副本”也能拿到有效规格。
+    SDLAudioSpec2AudioSpec(m_sdlSpec, spec);
     return 0;
 }
 
@@ -141,6 +141,21 @@ int AudioDevice::Impl::open()
 
     if (m_deviceID == 0) {
         LOG_ERROR(LOG_TAG, "SDL_OpenAudioDevice failed: %s", SDL_GetError());
+        return -1;
+    }
+    // allowed_changes = 0：SDL 承诺 obtained 保留请求的 PCM 规格（freq / format / channels），
+    // 硬件不匹配时由 SDL 内部转换（SDL_audio.h SDL_OpenAudioDevice 文档）。而解码/重采样目标
+    // 在 open 之前就按请求规格固定，若 obtained 真的偏离，继续播放只会把字节按错误格式解释；
+    // 这里直接拒绝 open，不把错配带进播放链路（原 m_devSpec 与 obtained 不一致的债）。
+    if (obtained.freq != m_sdlSpec.freq || obtained.format != m_sdlSpec.format
+        || obtained.channels != m_sdlSpec.channels) {
+        LOG_ERROR(LOG_TAG,
+                  "SDL_OpenAudioDevice returned mismatched spec: obtained %d Hz fmt %d ch %d, "
+                  "requested %d Hz fmt %d ch %d",
+                  obtained.freq, obtained.format, (int)obtained.channels, m_sdlSpec.freq,
+                  m_sdlSpec.format, (int)m_sdlSpec.channels);
+        SDL_CloseAudioDevice(m_deviceID);
+        m_deviceID = 0;
         return -1;
     }
     m_sdlSpec = obtained;
@@ -262,11 +277,11 @@ void AudioDevice::Impl::printfSDLAudioSpec(SDL_AudioSpec *spec)
     LOG_DEBUG(LOG_TAG, "----------------------------------------");
 }
 
-void AudioDevice::Impl::SDLAudioSpec2AudioSpec(SDL_AudioSpec *sdlSpec, AudioSpec &spec)
+void AudioDevice::Impl::SDLAudioSpec2AudioSpec(const SDL_AudioSpec &sdlSpec, AudioSpec &spec)
 {
-    spec.sampleRate = sdlSpec->freq;
-    spec.numChannel = sdlSpec->channels;
-    switch (sdlSpec->format) {
+    spec.sampleRate = sdlSpec.freq;
+    spec.numChannel = sdlSpec.channels;
+    switch (sdlSpec.format) {
     case AUDIO_U8:
         spec.format = AudioFormatU8;
         break;

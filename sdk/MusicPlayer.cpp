@@ -212,6 +212,9 @@ MusicPlayer::Impl::Impl(MusicPlayerListener *lister, std::string &logDir)
     LOG_INFO(LOG_TAG, "Log init success");
 
     m_audioDev = std::make_shared<AudioDevice>();
+    // 会话内不变量：AudioDevice 以 allowed_changes = 0 请求固定 PCM 规格，open() 也拒绝
+    // obtained 偏离请求规格；因此这里构造期取一次即可，重采样目标 / 增益格式 / 预填充换算
+    // 共用同一份 m_devSpec。若将来允许 SDL 变更格式，必须改成 open 后刷新并同步给当前任务。
     m_audioDev->getDeviceSpec(m_devSpec);
     m_musicList = std::make_shared<MusicPlayList>(this, &m_workQueue, m_devSpec);
     m_musicList->setPlaybackMode(MusicPlaybackMode::Sequential);
