@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/TestProcess.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
@@ -7,6 +8,7 @@
 #include <ExtractorHelper.hpp>
 #include <FileSource.h>
 #include <Utf8Path.h>
+#include <extractor/mp3/ID3.h>
 // Utf8Path.h 在 Windows 上会带上 <windows.h>，那里把 ERROR 定义成 0，
 // 会撞上本文件后面的 StreamDecoderState::ERROR，就地撤掉这个宏。
 #ifdef ERROR
@@ -296,6 +298,41 @@ TEST_SUITE("FileSource")
 #endif
     }
 
+    // 能红变异：把 POSIX 分支改回 if (!m_file.good()) return FAILED_TRANSACTION
+    // → Linux 上截断短读返回负错误码（而非 4），REQUIRE(tail == 4) 红。
+    TEST_CASE("Truncated file returns short read for tail and then zero")
+    {
+        const std::string name = "file_source_truncated_tail_"
+            + std::to_string(sb_test::processId()) + ".bin";
+        const std::string path = createUnitFilePath(name);
+        {
+            std::ofstream output(path.c_str(), std::ios::binary | std::ios::trunc);
+            REQUIRE(output.good());
+            output.write("ABCDEFGH", 8);
+        }
+
+        std::unique_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        off64_t size = 0;
+        REQUIRE(source->getSize(&size) == sdk_utils::OK);
+        REQUIRE(size == 8);
+
+        // 播放中文件被截断到 4 字节（尾包被截掉）；m_length 仍是打开时的 8，readAt 不钳制 size。
+        {
+            std::ofstream trunc(path.c_str(), std::ios::binary | std::ios::trunc);
+            REQUIRE(trunc.good());
+            trunc.write("ABCD", 4);
+        }
+
+        char buffer[8] = { 0 };
+        const ssize_t tail = source->readAt(0, buffer, sizeof(buffer));
+        REQUIRE(tail == 4);
+        CHECK(std::string(buffer, static_cast<size_t>(tail)) == "ABCD");
+        CHECK(source->readAt(4, buffer, sizeof(buffer)) == 0);
+
+        std::remove(path.c_str());
+    }
+
     TEST_CASE("Path without extension returns no init")
     {
         const std::string path = createUnitNoExtensionPath("file_source_no_extension_case");
@@ -303,6 +340,21 @@ TEST_SUITE("FileSource")
 
         FileSource source(path.c_str());
         REQUIRE(source.initCheck() == sdk_utils::NO_INIT);
+    }
+}
+
+TEST_SUITE("ID3 MemorySource")
+{
+    // 能红变异：把 MemorySource::readAt 改回旧式 available = mSize - offset 后直接
+    // memcpy(data, mData + offset, copy) → 空/极短输入越界崩溃或 isValid 为真，CHECK_FALSE 红。
+    TEST_CASE("MemorySource bounds reject null and empty input safely")
+    {
+        ID3 empty(static_cast<const uint8_t *>(nullptr), 0);
+        CHECK_FALSE(empty.isValid());
+
+        const uint8_t tiny[1] = { 0 };
+        ID3 tinyTag(tiny, sizeof(tiny));
+        CHECK_FALSE(tinyTag.isValid());
     }
 }
 

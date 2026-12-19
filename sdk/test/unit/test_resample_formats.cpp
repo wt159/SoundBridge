@@ -156,6 +156,74 @@ TEST_SUITE("AudioResample Error Handling")
         CHECK(result == sdk_utils::OK);
         CHECK(outLen > 0);
     }
+
+    // 能红变异：删掉 resample 入口的 in == nullptr || out == nullptr 校验 → 空指针传入崩溃，断言红。
+    TEST_CASE("resample rejects null input or output buffer with valid lengths")
+    {
+        AudioSpec inSpec  = makeInputSpec();
+        AudioSpec outSpec = makeOutputSpec();
+        AudioResample resample(inSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        std::vector<uint8_t> inBuffer(2048, 0);
+        std::vector<uint8_t> outBuffer(4096, 0);
+        size_t outLen = outBuffer.size();
+        CHECK(resample.resample(nullptr, inBuffer.size(), outBuffer.data(), &outLen) < 0);
+        outLen = outBuffer.size();
+        CHECK(resample.resample(inBuffer.data(), inBuffer.size(), nullptr, &outLen) < 0);
+    }
+
+    // 能红变异：删掉 swr_convert 前的容量上界校验 → 忽略 *outLen=1 仍返回 0/越界写，result < 0 与哨兵断言红。
+    TEST_CASE("resample rejects insufficient output capacity without writing output")
+    {
+        AudioSpec inSpec  = makeInputSpec();
+        AudioSpec outSpec = makeOutputSpec();
+        AudioResample resample(inSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        std::vector<uint8_t> inBuffer(2048, 0); // 512 帧 S16 立体声
+        std::vector<uint8_t> outBuffer(8, 0xA5);
+        size_t outLen = 1;
+
+        const int result
+            = resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen);
+        CHECK(result < 0);
+        CHECK(outLen > 1); // 回填所需容量
+        for (size_t i = 0; i < outBuffer.size(); ++i) {
+            CHECK(outBuffer[i] == 0xA5);
+        }
+    }
+
+    // weak: 旧实现重试同样成功，差异仅为失败路径资源泄漏（需 LSan/ASan 才能观测）；
+    // 断言保留作为 #644 D2「失败后可重入」的契约判据。
+    TEST_CASE("failed init can be retried with valid spec") // weak:
+    {
+        AudioSpec badSpec  = makeInputSpec();
+        badSpec.numChannel = 0; // init 走到 swr 阶段失败，残留部分成员由重入前清理
+        AudioSpec outSpec  = makeOutputSpec();
+        AudioResample resample(badSpec, outSpec);
+        REQUIRE(resample.initCheck() != sdk_utils::OK);
+
+        AudioSpec goodSpec = makeInputSpec();
+        resample.init(goodSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        std::vector<uint8_t> inBuffer(2048, 0);
+        std::vector<uint8_t> outBuffer(8192, 0);
+        size_t outLen = outBuffer.size();
+        const int result
+            = resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen);
+        CHECK(result == sdk_utils::OK);
+        CHECK(outLen > 0);
+
+        // 已初始化后再 init 仍走 m_isInit 幂等早退：状态保持且可继续重采样。
+        resample.init(goodSpec, outSpec);
+        CHECK(resample.initCheck() == sdk_utils::OK);
+        outLen = outBuffer.size();
+        CHECK(resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen)
+              == sdk_utils::OK);
+        CHECK(outLen > 0);
+    }
 }
 
 TEST_SUITE("AudioResample Format Conversion")

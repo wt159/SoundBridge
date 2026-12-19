@@ -160,6 +160,13 @@ status_t AIFFExtractor::init()
             }
 
         } else if (ck.chunkID == kChunkID_COMM) {
+            // COMM 最小长度 18 字节（channels 2 + frames 4 + sampleSize 2 + rate 10）；
+            // chunkSize < 18 原实现会让下面的 offset 加法无符号下溢回退。
+            if (ck.chunkSize < 18) {
+                LOG_ERROR(LOG_TAG, "invalid COMM chunkSize=%u", (unsigned)ck.chunkSize);
+                m_validFormat = false;
+                break;
+            }
             uint8_t temp[18];
             if (m_dataSource->readAt(offset, temp, sizeof(temp)) < (ssize_t)sizeof(temp)) {
                 m_validFormat = false;
@@ -177,6 +184,19 @@ status_t AIFFExtractor::init()
             LOGI("numSampleFrames=%u", cChunk->numSampleFrames);
             LOGI("sampleSize=%u", cChunk->sampleSize);
             LOGI("sampleRate=%u", cChunk->sampleRate);
+            // COMM 字段全部来自不可信文件字节：与 WAV 同口径做值域白名单，
+            // 拒绝 sampleRate==0（durationMs 除零）、sampleSize<8（步长 0 死循环）、
+            // 越界声道数与非白名单位深。
+            const bool channelsOk = cChunk->numChannels >= 1 && cChunk->numChannels <= 8;
+            const uint16_t bits   = cChunk->sampleSize;
+            const bool bitsOk     = bits == 8 || bits == 16 || bits == 24 || bits == 32 || bits == 64;
+            if (!channelsOk || !bitsOk || cChunk->sampleRate == 0) {
+                LOG_ERROR(LOG_TAG, "invalid COMM fields: channels=%u sampleSize=%u sampleRate=%u",
+                          (unsigned)cChunk->numChannels, (unsigned)cChunk->sampleSize,
+                          (unsigned)cChunk->sampleRate);
+                m_validFormat = false;
+                break;
+            }
             commonChunk2AudioSpec(cChunk.get(), m_audioSpec);
             offset += ck.chunkSize - sizeof(temp);
         } else if (ck.chunkID == kChunkID_FVER) {
@@ -239,7 +259,8 @@ void AIFFExtractor::commonChunk2AudioSpec(const AIFF::CommonChunk *cChunk, Audio
     audioSpec.bytesPerSample = cChunk->sampleSize >> 3;
     audioSpec.format         = getAudioFormatByBitPreSample(cChunk->sampleSize);
     audioSpec.samples        = cChunk->numSampleFrames;
-    audioSpec.durationMs     = (uint64_t)cChunk->numSampleFrames * 1000 / cChunk->sampleRate;
+    audioSpec.durationMs
+        = cChunk->sampleRate > 0 ? (uint64_t)cChunk->numSampleFrames * 1000 / cChunk->sampleRate : 0;
     LOGI("durationMs=%llu", audioSpec.durationMs);
 }
 
@@ -247,11 +268,12 @@ void AIFFExtractor::AudioBuffer2HostEndian(AudioBuffer::AudioBufferPtr &audioBuf
                                            const AudioSpec &spec)
 {
     // AIFF is big endian
-    if (!is_little_endian()) {
+    if (!is_little_endian() || audioBuf == nullptr || spec.bytesPerSample <= 0) {
         return;
     }
 
-    for (size_t i = 0; i < audioBuf->size(); i += spec.bytesPerSample) {
+    const size_t bytesPerSample = static_cast<size_t>(spec.bytesPerSample);
+    for (size_t i = 0; i + bytesPerSample <= audioBuf->size(); i += bytesPerSample) {
         if (spec.bytesPerSample == 2) {
             uint16_t *p = (uint16_t *)(audioBuf->data() + i);
             *p          = U16_AT((uint8_t *)(audioBuf->data() + i));

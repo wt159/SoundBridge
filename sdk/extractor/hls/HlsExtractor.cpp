@@ -73,6 +73,11 @@ void HlsExtractor::closeFmt()
 
 status_t HlsExtractor::open()
 {
+    // 重开（reopenConnection）或失败重试入口先清空上次 open 的 spec / 时长 / extradata，
+    // 避免新连接缺失这些字段时残留上次值。
+    m_audioSpec          = AudioSpec();
+    m_declaredDurationUs = 0;
+    m_codecExtraData.reset();
     // 诊断旁路生命周期不变量 1/3（#151 D13）：open 时置「无失败」，
     // 失败状态不得跨越一次 open。
     m_lastReadError = 0;

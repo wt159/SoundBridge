@@ -46,6 +46,7 @@ public:
 
 private:
     bool AudioSpec2AudioResampleSpec(AudioSpec &in, AudioResampleSpec &out);
+    void cleanup();
     bool ensureInputCapacity(int requiredSamples);
     bool ensureOutputCapacity(int requiredSamples);
     bool reallocSampleBuffer(uint8_t ***buffer, int *lineSize, int channelNum, int samples,
@@ -71,9 +72,8 @@ AudioResample::Impl::Impl()
     LOG_INFO(LOG_TAG, "Impl::Impl()");
 }
 
-AudioResample::Impl::~Impl()
+void AudioResample::Impl::cleanup()
 {
-    LOG_INFO(LOG_TAG, "enter");
     if (m_inData) {
         av_freep(&m_inData[0]);
         av_freep(&m_inData);
@@ -85,6 +85,16 @@ AudioResample::Impl::~Impl()
     if (m_swrCtx) {
         swr_free(&m_swrCtx);
     }
+    m_inData  = nullptr;
+    m_outData = nullptr;
+    m_swrCtx  = nullptr;
+    m_isInit  = false;
+}
+
+AudioResample::Impl::~Impl()
+{
+    LOG_INFO(LOG_TAG, "enter");
+    cleanup();
 }
 
 void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
@@ -94,6 +104,13 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
         LOG_WARNING(LOG_TAG, "already init");
         return;
     }
+    // 上一次 init 若中途失败（m_isInit 仍为 false）会残留部分成员：入口先清理再初始化，
+    // 避免覆盖旧指针造成泄漏。
+    cleanup();
+    m_initCheck     = sdk_utils::UNKNOWN_ERROR;
+    m_inSpec        = AudioResampleSpec();
+    m_outSpec       = AudioResampleSpec();
+    m_inPackedBytes = 0;
     LOG_INFO(LOG_TAG, "av log level: %d", av_log_get_level());
     av_log_set_level(AV_LOG_TRACE);
     LOG_INFO(LOG_TAG, "av log level: %d", av_log_get_level());
@@ -123,6 +140,7 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     LOGD("out spec %d %d %d", m_out.sampleRate, m_out.numChannel, m_out.format);
     if (!AudioSpec2AudioResampleSpec(m_in, m_inSpec)) {
         LOG_ERROR(LOG_TAG, "AudioSpec2AudioResampleSpec input failed");
+        cleanup();
         return;
     }
     // 调用方的帧宽优先按「格式 × 每声道字节数」算（24-bit 的 3 与 swr 的 4 就在这里分开）；
@@ -135,6 +153,7 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     m_out.samples = m_inSpec.samples * m_out.sampleRate / m_inSpec.sampleRate;
     if (!AudioSpec2AudioResampleSpec(m_out, m_outSpec)) {
         LOG_ERROR(LOG_TAG, "AudioSpec2AudioResampleSpec output failed");
+        cleanup();
         return;
     }
     printAudioSpec(m_outSpec);
@@ -143,21 +162,39 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
                                   m_inSpec.sampleRate, 0, nullptr);
     if (!m_swrCtx) {
         LOG_WARNING(LOG_TAG, "swr_alloc_set_opts failed");
+        cleanup();
         return;
     }
     int ret = swr_init(m_swrCtx);
     if (ret < 0) {
         getAVErrText(ret, m_error, sizeof(m_error));
         LOG_ERROR(LOG_TAG, "swr_init failed: %s", m_error);
+        cleanup();
+        return;
+    }
+    if (m_in.numChannel <= 0 || m_out.numChannel <= 0) {
+        LOG_ERROR(LOG_TAG, "invalid channel count: in=%d out=%d", m_in.numChannel,
+                  m_out.numChannel);
+        cleanup();
         return;
     }
     m_inData  = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_in.numChannel);
     m_outData = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_out.numChannel);
-    ret       = av_samples_alloc(m_inData, &m_inSpec.lineSize, m_in.numChannel, m_inSpec.samples,
-                                 m_inSpec.sampleFmt, m_isAlign);
+    // 两块数组元素未初始化：先分别置首元素空指针，再判空。
+    // 否则一块成功、另一块失败时 cleanup() 会对未初始化的 m_xxxData[0] 执行 av_freep。
+    if (m_inData) m_inData[0] = nullptr;
+    if (m_outData) m_outData[0] = nullptr;
+    if (!m_inData || !m_outData) {
+        LOG_ERROR(LOG_TAG, "av_malloc channel pointer array failed");
+        cleanup();
+        return;
+    }
+    ret = av_samples_alloc(m_inData, &m_inSpec.lineSize, m_in.numChannel, m_inSpec.samples,
+                           m_inSpec.sampleFmt, m_isAlign);
     if (ret <= 0) {
         getAVErrText(ret, m_error, sizeof(m_error));
         LOG_ERROR(LOG_TAG, "in av_samples_alloc failed: %s", m_error);
+        cleanup();
         return;
     }
     LOG_INFO(LOG_TAG, "ret: %d, m_inSpec.lineSize: %d", ret, m_inSpec.lineSize);
@@ -166,6 +203,7 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     if (ret <= 0) {
         getAVErrText(ret, m_error, sizeof(m_error));
         LOG_ERROR(LOG_TAG, "out av_samples_alloc failed: %s", m_error);
+        cleanup();
         return;
     }
     LOG_INFO(LOG_TAG, "ret: %d, m_outSpec.lineSize: %d", ret, m_outSpec.lineSize);
@@ -176,8 +214,8 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
 
 int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *outLen)
 {
-    if (inLen == 0 || outLen == nullptr || *outLen == 0) {
-        LOG_WARNING(LOG_TAG, "inLen or outLen is invalid");
+    if (in == nullptr || out == nullptr || outLen == nullptr || inLen == 0 || *outLen == 0) {
+        LOG_WARNING(LOG_TAG, "in/out/outLen is invalid");
         return -1;
     }
     if (!m_isInit) {
@@ -196,6 +234,24 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
 
     int outputSamples = av_rescale_rnd(swr_get_delay(m_swrCtx, m_inSpec.sampleRate) + inputSamples,
                                        m_outSpec.sampleRate, m_inSpec.sampleRate, AV_ROUND_UP);
+    if (outputSamples <= 0) {
+        LOG_WARNING(LOG_TAG, "invalid outputSamples: %d", outputSamples);
+        return -4;
+    }
+    // 输出容量契约：用 AV_ROUND_UP 的上界在 swr_convert 之前校验，容量不足时不写 out、
+    // 不消费输入（swr 状态不变），把所需字节数回填 *outLen 并返回 -4 供调用方扩容重试。
+    const int maxOutSize = av_samples_get_buffer_size(nullptr, m_outSpec.channelNum, outputSamples,
+                                                      m_outSpec.sampleFmt, m_isAlign);
+    if (maxOutSize <= 0) {
+        LOG_WARNING(LOG_TAG, "av_samples_get_buffer_size(max) failed: %d", maxOutSize);
+        return -4;
+    }
+    if (static_cast<size_t>(maxOutSize) > *outLen) {
+        LOG_WARNING(LOG_TAG, "output buffer too small: need %d, capacity %zu", maxOutSize,
+                    *outLen);
+        *outLen = static_cast<size_t>(maxOutSize);
+        return -4;
+    }
     if (!ensureOutputCapacity(outputSamples)) {
         LOG_WARNING(LOG_TAG, "ensureOutputCapacity failed, inputSamples: %d, outputSamples: %d",
                     inputSamples, outputSamples);
@@ -222,6 +278,11 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
                                              m_isAlign);
     if (outSize <= 0) {
         LOG_FATAL(LOG_TAG, "av_samples_get_buffer_size failed, outSize: %d", outSize);
+        return -4;
+    }
+    if (static_cast<size_t>(outSize) > *outLen) {
+        // 上界检查已保证不越界；保留防御性检查，绝不写超出容量的 out。
+        LOG_ERROR(LOG_TAG, "outSize %d exceeds capacity %zu", outSize, *outLen);
         return -4;
     }
     memcpy(out, m_outData[0], outSize);

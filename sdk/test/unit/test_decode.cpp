@@ -715,6 +715,27 @@ TEST_SUITE("FLACDecode")
         REQUIRE(result < 0);
     }
 
+    // 能红变异：删掉 initFromDataSource 的 src == nullptr || audioOffset < 0 || dataSize < audioOffset
+    // 校验 → 非法参数返回 true，CHECK_FALSE 断言红。
+    TEST_CASE("initFromDataSource rejects null source and invalid ranges")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("小镇姑娘-陶喆.flac"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = fixture.create("小镇姑娘-陶喆.flac", ".flac", source);
+        REQUIRE(source != nullptr);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->getDataSize() > 0);
+
+        TestDecodeCallback callback;
+        FLACDecode decode(&callback);
+        CHECK_FALSE(decode.initFromDataSource(nullptr, 0, 100));
+        CHECK_FALSE(decode.initFromDataSource(source.get(), -1, 100));
+        CHECK_FALSE(decode.initFromDataSource(source.get(), 200, 100));
+        CHECK(decode.initFromDataSource(source.get(), 0, extractor->getDataSize()));
+    }
+
     TEST_CASE("Set input buffer")
     {
         TestDecodeCallback callback;

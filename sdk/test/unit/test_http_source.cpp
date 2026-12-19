@@ -7,6 +7,7 @@
 #include <HttpSource.h>
 #include <MusicPlayList.h>
 #include <UrlSource.h>
+#include <extractor/hls/HlsExtractor.h>
 #include <doctest/doctest.h>
 #include "AbortInterrupt.hpp"
 // P3 共享 mock 在所有 sdk 头之后 include：HttpMocks 自带 winsock2，
@@ -241,6 +242,64 @@ TEST_SUITE("HttpSource")
         MockHttpServer::Config cfg;
         cfg.growContentLength = true;
         MockHttpServer server(bytes, cfg);
+        HttpSource source(server.url("/music.wav").c_str());
+        CHECK(source.initCheck() != sdk_utils::OK);
+    }
+
+    // 能红变异：删掉 doRequest 的 contentLength > responseCap 拦截 → 进入读循环等到 3s 超时，
+    // elapsedMs < 2500 与 initCheck() != OK 断言红。
+    TEST_CASE("Content-Length above response cap is rejected before reading body")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        // 探测请求 Range=0-15：cap = 16 + 64 KB；声明 10 MB 应在读 body 前直接失败。
+        cfg.contentLengthOverride = "10485760";
+        cfg.hangAfterHeaders = true;   // 服务端只发头不发 body；若客户端进入读循环会等到 3s 超时
+        cfg.hangFromRequest = 1;
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        HttpSource source(server.url("/music.wav").c_str());
+        const long long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        CHECK(source.initCheck() != sdk_utils::OK);
+        CHECK(elapsedMs < 2500);
+    }
+
+    // 能红变异：把 Content-Length 头存在但 parseInt64 失败的分支改回忽略失败（contentLength=-1）
+    // → 探测落入无 CL 分支可能成功，initCheck() != OK 断言红。
+    TEST_CASE("overflowing Content-Length header is rejected as malformed")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.contentLengthOverride = "9223372036854775808"; // INT64_MAX + 1
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+        HttpSource source(server.url("/music.wav").c_str());
+        CHECK(source.initCheck() != sdk_utils::OK);
+
+        // 头存在但值为空：同样属于畸形长度头，不得静默落入无 Content-Length 分支。
+        MockHttpServer::Config emptyCfg;
+        emptyCfg.contentLengthOverride = " ";
+        MockHttpServer emptyServer(bytes, emptyCfg);
+        REQUIRE(emptyServer.port() > 0);
+        HttpSource emptySource(emptyServer.url("/music.wav").c_str());
+        CHECK(emptySource.initCheck() != sdk_utils::OK);
+    }
+
+    // 能红变异：删掉 parseInt64 的 (INT64_MAX - d) / 10 溢出检查 → 19 位总长回绕成正整数，
+    // 探测可能通过，initCheck() != OK 断言红。
+    TEST_CASE("overflowing Content-Range total is rejected as malformed")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.contentRangeTotalOverride = "9223372036854775808"; // INT64_MAX + 1
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
         HttpSource source(server.url("/music.wav").c_str());
         CHECK(source.initCheck() != sdk_utils::OK);
     }
@@ -797,6 +856,33 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(extractor != nullptr);
         CHECK(extractor->getAudioSpec().durationMs > 0);
         CHECK(extractor->getDataSource() == &source);
+    }
+
+    // 能红变异：删掉 HlsExtractor::open() 入口对 m_audioSpec/m_declaredDurationUs/m_codecExtraData
+    // 的重置 → reopen 失败后 getAudioSpec().sampleRate 保留旧值，CHECK(after.sampleRate == 0) 红。
+    TEST_CASE("HlsExtractor clears stale spec when reopen fails")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.playlistPath = "/vod";
+        cfg.playlistText = makeHlsPlaylist(true);
+        std::unique_ptr<MockHttpServer> server(new MockHttpServer(bytes, cfg));
+        REQUIRE(server->port() > 0);
+
+        UrlSource source(server->url("/vod").c_str());
+        REQUIRE(source.initCheck() == sdk_utils::OK);
+        std::unique_ptr<HlsExtractor> extractor(new HlsExtractor(&source));
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        REQUIRE(extractor->getAudioSpec().sampleRate > 0);
+
+        server.reset(); // 服务端关闭后重开必然失败
+        CHECK_FALSE(extractor->reopenConnection());
+        const AudioSpec after = extractor->getAudioSpec();
+        CHECK(after.sampleRate == 0);
+        CHECK(after.numChannel == 0);
+        CHECK(after.durationMs == 0);
+        CHECK(extractor->getCodecExtraData() == nullptr);
     }
 
     // P3 判据演进（#152 D17，票 #159）：LIVE 正面特征集（#EXTM3U + 无 ENDLIST

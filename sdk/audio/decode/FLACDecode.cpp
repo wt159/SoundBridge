@@ -16,6 +16,7 @@ FLACDecode::FLACDecode(AudioDecodeCallback *callback)
     , m_decOffset(0)
     , m_abortFlag(nullptr)
     , m_md5CheckResult(-1)
+    , m_initOk(false)
     , m_extractor(nullptr)
     , m_observer(nullptr)
     , m_cursor()
@@ -30,6 +31,8 @@ FLACDecode::FLACDecode(AudioDecodeCallback *callback)
     ::FLAC__StreamDecoderInitStatus init_status = this->init();
     if (init_status != FLAC__STREAM_DECODER_INIT_STATUS_OK) {
         LOGE("initializing decoder: %s", FLAC__StreamDecoderInitStatusString[init_status]);
+    } else {
+        m_initOk = true;
     }
 }
 
@@ -51,6 +54,9 @@ FLACDecode::~FLACDecode()
 
 int FLACDecode::decode(const char *data, ssize_t size)
 {
+    if (!m_initOk || data == nullptr || size < 0) {
+        return -1;
+    }
     m_inBuf     = std::make_shared<AudioBuffer>(size);
     m_decOffset = 0;
     memcpy(m_inBuf->data(), data, size);
@@ -59,12 +65,20 @@ int FLACDecode::decode(const char *data, ssize_t size)
 
 int FLACDecode::decode(AudioBufferPtr &inBuf)
 {
+    if (!m_initOk || inBuf == nullptr) {
+        return -1;
+    }
     setInputBuffer(inBuf);
     return this->process_until_end_of_stream() == true ? 0 : -1;
 }
 
 bool FLACDecode::initFromDataSource(DataSourceBase *src, off64_t audioOffset, off64_t dataSize)
 {
+    if (!m_initOk || src == nullptr || audioOffset < 0 || dataSize < audioOffset) {
+        LOGE("invalid data source init: initOk=%d offset=%lld size=%lld", m_initOk ? 1 : 0,
+             static_cast<long long>(audioOffset), static_cast<long long>(dataSize));
+        return false;
+    }
     m_dataSource      = src;
     m_audioDataOffset = audioOffset;
     m_dataSourceSize  = dataSize - audioOffset;
@@ -129,7 +143,7 @@ int64_t FLACDecode::packetPosition() const
 
 int FLACDecode::processOne()
 {
-    if (m_inBuf == nullptr && m_dataSource == nullptr && !m_cursor) {
+    if (!m_initOk || (m_inBuf == nullptr && m_dataSource == nullptr && !m_cursor)) {
         return -1;
     }
 

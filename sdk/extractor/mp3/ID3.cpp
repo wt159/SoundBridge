@@ -28,12 +28,16 @@ struct MemorySource : public DataSourceBase, public NonCopyable {
 
     virtual ssize_t readAt(off64_t offset, void *data, size_t size)
     {
-        off64_t available = (offset >= (off64_t)mSize) ? 0ll : mSize - offset;
+        if (data == nullptr || offset < 0 || size == 0) return 0;
+        if (offset >= static_cast<off64_t>(mSize)) return 0;
+        const size_t pos = static_cast<size_t>(offset);
 
-        size_t copy = (available > (off64_t)size) ? size : available;
-        memcpy(data, mData + offset, copy);
+        const size_t available = mSize - pos;
+        const size_t copy      = (available > size) ? size : available;
+        if (mData == nullptr || copy == 0) return 0;
+        memcpy(data, mData + pos, copy);
 
-        return copy;
+        return static_cast<ssize_t>(copy);
     }
 
 private:

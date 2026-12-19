@@ -21,6 +21,8 @@ private:
     std::atomic<bool> *m_abortFlag;
     // finish() 里的整段 MD5 比对结果：-1 未做，0 相符，1 不符
     int m_md5CheckResult;
+    // 构造期 FLAC__stream_decoder_init_stream 的初始化结果（失败后拒绝解码/重入）
+    bool m_initOk;
     // 单包供给（#60 / ADR 0003）：demux 在解码线程里、播放期创建，逐包 pull；
     // 同一时刻只持一包，读完就放（解引用即释放，不等下一次拉包）。
     ExtractorHelper *m_extractor;

@@ -3,6 +3,7 @@
 #include "AbortInterrupt.hpp"
 #include <cerrno>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -320,7 +321,10 @@ bool parseInt64(const std::string &s, off64_t &out)
     for (size_t i = 0; i < s.size(); ++i) {
         const char c = s[i];
         if (c < '0' || c > '9') return false;
-        v = v * 10 + (c - '0');
+        const int d = c - '0';
+        // 有符号移位/乘法溢出是 UB：每位累加前先判断是否越过 off64_t 上界。
+        if (v > (INT64_MAX - d) / 10) return false;
+        v = v * 10 + d;
     }
     out = v;
     return true;
@@ -333,17 +337,26 @@ struct Response {
     Response() : status(0) { }
 };
 
-std::string headerValue(const std::vector<std::string> &headers, const std::string &name)
+bool findHeader(const std::vector<std::string> &headers, const std::string &name,
+                std::string &value)
 {
     const std::string lowerName = lowerCopy(name);
     for (size_t i = 0; i < headers.size(); ++i) {
         const size_t colon = headers[i].find(':');
         if (colon == std::string::npos) continue;
         if (lowerCopy(trim(headers[i].substr(0, colon))) == lowerName) {
-            return trim(headers[i].substr(colon + 1));
+            value = trim(headers[i].substr(colon + 1));
+            return true;
         }
     }
-    return std::string();
+    return false;
+}
+
+std::string headerValue(const std::vector<std::string> &headers, const std::string &name)
+{
+    std::string value;
+    findHeader(headers, name, value);
+    return value;
 }
 
 bool hasIcyHeader(const std::vector<std::string> &headers)
@@ -460,9 +473,30 @@ bool doRequest(const std::string &host, const std::string &port,
     parseHead(raw.substr(0, headerEnd), out);
 
     off64_t contentLength = -1;
-    const std::string cl = headerValue(out.headers, "Content-Length");
-    off64_t clParsed = 0;
-    if (!cl.empty() && parseInt64(cl, clParsed)) contentLength = clParsed;
+    std::string cl;
+    if (findHeader(out.headers, "Content-Length", cl)) {
+        off64_t clParsed = 0;
+        if (!parseInt64(cl, clParsed)) {
+            closeSocket(sock);
+            LOG_ERROR(LOG_TAG, "malformed Content-Length header: %s", cl.c_str());
+            return false;
+        }
+        contentLength = clParsed;
+    }
+
+    // 带 Content-Length 的响应体也必须有体积上限：请求的 Range 段长度 + 64 KB 余量。
+    // 探测只需头 16 B / 尾 1 B；超限直接失败，避免恶意或错误端点把响应体读爆内存。
+    const off64_t rangeLen = (end >= start) ? (end - start + 1) : 0;
+    const off64_t kResponseCapSlack = 64 * 1024;
+    const off64_t responseCap = (rangeLen > INT64_MAX - kResponseCapSlack)
+        ? INT64_MAX
+        : (rangeLen + kResponseCapSlack);
+    if (contentLength >= 0 && contentLength > responseCap) {
+        closeSocket(sock);
+        LOG_ERROR(LOG_TAG, "Content-Length %lld exceeds response cap %lld",
+                  (long long)contentLength, (long long)responseCap);
+        return false;
+    }
 
     const std::string rest = raw.substr(headerEnd + 4);
     out.body.assign(rest.begin(), rest.end());
