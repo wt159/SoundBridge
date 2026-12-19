@@ -286,3 +286,12 @@ S16 的舍入细节：`(s * g + 0x4000) >> 15` 是「加半再算术右移」。
    - 集成层若要观察字节，用**测试代码里的**捕获装饰器包住 `AudioDeviceDouble`，不要往生产 `IAudioDevice` 加读数方法（ADR 0011 的 11 方法边界保持不动）；
    - 判据只需两条：`gain=1.0` 时写入字节与改动前逐字节相同；`gain=0.5` 时输出样本满足 `|out - in/2| ≤ 1`。不要在 CI 里断言听感或墙钟延迟。
 9. **与 ADR 0011 的边界**：在 #238 里写一句「音量是播放器职责，不是设备职责；`IAudioDevice` 不新增音量方法」。若将来要做设备级硬件音量，另开票并重走 ADR。
+
+## 补记（2026-12-19，R3 闭环）
+
+R3 的「`m_devSpec` 与 `obtained` 错配」已修，且其前提经 SDL 源码核实后收窄：
+
+- `SDL_OpenAudioDevice(..., allowed_changes = 0)` 下 `obtained` 恒等于请求规格的 `freq / format / channels`：`prepare_audiospec` 直接拷贝 desired，硬件不匹配时 SDL 建内部转换流而不改 `obtained`（`sdk/3rdparty/SDL-release-2.28.1/include/SDL_audio.h:631-642`、`src/audio/SDL_audio.c` 的 `open_audio_device`）。「某个后端 obtain 到非 S16 格式」在当前调用方式下不会发生。
+- 代码侧去掉第二份缓存：`AudioDevice::Impl` 不再持有 `m_devSpec`，`getAudioSpec()` 直接从 `m_sdlSpec` 派生（open 前请求规格、open 后 obtained）；`open()` 成功返回后校验 `obtained` 与请求的 `freq / format / channels` 一致，不一致则关闭设备并返回 −1，不把错配带进播放链路。
+- `MusicPlayer::Impl` 构造期取一次 `m_devSpec` 并传给 `MusicPlayList` 的既有形态保持不变（解码/重采样目标在 open 前已固定；SDL 契约 + open 守卫保证该副本与会话内实际输出规格一致），仅补注释说明该不变量。
+- 剩余边界：未来若允许 `SDL_AUDIO_ALLOW_*_CHANGE` 或更换非 SDL 后端破坏 `obtained == requested`，open 会显式失败（`AudioDeviceOpenFailed`），不会静默按错误格式播放。

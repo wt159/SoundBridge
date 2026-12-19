@@ -165,6 +165,31 @@ TEST_SUITE("AudioDevice")
         CHECK(spec.format == AudioFormatS16);
     }
 
+    TEST_CASE("Device spec after open reports the opened spec")
+    {
+        AudioDevice device;
+
+        AudioSpec before;
+        REQUIRE(device.getDeviceSpec(before) == 0);
+        const int openResult = device.open();
+        if (openResult != 0) {
+            CHECK(openResult == -1);
+            CHECK(!device.isOpen());
+            return;
+        }
+        // allowed_changes = 0 下 SDL 承诺 obtained 保留请求规格；设备规格自单一真源派生，
+        // 打开后必须与打开前请求的 PCM 规格逐项一致（不能退化成另一份缓存）。
+        AudioSpec opened;
+        REQUIRE(device.getDeviceSpec(opened) == 0);
+        CHECK(opened.sampleRate == before.sampleRate);
+        CHECK(opened.format == before.format);
+        CHECK(opened.numChannel == before.numChannel);
+        CHECK(opened.bytesPerSample == before.bytesPerSample);
+        CHECK(opened.bitsPerSample == before.bitsPerSample);
+        device.close();
+        CHECK(!device.isOpen());
+    }
+
     TEST_CASE("Device spec bits per sample")
     {
         AudioDevice device;
