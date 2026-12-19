@@ -246,6 +246,38 @@ TEST_SUITE("HttpSource")
         CHECK(source.initCheck() != sdk_utils::OK);
     }
 
+    TEST_CASE("Content-Length above response cap is rejected before reading body")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        // 探测请求 Range=0-15：cap = 16 + 64 KB；声明 10 MB 应在读 body 前直接失败。
+        cfg.contentLengthOverride = "10485760";
+        cfg.hangAfterHeaders = true;   // 服务端只发头不发 body；若客户端进入读循环会等到 3s 超时
+        cfg.hangFromRequest = 1;
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        HttpSource source(server.url("/music.wav").c_str());
+        const long long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        CHECK(source.initCheck() != sdk_utils::OK);
+        CHECK(elapsedMs < 2500);
+    }
+
+    TEST_CASE("overflowing Content-Length header is rejected as malformed")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.contentLengthOverride = "9223372036854775808"; // INT64_MAX + 1
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+        HttpSource source(server.url("/music.wav").c_str());
+        CHECK(source.initCheck() != sdk_utils::OK);
+    }
+
     TEST_CASE("extension-less URL with native-format content is accepted")
     {
         const std::vector<uint8_t> &bytes = fixtureBytes();

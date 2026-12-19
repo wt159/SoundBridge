@@ -3,6 +3,7 @@
 #include "AbortInterrupt.hpp"
 #include <chrono>
 #include <climits>
+#include <cstdint>
 #include <cstring>
 
 extern "C" {
@@ -16,6 +17,14 @@ extern "C" {
 namespace {
 // AVIO 缓冲：判据公式里的固定项（64 KB），与素材时长无关。
 const int kIoBufferSize = 64 * 1024;
+
+// 饱和加法：SEEK_CUR / SEEK_END 的 int64_t 偏移累加不得有符号溢出（UB）。
+int64_t saturatingAdd(int64_t a, int64_t b)
+{
+    if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+    if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+    return a + b;
+}
 } // namespace
 
 MKVStreamInfo::MKVStreamInfo()
@@ -91,10 +100,10 @@ int64_t MKVPacketReader::avioSeek(void *opaque, int64_t offset, int whence)
         newPos = offset;
         break;
     case SEEK_CUR:
-        newPos = ctx->pos + offset;
+        newPos = saturatingAdd(ctx->pos, offset);
         break;
     case SEEK_END:
-        newPos = ctx->size + offset;
+        newPos = saturatingAdd(ctx->size, offset);
         break;
     default:
         return -1;

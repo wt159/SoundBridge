@@ -315,13 +315,19 @@ ssize_t FileSource::readAt(off64_t offset, void *data, size_t size)
     }
 
     m_file.read((char *)data, size);
-
-    if (!m_file.good()) {
+    if (m_file.bad()) {
         LOG_ERROR(LOG_TAG, "read file failed");
         return FAILED_TRANSACTION;
     }
 
-    return size;
+    const std::streamsize got = m_file.gcount();
+    if (got < static_cast<std::streamsize>(size)) {
+        // EOF 短读（含读到一半）：返回实际字节数，与 Windows fread 分支对齐；
+        // 清掉 eof/fail 位，否则下一次 seekg 会被失败流状态挡住。
+        m_file.clear();
+    }
+
+    return static_cast<ssize_t>(got);
 #endif
 }
 

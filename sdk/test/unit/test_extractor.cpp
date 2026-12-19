@@ -296,6 +296,37 @@ TEST_SUITE("FileSource")
 #endif
     }
 
+    TEST_CASE("Truncated file returns short read for tail and then zero")
+    {
+        const std::string path = createUnitFilePath("file_source_truncated_tail.bin");
+        {
+            std::ofstream output(path.c_str(), std::ios::binary | std::ios::trunc);
+            REQUIRE(output.good());
+            output.write("ABCDEFGH", 8);
+        }
+
+        std::unique_ptr<FileSource> source(new FileSource(path.c_str()));
+        REQUIRE(source->initCheck() == sdk_utils::OK);
+        off64_t size = 0;
+        REQUIRE(source->getSize(&size) == sdk_utils::OK);
+        REQUIRE(size == 8);
+
+        // 播放中文件被截断到 4 字节（尾包被截掉）；m_length 仍是打开时的 8，readAt 不钳制 size。
+        {
+            std::ofstream trunc(path.c_str(), std::ios::binary | std::ios::trunc);
+            REQUIRE(trunc.good());
+            trunc.write("ABCD", 4);
+        }
+
+        char buffer[8] = { 0 };
+        const ssize_t tail = source->readAt(0, buffer, sizeof(buffer));
+        REQUIRE(tail == 4);
+        CHECK(std::string(buffer, static_cast<size_t>(tail)) == "ABCD");
+        CHECK(source->readAt(4, buffer, sizeof(buffer)) == 0);
+
+        std::remove(path.c_str());
+    }
+
     TEST_CASE("Path without extension returns no init")
     {
         const std::string path = createUnitNoExtensionPath("file_source_no_extension_case");

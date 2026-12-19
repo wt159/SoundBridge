@@ -249,6 +249,8 @@ public:
         bool ignoreRange;
         bool fakeTotalOnTail;
         bool growContentLength;
+        // 非空时原样写入 Content-Length 头文本（用于注入超限/超长数字等畸形长度头）。
+        std::string contentLengthOverride;
         bool playlistBody;
         bool playlistBodyAsRange;
         bool growTotalAcrossRequests;
@@ -288,6 +290,7 @@ public:
             : emitIcy(false), omitAcceptRanges(false),
               acceptRangesNone(false), ignoreRange(false),
               fakeTotalOnTail(false), growContentLength(false),
+              contentLengthOverride(),
               playlistBody(false), playlistBodyAsRange(false),
               growTotalAcrossRequests(false), hangAfterHeaders(false),
               hangFromRequest(-1), redirects(0), redirectLocation(),
@@ -789,6 +792,9 @@ private:
         // 声明长度大于实际 body：模拟连接不自然终止的伪长度源。
         const long long declaredLength =
             m_config.growContentLength ? (length + 64) : length;
+        const std::string declaredLengthText = m_config.contentLengthOverride.empty()
+            ? std::to_string(declaredLength)
+            : m_config.contentLengthOverride;
         std::string resp = "HTTP/1.1 206 Partial Content\r\n";
         if (m_config.acceptRangesNone) {
             resp += "Accept-Ranges: none\r\n";
@@ -797,7 +803,7 @@ private:
         }
         resp += "Content-Range: bytes " + std::to_string(start) + "-"
                 + std::to_string(end) + "/" + std::to_string(declaredTotal) + "\r\n";
-        resp += "Content-Length: " + std::to_string(declaredLength) + "\r\n";
+        resp += "Content-Length: " + declaredLengthText + "\r\n";
         if (m_config.playlistBodyAsRange) {
             resp += "Content-Type: application/vnd.apple.mpegurl\r\n";
         }

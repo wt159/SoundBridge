@@ -212,7 +212,8 @@ bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head)
         return false;
     }
 
-    bool aborted = false;
+    bool aborted    = false;
+    bool readFailed = false;
     uint8_t buf[4096];
     head.clear();
     while (head.size() < kHeadSniffMaxBytes) {
@@ -221,12 +222,26 @@ bool UrlSource::fetchHead(const std::string &url, std::vector<uint8_t> &head)
             break;
         }
         const int n = avio_read(avio, buf, (int)sizeof(buf));
-        if (n <= 0) break;   // EOF（清单通常远小于上限）或读错误
+        if (n < 0 && n != AVERROR_EOF) {
+            // 读错误与 EOF 必须区分：n == 0 / AVERROR_EOF 才是正常结束；
+            // 取消导致的错误优先按取消记录。
+            if (sbAbortRequested(this)) {
+                aborted = true;
+            } else {
+                readFailed = true;
+                LOG_ERROR(LOG_TAG, "avio_read failed: %d", n);
+            }
+            break;
+        }
+        if (n <= 0) break;
         head.insert(head.end(), buf, buf + (size_t)n);
     }
     avio_closep(&avio);
     if (aborted) {
         LOG_ERROR(LOG_TAG, "head sniff cancelled by abort flag");
+        return false;
+    }
+    if (readFailed) {
         return false;
     }
     return true;
