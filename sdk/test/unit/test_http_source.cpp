@@ -7,6 +7,7 @@
 #include <HttpSource.h>
 #include <MusicPlayList.h>
 #include <UrlSource.h>
+#include "extractor/hls/HlsExtractor.h"
 #include <doctest/doctest.h>
 #include "AbortInterrupt.hpp"
 // P3 共享 mock 在所有 sdk 头之后 include：HttpMocks 自带 winsock2，
@@ -797,6 +798,31 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(extractor != nullptr);
         CHECK(extractor->getAudioSpec().durationMs > 0);
         CHECK(extractor->getDataSource() == &source);
+    }
+
+    TEST_CASE("HlsExtractor clears stale spec when reopen fails")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.playlistPath = "/vod";
+        cfg.playlistText = makeHlsPlaylist(true);
+        std::unique_ptr<MockHttpServer> server(new MockHttpServer(bytes, cfg));
+        REQUIRE(server->port() > 0);
+
+        UrlSource source(server->url("/vod").c_str());
+        REQUIRE(source.initCheck() == sdk_utils::OK);
+        std::unique_ptr<HlsExtractor> extractor(new HlsExtractor(&source));
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        REQUIRE(extractor->getAudioSpec().sampleRate > 0);
+
+        server.reset(); // 服务端关闭后重开必然失败
+        CHECK_FALSE(extractor->reopenConnection());
+        const AudioSpec after = extractor->getAudioSpec();
+        CHECK(after.sampleRate == 0);
+        CHECK(after.numChannel == 0);
+        CHECK(after.durationMs == 0);
+        CHECK(extractor->getCodecExtraData() == nullptr);
     }
 
     // P3 判据演进（#152 D17，票 #159）：LIVE 正面特征集（#EXTM3U + 无 ENDLIST

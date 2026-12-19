@@ -46,6 +46,7 @@ public:
 
 private:
     bool AudioSpec2AudioResampleSpec(AudioSpec &in, AudioResampleSpec &out);
+    void cleanup();
     bool ensureInputCapacity(int requiredSamples);
     bool ensureOutputCapacity(int requiredSamples);
     bool reallocSampleBuffer(uint8_t ***buffer, int *lineSize, int channelNum, int samples,
@@ -71,9 +72,8 @@ AudioResample::Impl::Impl()
     LOG_INFO(LOG_TAG, "Impl::Impl()");
 }
 
-AudioResample::Impl::~Impl()
+void AudioResample::Impl::cleanup()
 {
-    LOG_INFO(LOG_TAG, "enter");
     if (m_inData) {
         av_freep(&m_inData[0]);
         av_freep(&m_inData);
@@ -85,6 +85,16 @@ AudioResample::Impl::~Impl()
     if (m_swrCtx) {
         swr_free(&m_swrCtx);
     }
+    m_inData  = nullptr;
+    m_outData = nullptr;
+    m_swrCtx  = nullptr;
+    m_isInit  = false;
+}
+
+AudioResample::Impl::~Impl()
+{
+    LOG_INFO(LOG_TAG, "enter");
+    cleanup();
 }
 
 void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
@@ -94,6 +104,13 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
         LOG_WARNING(LOG_TAG, "already init");
         return;
     }
+    // 上一次 init 若中途失败（m_isInit 仍为 false）会残留部分成员：入口先清理再初始化，
+    // 避免覆盖旧指针造成泄漏。
+    cleanup();
+    m_initCheck     = sdk_utils::UNKNOWN_ERROR;
+    m_inSpec        = AudioResampleSpec();
+    m_outSpec       = AudioResampleSpec();
+    m_inPackedBytes = 0;
     LOG_INFO(LOG_TAG, "av log level: %d", av_log_get_level());
     av_log_set_level(AV_LOG_TRACE);
     LOG_INFO(LOG_TAG, "av log level: %d", av_log_get_level());
@@ -123,6 +140,7 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     LOGD("out spec %d %d %d", m_out.sampleRate, m_out.numChannel, m_out.format);
     if (!AudioSpec2AudioResampleSpec(m_in, m_inSpec)) {
         LOG_ERROR(LOG_TAG, "AudioSpec2AudioResampleSpec input failed");
+        cleanup();
         return;
     }
     // 调用方的帧宽优先按「格式 × 每声道字节数」算（24-bit 的 3 与 swr 的 4 就在这里分开）；
@@ -135,6 +153,7 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     m_out.samples = m_inSpec.samples * m_out.sampleRate / m_inSpec.sampleRate;
     if (!AudioSpec2AudioResampleSpec(m_out, m_outSpec)) {
         LOG_ERROR(LOG_TAG, "AudioSpec2AudioResampleSpec output failed");
+        cleanup();
         return;
     }
     printAudioSpec(m_outSpec);
@@ -143,21 +162,31 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
                                   m_inSpec.sampleRate, 0, nullptr);
     if (!m_swrCtx) {
         LOG_WARNING(LOG_TAG, "swr_alloc_set_opts failed");
+        cleanup();
         return;
     }
     int ret = swr_init(m_swrCtx);
     if (ret < 0) {
         getAVErrText(ret, m_error, sizeof(m_error));
         LOG_ERROR(LOG_TAG, "swr_init failed: %s", m_error);
+        cleanup();
         return;
     }
     m_inData  = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_in.numChannel);
     m_outData = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_out.numChannel);
-    ret       = av_samples_alloc(m_inData, &m_inSpec.lineSize, m_in.numChannel, m_inSpec.samples,
-                                 m_inSpec.sampleFmt, m_isAlign);
+    if (!m_inData || !m_outData || m_in.numChannel <= 0 || m_out.numChannel <= 0) {
+        LOG_ERROR(LOG_TAG, "av_malloc channel pointer array failed");
+        cleanup();
+        return;
+    }
+    m_inData[0]  = nullptr;
+    m_outData[0] = nullptr;
+    ret = av_samples_alloc(m_inData, &m_inSpec.lineSize, m_in.numChannel, m_inSpec.samples,
+                           m_inSpec.sampleFmt, m_isAlign);
     if (ret <= 0) {
         getAVErrText(ret, m_error, sizeof(m_error));
         LOG_ERROR(LOG_TAG, "in av_samples_alloc failed: %s", m_error);
+        cleanup();
         return;
     }
     LOG_INFO(LOG_TAG, "ret: %d, m_inSpec.lineSize: %d", ret, m_inSpec.lineSize);
@@ -166,6 +195,7 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     if (ret <= 0) {
         getAVErrText(ret, m_error, sizeof(m_error));
         LOG_ERROR(LOG_TAG, "out av_samples_alloc failed: %s", m_error);
+        cleanup();
         return;
     }
     LOG_INFO(LOG_TAG, "ret: %d, m_outSpec.lineSize: %d", ret, m_outSpec.lineSize);
@@ -176,8 +206,8 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
 
 int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *outLen)
 {
-    if (inLen == 0 || outLen == nullptr || *outLen == 0) {
-        LOG_WARNING(LOG_TAG, "inLen or outLen is invalid");
+    if (in == nullptr || out == nullptr || outLen == nullptr || inLen == 0 || *outLen == 0) {
+        LOG_WARNING(LOG_TAG, "in/out/outLen is invalid");
         return -1;
     }
     if (!m_isInit) {

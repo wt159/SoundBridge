@@ -106,6 +106,40 @@ TEST_SUITE("AudioDevice Lifecycle")
         device.close();
         CHECK(!device.isOpen());
     }
+
+    TEST_CASE("repeated stop and close are idempotent and device can reopen")
+    {
+        AudioDevice device;
+        // 未 open 时 stop()/close() 走静默早退：不误报错误、不改变状态机。
+        CHECK(device.stop() == 0);
+        CHECK(device.close() == 0);
+        CHECK(!device.isOpen());
+        CHECK(device.start() == -1);
+
+        const int ret = device.open();
+        if (ret != 0) {
+            CHECK_MESSAGE(ret == -1, "open 的失败返回值应为 -1，实际 " << ret);
+            return;
+        }
+        CHECK(device.isOpen());
+        CHECK(device.start() == 0);
+        // 重复 stop 只暂停一次、不关闭设备；重复 close 幂等且不改已关闭状态。
+        CHECK(device.stop() == 0);
+        CHECK(device.stop() == 0);
+        CHECK(device.isOpen());
+        CHECK(device.close() == 0);
+        CHECK(device.close() == 0);
+        CHECK(!device.isOpen());
+        CHECK(device.start() == -1);
+
+        // 早退分支不得破坏状态：随后仍可重新 open()+start()。
+        REQUIRE(device.open() == 0);
+        CHECK(device.isOpen());
+        CHECK(device.start() == 0);
+        device.stop();
+        device.close();
+        CHECK(!device.isOpen());
+    }
 }
 
 TEST_SUITE("AudioDevice Write Operations")

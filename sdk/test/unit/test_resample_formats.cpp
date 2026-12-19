@@ -156,6 +156,35 @@ TEST_SUITE("AudioResample Error Handling")
         CHECK(result == sdk_utils::OK);
         CHECK(outLen > 0);
     }
+
+    TEST_CASE("failed init can be retried with valid spec")
+    {
+        AudioSpec badSpec  = makeInputSpec();
+        badSpec.numChannel = 0; // init 走到 swr 阶段失败，残留部分成员由重入前清理
+        AudioSpec outSpec  = makeOutputSpec();
+        AudioResample resample(badSpec, outSpec);
+        REQUIRE(resample.initCheck() != sdk_utils::OK);
+
+        AudioSpec goodSpec = makeInputSpec();
+        resample.init(goodSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        std::vector<uint8_t> inBuffer(2048, 0);
+        std::vector<uint8_t> outBuffer(8192, 0);
+        size_t outLen = outBuffer.size();
+        const int result
+            = resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen);
+        CHECK(result == sdk_utils::OK);
+        CHECK(outLen > 0);
+
+        // 已初始化后再 init 仍走 m_isInit 幂等早退：状态保持且可继续重采样。
+        resample.init(goodSpec, outSpec);
+        CHECK(resample.initCheck() == sdk_utils::OK);
+        outLen = outBuffer.size();
+        CHECK(resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen)
+              == sdk_utils::OK);
+        CHECK(outLen > 0);
+    }
 }
 
 TEST_SUITE("AudioResample Format Conversion")

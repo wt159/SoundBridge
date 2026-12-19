@@ -53,22 +53,45 @@ AudioDevice::Impl::Impl()
 {
     SDL_VERSION(&m_version);
     m_devSpecList.clear();
-    m_deviceNum = SDL_GetNumAudioDevices(0);
-    SDL_AudioSpec spec;
-    for (int i = 0; i < m_deviceNum; i++) {
-        std::string devName = SDL_GetAudioDeviceName(i, 0);
-        SDL_GetAudioDeviceSpec(i, 0, &spec);
-        m_devSpecList.emplace(std::make_pair(i, std::make_pair(devName, spec)));
-    }
     m_driverList.clear();
-    m_driverNum = SDL_GetNumAudioDrivers();
-    for (int i = 0; i < m_driverNum; i++) {
-        m_driverList.emplace(std::make_pair(i, SDL_GetAudioDriver(i)));
+    // SDL2 要求先 SDL_Init 再枚举设备；失败时保留空的枚举结果并记录错误
+    //（无音频后端的 headless 环境属可预期降级，不改变构造接口语义）。
+    if (SDL_Init(SDL_INIT_AUDIO) != 0) {
+        LOG_ERROR(LOG_TAG, "SDL_Init(SDL_INIT_AUDIO) failed: %s", SDL_GetError());
+    } else {
+        m_deviceNum = SDL_GetNumAudioDevices(0);
+        if (m_deviceNum < 0) {
+            LOG_ERROR(LOG_TAG, "SDL_GetNumAudioDevices failed: %s", SDL_GetError());
+            m_deviceNum = 0;
+        }
+        for (int i = 0; i < m_deviceNum; i++) {
+            const char *devName = SDL_GetAudioDeviceName(i, 0);
+            if (devName == nullptr) {
+                LOG_WARNING(LOG_TAG, "SDL_GetAudioDeviceName(%d) returned null", i);
+                continue;
+            }
+            SDL_AudioSpec spec;
+            if (SDL_GetAudioDeviceSpec(i, 0, &spec) != 0) {
+                LOG_WARNING(LOG_TAG, "SDL_GetAudioDeviceSpec(%d) failed: %s", i, SDL_GetError());
+                continue;
+            }
+            m_devSpecList.emplace(std::make_pair(i, std::make_pair(std::string(devName), spec)));
+        }
+        m_driverNum = SDL_GetNumAudioDrivers();
+        if (m_driverNum < 0) {
+            LOG_ERROR(LOG_TAG, "SDL_GetNumAudioDrivers failed: %s", SDL_GetError());
+            m_driverNum = 0;
+        }
+        for (int i = 0; i < m_driverNum; i++) {
+            const char *driver = SDL_GetAudioDriver(i);
+            if (driver == nullptr) {
+                continue;
+            }
+            m_driverList.emplace(std::make_pair(i, std::string(driver)));
+        }
     }
 
     printInfo();
-
-    SDL_Init(SDL_INIT_AUDIO);
 
     m_sdlSpec.freq     = m_defaultFreq;
     m_sdlSpec.format   = m_defaultFormat;
@@ -129,8 +152,7 @@ int AudioDevice::Impl::open()
 void AudioDevice::Impl::close()
 {
     if (!m_isOpen) {
-        LOG_ERROR(LOG_TAG, "Audio device is not open");
-        return;
+        return; // 未打开时幂等早退：清理路径无条件 close，不构成错误
     }
     if (m_deviceID != 0) {
         SDL_CloseAudioDevice(m_deviceID);
@@ -163,8 +185,7 @@ int AudioDevice::Impl::start()
 void AudioDevice::Impl::stop()
 {
     if (!m_isStart || !m_isOpen) {
-        LOG_ERROR(LOG_TAG, "Audio device is not start or not open");
-        return;
+        return; // 未启动/未打开时幂等早退，避免清理路径误报 ERROR
     }
     SDL_PauseAudioDevice(m_deviceID, 1);
     m_isStart = false;
