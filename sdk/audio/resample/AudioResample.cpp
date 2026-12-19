@@ -226,6 +226,24 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
 
     int outputSamples = av_rescale_rnd(swr_get_delay(m_swrCtx, m_inSpec.sampleRate) + inputSamples,
                                        m_outSpec.sampleRate, m_inSpec.sampleRate, AV_ROUND_UP);
+    if (outputSamples <= 0) {
+        LOG_WARNING(LOG_TAG, "invalid outputSamples: %d", outputSamples);
+        return -4;
+    }
+    // 输出容量契约：用 AV_ROUND_UP 的上界在 swr_convert 之前校验，容量不足时不写 out、
+    // 不消费输入（swr 状态不变），把所需字节数回填 *outLen 并返回 -4 供调用方扩容重试。
+    const int maxOutSize = av_samples_get_buffer_size(nullptr, m_outSpec.channelNum, outputSamples,
+                                                      m_outSpec.sampleFmt, m_isAlign);
+    if (maxOutSize <= 0) {
+        LOG_WARNING(LOG_TAG, "av_samples_get_buffer_size(max) failed: %d", maxOutSize);
+        return -4;
+    }
+    if (static_cast<size_t>(maxOutSize) > *outLen) {
+        LOG_WARNING(LOG_TAG, "output buffer too small: need %d, capacity %zu", maxOutSize,
+                    *outLen);
+        *outLen = static_cast<size_t>(maxOutSize);
+        return -4;
+    }
     if (!ensureOutputCapacity(outputSamples)) {
         LOG_WARNING(LOG_TAG, "ensureOutputCapacity failed, inputSamples: %d, outputSamples: %d",
                     inputSamples, outputSamples);
@@ -252,6 +270,11 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
                                              m_isAlign);
     if (outSize <= 0) {
         LOG_FATAL(LOG_TAG, "av_samples_get_buffer_size failed, outSize: %d", outSize);
+        return -4;
+    }
+    if (static_cast<size_t>(outSize) > *outLen) {
+        // 上界检查已保证不越界；保留防御性检查，绝不写超出容量的 out。
+        LOG_ERROR(LOG_TAG, "outSize %d exceeds capacity %zu", outSize, *outLen);
         return -4;
     }
     memcpy(out, m_outData[0], outSize);

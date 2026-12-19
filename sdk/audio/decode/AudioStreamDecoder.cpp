@@ -948,7 +948,14 @@ void AudioStreamDecoder::onAudioDecodeCallback(AudioDecodeSpec &out)
         }
     }
 
-    writeDecodedBytes(m_interleaveBuf.data(), frameBytes);
+    if (!writeDecodedBytes(m_interleaveBuf.data(), frameBytes)) {
+        if (!m_stopRequest.load() && m_seekRequestMs.load() < 0) {
+            // 非取消导致的失败（重采样失败已在 writeDecodedBytes 内置错）：置中止位让
+            // 解码器读回调尽快退出，ERROR 态保留，不再静默拉到曲尾。
+            m_abortDecode.store(true);
+        }
+        return;
+    }
 
     // 跳帧之后又解出了数据 → 这一次是「坏帧」而不是「截断」（规格 4.1）。
     if (m_pendingFrameSkip) {
@@ -1003,7 +1010,18 @@ bool AudioStreamDecoder::writeDecodedBytes(const char *pcm, size_t pcmSize)
         size_t resampleLen = estimate;
         int ret
             = resamplePtr->resample((void *)writePtr, writeLen, m_resampleBuf.data(), &resampleLen);
+        if (ret < 0 && resampleLen > estimate) {
+            // 容量不足：resample 在写 out 前以回填所需容量返回负值，按需扩容重试一次。
+            const size_t grown = resampleLen;
+            m_resampleBuf.resize(grown);
+            size_t retryLen = grown;
+            ret = resamplePtr->resample((void *)writePtr, writeLen, m_resampleBuf.data(),
+                                        &retryLen);
+            resampleLen = retryLen;
+        }
         if (ret < 0) {
+            LOG_ERROR(LOG_TAG, "resample failed: %d", ret);
+            setError(sdk::ErrorCode::DataCorrupted, "resample failed");
             return false;
         }
         outData = m_resampleBuf.data();

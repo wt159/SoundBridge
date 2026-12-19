@@ -7,6 +7,7 @@
 #include <ExtractorHelper.hpp>
 #include <FileSource.h>
 #include <Utf8Path.h>
+#include <extractor/mp3/ID3.h>
 // Utf8Path.h 在 Windows 上会带上 <windows.h>，那里把 ERROR 定义成 0，
 // 会撞上本文件后面的 StreamDecoderState::ERROR，就地撤掉这个宏。
 #ifdef ERROR
@@ -334,6 +335,19 @@ TEST_SUITE("FileSource")
 
         FileSource source(path.c_str());
         REQUIRE(source.initCheck() == sdk_utils::NO_INIT);
+    }
+}
+
+TEST_SUITE("ID3 MemorySource")
+{
+    TEST_CASE("MemorySource bounds reject null and empty input safely")
+    {
+        ID3 empty(static_cast<const uint8_t *>(nullptr), 0);
+        CHECK_FALSE(empty.isValid());
+
+        const uint8_t tiny[1] = { 0 };
+        ID3 tinyTag(tiny, sizeof(tiny));
+        CHECK_FALSE(tinyTag.isValid());
     }
 }
 

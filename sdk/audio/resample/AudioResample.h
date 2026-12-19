@@ -16,9 +16,10 @@ public:
      *
      * @param in    input audio data
      * @param inLen input audio data length
-     * @param out   output audio data
-     * @param outLen [in]  output buffer size, [out] actual output data length (may be larger than
-     * calculated)
+     * @param out    output audio data
+     * @param outLen [in]  output buffer capacity in bytes; [out] actual output data length in bytes.
+     *               When the capacity is insufficient the call returns a negative value without
+     *               writing `out` and writes the required capacity into `*outLen`.
      * @return int 0: success, other: failed
      * @version 0.1
      * @author wtp (wtp0727@gmail.com)

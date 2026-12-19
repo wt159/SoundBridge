@@ -157,6 +157,41 @@ TEST_SUITE("AudioResample Error Handling")
         CHECK(outLen > 0);
     }
 
+    TEST_CASE("resample rejects null input or output buffer with valid lengths")
+    {
+        AudioSpec inSpec  = makeInputSpec();
+        AudioSpec outSpec = makeOutputSpec();
+        AudioResample resample(inSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        std::vector<uint8_t> inBuffer(2048, 0);
+        std::vector<uint8_t> outBuffer(4096, 0);
+        size_t outLen = outBuffer.size();
+        CHECK(resample.resample(nullptr, inBuffer.size(), outBuffer.data(), &outLen) < 0);
+        outLen = outBuffer.size();
+        CHECK(resample.resample(inBuffer.data(), inBuffer.size(), nullptr, &outLen) < 0);
+    }
+
+    TEST_CASE("resample rejects insufficient output capacity without writing output")
+    {
+        AudioSpec inSpec  = makeInputSpec();
+        AudioSpec outSpec = makeOutputSpec();
+        AudioResample resample(inSpec, outSpec);
+        REQUIRE(resample.initCheck() == sdk_utils::OK);
+
+        std::vector<uint8_t> inBuffer(2048, 0); // 512 帧 S16 立体声
+        std::vector<uint8_t> outBuffer(8, 0xA5);
+        size_t outLen = 1;
+
+        const int result
+            = resample.resample(inBuffer.data(), inBuffer.size(), outBuffer.data(), &outLen);
+        CHECK(result < 0);
+        CHECK(outLen > 1); // 回填所需容量
+        for (size_t i = 0; i < outBuffer.size(); ++i) {
+            CHECK(outBuffer[i] == 0xA5);
+        }
+    }
+
     TEST_CASE("failed init can be retried with valid spec")
     {
         AudioSpec badSpec  = makeInputSpec();

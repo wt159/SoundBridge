@@ -569,6 +569,58 @@ TEST_SUITE("ExtractorIsolated")
         CHECK(extractor == nullptr); // 工厂在 init 失败时释放对象并返回空
     }
 
+    TEST_CASE("AIFF COMM rejects zero sample rate, sub-byte sample size and short chunk")
+    {
+        synthetic_aiff::AiffLayout layout;
+        layout.sampleRate = 16000;
+        layout.channels   = 1;
+        layout.seconds    = 1;
+        const std::vector<char> good = synthetic_aiff::makeAiffBytes(layout);
+        REQUIRE(good.size() > 40);
+
+        // COMM 位于 offset 12：头 8 字节（12..19），payload 自 20 起：
+        // channels@20, frames@22, sampleSize@26, sampleRate(80-bit)@28..37。
+        {
+            std::vector<char> bytes = good;
+            for (size_t i = 0; i < 10; ++i) {
+                bytes[28 + i] = 0; // sampleRate = 0（原实现 durationMs 除零）
+            }
+            TempMediaDir temp("aifBadRate");
+            const std::string path = temp.write("badrate.aif", bytes);
+            REQUIRE_FALSE(path.empty());
+            std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+            REQUIRE(source->initCheck() == sdk_utils::OK);
+            std::unique_ptr<ExtractorHelper> extractor(
+                ExtractorFactory::createExtractor(source.get(), ".aif", true));
+            CHECK(extractor == nullptr);
+        }
+        {
+            std::vector<char> bytes = good;
+            bytes[26]              = 0; // sampleSize = 4（bytesPerSample 0 死循环）
+            bytes[27]              = 4;
+            TempMediaDir temp("aifBadBits");
+            const std::string path = temp.write("badbits.aif", bytes);
+            REQUIRE_FALSE(path.empty());
+            std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+            REQUIRE(source->initCheck() == sdk_utils::OK);
+            std::unique_ptr<ExtractorHelper> extractor(
+                ExtractorFactory::createExtractor(source.get(), ".aif", true));
+            CHECK(extractor == nullptr);
+        }
+        {
+            std::vector<char> bytes = good;
+            bytes[16] = bytes[17] = bytes[18] = bytes[19] = 0; // COMM chunkSize = 0（偏移下溢）
+            TempMediaDir temp("aifShortComm");
+            const std::string path = temp.write("shortcomm.aif", bytes);
+            REQUIRE_FALSE(path.empty());
+            std::shared_ptr<FileSource> source(new FileSource(path.c_str()));
+            REQUIRE(source->initCheck() == sdk_utils::OK);
+            std::unique_ptr<ExtractorHelper> extractor(
+                ExtractorFactory::createExtractor(source.get(), ".aif", true));
+            CHECK(extractor == nullptr);
+        }
+    }
+
     /* #519 / #523：`.wsig` 明确不扩支持——ffmpeg 4.4.4 无 `wsig` demuxer（探针报 `Invalid data`）。
        两份判据分开锁：
          1. 查询口 `isSupportedExtension` 说不支持（大小写两种写法，走同一归一化口径）；
