@@ -569,6 +569,8 @@ TEST_SUITE("ExtractorIsolated")
         CHECK(extractor == nullptr); // 工厂在 init 失败时释放对象并返回空
     }
 
+    // 能红变异：删掉 COMM 分支的 sampleRate == 0 / 位深白名单 / chunkSize >= 18 任一校验
+    // → 对应非法素材不再返回 nullptr（零采样率还会在 durationMs 除法触发除零），本条红。
     TEST_CASE("AIFF COMM rejects zero sample rate, sub-byte sample size and short chunk")
     {
         synthetic_aiff::AiffLayout layout;

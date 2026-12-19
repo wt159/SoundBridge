@@ -157,6 +157,7 @@ TEST_SUITE("AudioResample Error Handling")
         CHECK(outLen > 0);
     }
 
+    // 能红变异：删掉 resample 入口的 in == nullptr || out == nullptr 校验 → 空指针传入崩溃，断言红。
     TEST_CASE("resample rejects null input or output buffer with valid lengths")
     {
         AudioSpec inSpec  = makeInputSpec();
@@ -172,6 +173,7 @@ TEST_SUITE("AudioResample Error Handling")
         CHECK(resample.resample(inBuffer.data(), inBuffer.size(), nullptr, &outLen) < 0);
     }
 
+    // 能红变异：删掉 swr_convert 前的容量上界校验 → 忽略 *outLen=1 仍返回 0/越界写，result < 0 与哨兵断言红。
     TEST_CASE("resample rejects insufficient output capacity without writing output")
     {
         AudioSpec inSpec  = makeInputSpec();
@@ -192,7 +194,9 @@ TEST_SUITE("AudioResample Error Handling")
         }
     }
 
-    TEST_CASE("failed init can be retried with valid spec")
+    // weak: 旧实现重试同样成功，差异仅为失败路径资源泄漏（需 LSan/ASan 才能观测）；
+    // 断言保留作为 #644 D2「失败后可重入」的契约判据。
+    TEST_CASE("failed init can be retried with valid spec") // weak:
     {
         AudioSpec badSpec  = makeInputSpec();
         badSpec.numChannel = 0; // init 走到 swr 阶段失败，残留部分成员由重入前清理

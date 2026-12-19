@@ -949,11 +949,6 @@ void AudioStreamDecoder::onAudioDecodeCallback(AudioDecodeSpec &out)
     }
 
     if (!writeDecodedBytes(m_interleaveBuf.data(), frameBytes)) {
-        if (!m_stopRequest.load() && m_seekRequestMs.load() < 0) {
-            // 非取消导致的失败（重采样失败已在 writeDecodedBytes 内置错）：置中止位让
-            // 解码器读回调尽快退出，ERROR 态保留，不再静默拉到曲尾。
-            m_abortDecode.store(true);
-        }
         return;
     }
 

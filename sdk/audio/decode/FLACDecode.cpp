@@ -54,7 +54,7 @@ FLACDecode::~FLACDecode()
 
 int FLACDecode::decode(const char *data, ssize_t size)
 {
-    if (!m_initOk || data == nullptr || size <= 0) {
+    if (!m_initOk || data == nullptr || size < 0) {
         return -1;
     }
     m_inBuf     = std::make_shared<AudioBuffer>(size);

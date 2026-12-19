@@ -172,15 +172,23 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
         cleanup();
         return;
     }
+    if (m_in.numChannel <= 0 || m_out.numChannel <= 0) {
+        LOG_ERROR(LOG_TAG, "invalid channel count: in=%d out=%d", m_in.numChannel,
+                  m_out.numChannel);
+        cleanup();
+        return;
+    }
     m_inData  = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_in.numChannel);
     m_outData = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_out.numChannel);
-    if (!m_inData || !m_outData || m_in.numChannel <= 0 || m_out.numChannel <= 0) {
+    // 两块数组元素未初始化：先分别置首元素空指针，再判空。
+    // 否则一块成功、另一块失败时 cleanup() 会对未初始化的 m_xxxData[0] 执行 av_freep。
+    if (m_inData) m_inData[0] = nullptr;
+    if (m_outData) m_outData[0] = nullptr;
+    if (!m_inData || !m_outData) {
         LOG_ERROR(LOG_TAG, "av_malloc channel pointer array failed");
         cleanup();
         return;
     }
-    m_inData[0]  = nullptr;
-    m_outData[0] = nullptr;
     ret = av_samples_alloc(m_inData, &m_inSpec.lineSize, m_in.numChannel, m_inSpec.samples,
                            m_inSpec.sampleFmt, m_isAlign);
     if (ret <= 0) {

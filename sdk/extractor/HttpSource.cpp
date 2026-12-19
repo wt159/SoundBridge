@@ -337,17 +337,26 @@ struct Response {
     Response() : status(0) { }
 };
 
-std::string headerValue(const std::vector<std::string> &headers, const std::string &name)
+bool findHeader(const std::vector<std::string> &headers, const std::string &name,
+                std::string &value)
 {
     const std::string lowerName = lowerCopy(name);
     for (size_t i = 0; i < headers.size(); ++i) {
         const size_t colon = headers[i].find(':');
         if (colon == std::string::npos) continue;
         if (lowerCopy(trim(headers[i].substr(0, colon))) == lowerName) {
-            return trim(headers[i].substr(colon + 1));
+            value = trim(headers[i].substr(colon + 1));
+            return true;
         }
     }
-    return std::string();
+    return false;
+}
+
+std::string headerValue(const std::vector<std::string> &headers, const std::string &name)
+{
+    std::string value;
+    findHeader(headers, name, value);
+    return value;
 }
 
 bool hasIcyHeader(const std::vector<std::string> &headers)
@@ -464,8 +473,8 @@ bool doRequest(const std::string &host, const std::string &port,
     parseHead(raw.substr(0, headerEnd), out);
 
     off64_t contentLength = -1;
-    const std::string cl = headerValue(out.headers, "Content-Length");
-    if (!cl.empty()) {
+    std::string cl;
+    if (findHeader(out.headers, "Content-Length", cl)) {
         off64_t clParsed = 0;
         if (!parseInt64(cl, clParsed)) {
             closeSocket(sock);

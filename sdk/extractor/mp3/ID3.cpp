@@ -29,8 +29,8 @@ struct MemorySource : public DataSourceBase, public NonCopyable {
     virtual ssize_t readAt(off64_t offset, void *data, size_t size)
     {
         if (data == nullptr || offset < 0 || size == 0) return 0;
+        if (offset >= static_cast<off64_t>(mSize)) return 0;
         const size_t pos = static_cast<size_t>(offset);
-        if (pos >= mSize) return 0;
 
         const size_t available = mSize - pos;
         const size_t copy      = (available > size) ? size : available;

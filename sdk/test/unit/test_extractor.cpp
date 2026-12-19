@@ -1,4 +1,5 @@
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/TestProcess.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
@@ -297,9 +298,13 @@ TEST_SUITE("FileSource")
 #endif
     }
 
+    // 能红变异：把 POSIX 分支改回 if (!m_file.good()) return FAILED_TRANSACTION
+    // → Linux 上截断短读返回负错误码（而非 4），REQUIRE(tail == 4) 红。
     TEST_CASE("Truncated file returns short read for tail and then zero")
     {
-        const std::string path = createUnitFilePath("file_source_truncated_tail.bin");
+        const std::string name = "file_source_truncated_tail_"
+            + std::to_string(sb_test::processId()) + ".bin";
+        const std::string path = createUnitFilePath(name);
         {
             std::ofstream output(path.c_str(), std::ios::binary | std::ios::trunc);
             REQUIRE(output.good());
@@ -340,6 +345,8 @@ TEST_SUITE("FileSource")
 
 TEST_SUITE("ID3 MemorySource")
 {
+    // 能红变异：把 MemorySource::readAt 改回旧式 available = mSize - offset 后直接
+    // memcpy(data, mData + offset, copy) → 空/极短输入越界崩溃或 isValid 为真，CHECK_FALSE 红。
     TEST_CASE("MemorySource bounds reject null and empty input safely")
     {
         ID3 empty(static_cast<const uint8_t *>(nullptr), 0);

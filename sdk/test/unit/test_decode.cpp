@@ -715,6 +715,8 @@ TEST_SUITE("FLACDecode")
         REQUIRE(result < 0);
     }
 
+    // 能红变异：删掉 initFromDataSource 的 src == nullptr || audioOffset < 0 || dataSize < audioOffset
+    // 校验 → 非法参数返回 true，CHECK_FALSE 断言红。
     TEST_CASE("initFromDataSource rejects null source and invalid ranges")
     {
         RealMediaFixture fixture;

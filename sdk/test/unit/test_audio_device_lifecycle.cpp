@@ -107,7 +107,9 @@ TEST_SUITE("AudioDevice Lifecycle")
         CHECK(!device.isOpen());
     }
 
-    TEST_CASE("repeated stop and close are idempotent and device can reopen")
+    // weak: 旧实现同样保留 isOpen()/start() 语义（差异仅在误报 ERROR 日志）；
+    // 只能断早退分支不破坏状态机与随后可重开，日志面人工核对（#644 D3）。
+    TEST_CASE("repeated stop and close are idempotent and device can reopen") // weak:
     {
         AudioDevice device;
         // 未 open 时 stop()/close() 走静默早退：不误报错误、不改变状态机。
