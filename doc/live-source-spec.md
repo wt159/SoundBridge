@@ -450,3 +450,12 @@
 1. **mock 形态**：扩展现有 `MockHttpServer`（`sdk/test/mocks/HttpMocks.hpp`，规格 §10.1 所称 `MockHlsServer` 即扩展后的 `MockHttpServer`）新增运行期原子开关 `setLiveWindowFrozen(bool)`；冻结时清单重载始终回最后已下发的同一窗口（`#EXT-X-MEDIA-SEQUENCE` 不推进、无 `ENDLIST`），segment 端点仍按序号回独立 wav；`m_liveSeq` 照常按取回递增，playlist 404 / hang 注入窗口的序号语义不变。
 2. **判据**：`sdk/test/unit/test_live_source.cpp` 的 `LiveSourceReconnect` 套件新增 1 例 `frozen playlist window stalls without reconnect and stop returns`（编进 `UnitTests` → `sdk_unit_tests`，**不新增 ctest 目标、不改 `TIMEOUT`**）：起播到位后冻结窗口，连续两轮（每轮 4 次重载）稳定窗内断言 hls 仍持续重载冻结窗口（`requestCountFor("/live")` 增量 ≥ 8）、零新段（`segmentRequestCount()` 稳定且不超过冻结前 +2）、position 停滞、零重连、零错误 / 状态变化、duration 恒 0；末尾 `stop()` 以 5 s `future` 守卫证明取消有限时间返回并落 `IDLE`。墙钟只作防挂死守卫，不作数值断言。
 3. **hls 冻结窗口的界（源码推断）**：FFmpeg 4.4.4 hls 受 `max_reload=1000` 与 `m3u8_hold_counters=1000` 双上限约束，按现行 mock 的 `TARGETDURATION:1` / `EXTINF:0.5` 重载间隔 0.5 s，约 500 s 才返回 `AVERROR_EOF`；冻结窗口下不是无界死循环而是有界长重载，用例只在守卫窗内断言「停滞不终局 + 取消返回」，不依赖该终局。可红变异：去掉 `setLiveWindowFrozen(true)`（或 mock 冻结分支改回恒推进）→ 稳定窗内段计数与 position 继续增长，断言红。
+
+
+## 时点注记（2026-12-19，超长清单尾部 ENDLIST 误判面闭环）
+
+§9.3 显式登记的「超长清单尾部 `ENDLIST` 嗅探不到 → VOD 误判为 LIVE」已知代价已闭环；本规格既有行一字不动，仅补记实现口径：
+
+1. **嗅探改为有界全清单流式扫描**：`UrlSource::fetchHead()` 仍只保留前 512 KiB 头部（起始判定 + master playlist 首个 variant URI 解析），其余字节按 4 KiB 读块流式扫描特征词（`#EXT-X-ENDLIST` / `#EXT-X-PLAYLIST-TYPE:VOD` / `#EXTINF` / `#EXT-X-STREAM-INF`，跨块重叠匹配、不驻留内存），直到 EOF 或 4 MiB 扫描上限；不无界读取（#143 契约 §2）。仅清单类（`#EXTM3U` / `<?xml` 起始）延长扫描；ICY / 音频等非清单流仍在 512 KiB 头部上限处停止，避免构造期嗅探卡在无限字节流上。
+2. **判据不变**：VOD 特征集与 LIVE 正面特征集逐项不变，只是特征词命中范围从 512 KiB 前缀扩大到整份清单（≤ 4 MiB 时精确）。超过 4 MiB 仍未 EOF 的清单沿用既有正面特征集口径（有分片 / variant 行则按 LIVE 放行，不新设拒绝出口）。
+3. **判据用例**：`sdk/test/unit/test_http_source.cpp` 新增 `long VOD playlist with ENDLIST beyond the head cap is still VOD`（总长 > 512 KiB、无 `PLAYLIST-TYPE:VOD`、仅尾部 `ENDLIST` 的清单，断言 `headHasVodFeatures()==true`、`headLooksLikeLivePlaylist()==false`）；编入 `UnitTests`，不新增 ctest 目标、不改 `TIMEOUT`。
