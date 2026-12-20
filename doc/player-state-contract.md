@@ -328,6 +328,8 @@ std::string trackLyrics(int index) const;   // 列表第 index 条的内嵌文�
 
 **ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**；`sdk/version.cpp` 的公开成员签名断言新增 `trackLyrics`（`PlayerStringIntConst`），断言条数 28 → 29。
 
+> **注（2026-12-20，执行票 [#660](https://github.com/wt159/SoundBridge/issues/660)，内嵌文本歌词 P2）**：上表「空串边界」里的「P1 五格式」按 P2 扩为 P1 五格式 + ogg / mkv / mka / opus / aiff / aif / wav 的读出（键表、回退、忽略规则与拒绝口径见 `doc/app-ui-spec.md` §8.12 P2 注记）；共享 `MKVExtractor` 的 `.w64` / `.au` / `.nsp` / `.amr` 与网络源仍为空串。P2 不新增查询、不加字段、不改发布点（仍在 `onPlaylistChanged` 与 `m_trackNames` 同批刷新 `m_lyrics`）；签名、`SOUNDBRIDGE_ABI_VERSION`（2）与其余边界一字不变。
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。

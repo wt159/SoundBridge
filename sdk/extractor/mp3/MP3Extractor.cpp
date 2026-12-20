@@ -272,9 +272,8 @@ static void parseItunesGaplessInfo(DataSourceBase *source)
 }
 
 // 内嵌文本歌词（#656 / #657 / 执行票 #659）：只读 ID3v2.3/2.4 `USLT`（不读 v2.2 `ULT`、
-// 不碰 `SYLT`/`SLT`/`TXXX`）。空 content descriptor 的帧全部优先于非空描述帧，各档内按帧序；
-// 逐候选：被拒或空白继续下一条，首条归一化后非空白者胜出。与既有 `Iterator` 行为一致：
-// 压缩/加密/分组帧取不到干净 payload，视作该候选不存在。
+// 不碰 `SYLT`/`SLT`/`TXXX`）。选帧与拒绝日志口径见 `LyricsTag.hpp` 的 `collectUslt`
+// （与 aiff / wav 的 ID3 chunk 共用同一份实现）；这里只负责读源与日志。
 static void parseEmbeddedLyrics(DataSourceBase *source, std::string &lyricsOut)
 {
     lyricsOut.clear();
@@ -286,26 +285,7 @@ static void parseEmbeddedLyrics(DataSourceBase *source, std::string &lyricsOut)
         return;
     }
     lyrics_tag::Collector collector;
-    for (int pass = 0; pass < 2 && !collector.hasText(); ++pass) {
-        const bool wantEmptyDescriptor = (pass == 0);
-        ID3::Iterator it(id3, "USLT");
-        while (!it.done() && !collector.hasText()) {
-            size_t len         = 0;
-            const uint8_t *raw = it.getData(&len);
-            if (raw != nullptr) {
-                const lyrics_tag::Candidate candidate = lyrics_tag::decodeUslt(raw, len);
-                // 结构畸形（描述符都无法定位）归入非空描述档，仍参与拒绝记录。
-                const bool descriptorEmpty = candidate.normalized.reason
-                        == lyrics_tag::Reason::Malformed
-                    ? false
-                    : candidate.emptyDescriptor;
-                if (descriptorEmpty == wantEmptyDescriptor) {
-                    collector.consider(candidate);
-                }
-            }
-            it.next();
-        }
-    }
+    lyrics_tag::collectUslt(id3, collector);
     lyricsOut = collector.text();
     if (lyricsOut.empty() && collector.rejected()) {
         LOGW("lyrics rejected path=%s reason=%s bytes=%zu", lyrics_tag::sourcePath(source).c_str(),
