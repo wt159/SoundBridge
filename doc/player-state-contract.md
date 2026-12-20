@@ -305,6 +305,29 @@ void setPlaylistOrder(const std::vector<int> &order); // 必须是「现有下�
 
 **不做**：不加 `moveTrack` 的返回值（§4 首行的 `bool` 论证同源）、不加批量移动、不加 `sortTracks(SortKey, bool)`（姓名比较规则是呈现层的事，不下沉 SDK）、不加「回到扫描序」命令（扫描序在会话内已不存在，留副本即双序）。
 
+### 4.6 按条内嵌歌词查询（2026-12-20，地图 [#652](https://github.com/wt159/SoundBridge/issues/652) / 裁决 [#655](https://github.com/wt159/SoundBridge/issues/655) / [#656](https://github.com/wt159/SoundBridge/issues/656) / [#657](https://github.com/wt159/SoundBridge/issues/657) / [#658](https://github.com/wt159/SoundBridge/issues/658) / 执行票 [#659](https://github.com/wt159/SoundBridge/issues/659)）
+
+本节新增**一条查询**（`sdk/include/soundbridge/player.h`），属只读成员，不入队、不触发回调：
+
+```cpp
+std::string trackLyrics(int index) const;   // 列表第 index 条的内嵌文本歌词原文
+```
+
+| 维度 | 裁定 |
+|---|---|
+| 签名与 ABI | **非虚** `const` 成员，与 `trackName` / `trackDuration` / `trackDirectory` 同型；`SOUNDBRIDGE_ABI_VERSION` **保持 2**（`Player` 仍无虚成员、析构非虚、仅 `std::unique_ptr<Impl>` 一个数据成员）；`TrackInfo` / `PlayerCallbacks` **一字未动**，`PlayerCommandPort`（22）与 `AppUiPorts`（四字段）不动 |
+| 返回值 | **原文**：探测期（`MusicPlayList::probeMusicFile` 构造提取器时）从容器文本歌词标签解析、经 `LyricsTag` 统一归一后的合法 UTF-8——无前导 BOM、无 NUL、≤ 64 KiB、≤ 2048 行，内部非法 UTF-8 已按最大子部替换为 `U+FFFD`；**不解析 LRC**（时间标签与行切分归 app）、不转义、不 trim。SDK 不合并任何来源：容器内选帧（如 `LYRICS` 先于 `UNSYNCEDLYRICS`）归探测期，`.lrc` 文件与内嵌歌词的取舍归调用方（见 `doc/app-ui-spec.md` §8.12 注记） |
+| 空串边界 | index 越界（`< 0` 或 `>= trackCount()`）、未知下标、无该标签、标签仅 ASCII 空白、标签被拒（`malformed` / `encoding` / `oversize`）、该格式不在 P1 五格式内（或落在 ASF 手写回退路径）⇒ **空串**；不抛异常、不发回调。被拒时 SDK 在探测期对每文件至多发一条 `WARN`（带 path / reason / bytes，不打印歌词正文），不影响探测与入列 |
+| 发布点快照 | 与 `trackName` / `trackDuration` / `trackDirectory` **同一批**：`PlayerCallbacksAdapter` 在 `onPlaylistChanged` 回调锁内与 `m_trackNames` / `m_durations` / `m_directories` 同批更新 `m_lyrics`，列表扫描 / 重扫 / 增删 / 重排 / 整序 / 清空的发布时刻即更新；查询只读该快照 |
+| 禁止按 index 活读 | 实现**不得**按 index 回读 `m_musicListProperties` 等内部条目：探测结束即释放数据源租约（`streaming-playback-spec.md` §4.5）、条目元数据可能在播放期被替换，活读会与刚发布的列表不一致 |
+| 可从回调内调用 | 纯读取，只取适配器锁与成员映射：不入队、不碰 `WorkQueue`、不等播放线程，**可从任意回调（含 `onPlaylistChanged`）内直接调用**，与既有 getter 同一口径（§5：回调滞后时以最新查询为准） |
+| 旧下标失效 | 列表任何变化（扫描结果替换、删除、`moveTrack` / `setPlaylistOrder` 重排、清空）后旧下标立即指向新位置的条目；调用方须在 `onPlaylistChanged` 后重取。空列表（`index == -1`）调用返回空串 |
+| 不做 | 不加「是否有歌词」布尔查询（空串即无）、不加按来源区分的返回值（来源标记不属 SDK，见 §5 与 `app/playerport.h`）、不加 LRC 解析 / 时间轴查询、不加按 index 触发的懒解析（解析在探测期一次完成）、不新增回调与错误码 |
+
+**为什么不新开 ADR**：与 §4.3 的 `trackDirectory` 同型——非虚只读成员 + 发布点快照 + 零新取舍面（「读原文还是解析后」「谁选来源」已在 #655–#658 裁决并登记于 `doc/app-ui-spec.md` §8.12 与 §10），不满足 ADR 三条件。
+
+**ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**；`sdk/version.cpp` 的公开成员签名断言新增 `trackLyrics`（`PlayerStringIntConst`），断言条数 28 → 29。
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。

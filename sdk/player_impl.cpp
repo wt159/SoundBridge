@@ -84,12 +84,15 @@ public:
             m_trackNames.clear();
             m_durations.clear();
             m_directories.clear();
+            m_lyrics.clear();
             for (const auto &item : list) {
                 m_trackNames[item.index] = item.name;
                 /* 与 m_trackNames 同批写入：快照只在发布点更新，之后只读（契约 §4.3）。 */
                 m_durations[item.index]  = item.durationMs;
                 /* 目录快照同批（契约 §4.4）。 */
                 m_directories[item.index] = item.directory;
+                /* 内嵌歌词快照同批（契约 §4.6）：空串 = 无歌词 / 空白 / 被拒。 */
+                m_lyrics[item.index]      = item.lyrics;
             }
             auto iter          = m_trackNames.find(m_currentIndex);
             m_currentTrackName = (iter != m_trackNames.end()) ? iter->second : std::string();
@@ -141,12 +144,22 @@ public:
         return (iter != m_directories.end()) ? iter->second : std::string();
     }
 
+    /* 契约 §4.6：只读发布点快照，不入队、不碰队列线程 ⇒ 可从回调内调用。
+       越界 / 未知 / 无标签 / 空白 / 被拒一律空串。 */
+    std::string trackLyrics(int index) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto iter = m_lyrics.find(index);
+        return (iter != m_lyrics.end()) ? iter->second : std::string();
+    }
+
 private:
     PlayerCallbacks *m_callbacks;
     mutable std::mutex m_mutex;
     std::map<int, std::string> m_trackNames;
     std::map<int, uint64_t> m_durations;
     std::map<int, std::string> m_directories;
+    std::map<int, std::string> m_lyrics;
     std::string m_currentTrackName;
     uint64_t m_duration = 0;
     uint64_t m_position = 0;
@@ -218,6 +231,8 @@ public:
     uint64_t trackDuration(int index) const { return m_adapter.trackDuration(index); }
 
     std::string trackDirectory(int index) const { return m_adapter.trackDirectory(index); }
+
+    std::string trackLyrics(int index) const { return m_adapter.trackLyrics(index); }
 
     std::string currentTrackName() const { return m_adapter.currentTrackName(); }
 
@@ -377,6 +392,11 @@ uint64_t Player::trackDuration(int index) const
 std::string Player::trackDirectory(int index) const
 {
     return m_impl->trackDirectory(index);
+}
+
+std::string Player::trackLyrics(int index) const
+{
+    return m_impl->trackLyrics(index);
 }
 
 std::string Player::currentTrackName() const

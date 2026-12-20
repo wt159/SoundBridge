@@ -1,6 +1,7 @@
 #include "APEExtractor.h"
 #include "ByteUtils.h"
 #include "ErrorUtils.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <climits>
 #include <cstring>
@@ -209,6 +210,10 @@ status_t APEExtractor::initWithFFmpegDemux()
         memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
     }
 
+    // 内嵌歌词（#656 / #657 / 执行票 #659）：demux 关闭前从字典取原始值，交共享归一。
+    lyrics_tag::Collector lyricsCollector;
+    scanner.collectLyrics(lyricsCollector);
+
     // 只读扫描：逐包走完整份文件，只为按**包时间轴**累加标称时长，逐包丢掉负载。
     // 时长归属（#15 / #39）：逐包 duration 累加优先，容器声明只兜底。
     // 实测（ffmpeg 4.4.4）：ape 解复用器给的 pkt->duration **恒为 0**，拿不到独立于
@@ -252,6 +257,12 @@ status_t APEExtractor::initWithFFmpegDemux()
 
     LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
          m_audioPacketCount);
+    m_lyrics = lyricsCollector.text();
+    if (m_lyrics.empty() && lyricsCollector.rejected()) {
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu", lyrics_tag::sourcePath(m_dataSource).c_str(),
+             lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+             lyricsCollector.rejectBytes());
+    }
     normalizeAudioSpec(m_audioSpec);
     return OK;
 }

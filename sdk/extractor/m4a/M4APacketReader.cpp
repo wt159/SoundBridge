@@ -1,4 +1,5 @@
 #include "M4APacketReader.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include "AbortInterrupt.hpp"
 #include <chrono>
@@ -233,6 +234,19 @@ bool M4APacketReader::streamInfo(M4AStreamInfo &info) const
         info.extradata.assign(par->extradata, par->extradata + par->extradata_size);
     }
     return true;
+}
+
+void M4APacketReader::collectLyrics(lyrics_tag::Collector &collector) const
+{
+    if (m_fmt == nullptr || m_fmt->metadata == nullptr) {
+        return;
+    }
+    // FFmpeg mov demuxer 把 `ilst` 的 `©lyr` 落到字典键 `lyrics`（重复覆盖）；av_dict_get 默认
+    // 大小写不敏感。只取基础键，不按语言后缀挑选（#656 §4）。
+    const AVDictionaryEntry *entry = av_dict_get(m_fmt->metadata, "lyrics", nullptr, 0);
+    if (entry != nullptr && entry->value != nullptr) {
+        lyrics_tag::considerUtf8Value(collector, entry->value, std::strlen(entry->value));
+    }
 }
 
 bool M4APacketReader::nextPacket(AudioBuffer::AudioBufferPtr &packet)

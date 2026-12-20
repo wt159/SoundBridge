@@ -1676,7 +1676,7 @@ void MainWindow::applyViewStateChrome(const PlayerViewState &viewState, PlayerSt
 
     /* 歌词跟随（§8.12）：身份键与位置都取自本帧状态——不新开位置通道，
        `positionMs` 仍是唯一时间源（ADR 0012 单向口径）。 */
-    updateLyrics(mCurrentTrackId, viewState.positionMs);
+    updateLyrics(mCurrentTrackId, viewState.positionMs, viewState.embeddedLyrics);
 
     /* 列表为空时面板没有内容可显示，按钮直接禁用（§8.6）。 */
     if (mPushButton[5] != nullptr) {
@@ -1794,17 +1794,20 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     mLabel[2]->setText(viewState.formattedPosition);
 }
 
-/* 歌词跟随（§8.12）。身份键变化才读盘：位置帧只推当前行，不重复枚举目录。
+/* 歌词跟随（§8.12）。身份键或内嵌原文任一变化才重载：位置帧只推当前行，不重复枚举目录。
    切歌时的「清空 + 重载」都在本函数内完成，调用点在渲染尾部，故列表标记与歌词
-   同帧更新，不出现「先空白再出词」的中间帧。 */
-void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs)
+   同帧更新，不出现「先空白再出词」的中间帧。两源优先级：同目录 `.lrc` 优先，
+   内嵌文本歌词兜底，不合并（§8.12 / #659）。 */
+void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs,
+                              const QString &embeddedLyrics)
 {
     if (mLyricsView == nullptr) {
         return;
     }
 
-    if (trackId != mLyricsTrackId) {
+    if (trackId != mLyricsTrackId || embeddedLyrics != mLyricsEmbedded) {
         mLyricsTrackId = trackId;
+        mLyricsEmbedded = embeddedLyrics;
         if (trackId.isEmpty()) {
             /* 无当前曲目：沉默口径，不显示占位文案（§8.12 / §2.5）。 */
             mLyricsView->setEmpty();
@@ -1828,10 +1831,17 @@ void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs)
             }
         }
 
-        const Lyrics lyrics = parseLrc(content);
+        Lyrics lyrics = parseLrc(content);
+        QString sourcePath = path;
+        if (lyrics.isEmpty() && !embeddedLyrics.isEmpty()) {
+            /* `.lrc` 缺失 / 打开失败 / 零可读行时回退内嵌文本歌词（§8.12 / #659）。
+               内嵌命中时日志 `path=` 记为空，表示来源非文件。 */
+            lyrics = parseLrc(embeddedLyrics);
+            sourcePath.clear();
+        }
         if (lyrics.isEmpty()) {
-            /* 定位失败 / 打不开 / 空文件 / 零可读行统一落「无歌词」：错误只说这一件事，
-               不弹窗、不区分原因（§8.12）。 */
+            /* 两源皆无（定位失败 / 打不开 / 空文件 / 零可读行 / 无内嵌或内嵌零可读行）
+               统一落「无歌词」：错误只说这一件事，不弹窗、不区分原因（§8.12）。 */
             mLyricsView->setNoLyrics();
             LogPrintf(LogLevel::Debug, kTag, "lyrics none key=%s path=%s",
                       trackId.toUtf8().constData(), path.toUtf8().constData());
@@ -1839,7 +1849,7 @@ void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs)
             mLyricsView->setLyrics(lyrics);
             LogPrintf(LogLevel::Debug, kTag, "lyrics loaded lines=%d timed=%d path=%s",
                       lyrics.lines.size(), lyrics.timed ? 1 : 0,
-                      path.toUtf8().constData());
+                      sourcePath.toUtf8().constData());
         }
     }
 
