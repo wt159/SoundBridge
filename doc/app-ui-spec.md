@@ -1140,6 +1140,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 内嵌 tag（`USLT` / `LYRICS` / `©lyr` / `APEv2 Lyrics`，五类容器各需新增读取代码）、网络歌词（§11 界外 HTTPS）、逐字 karaoke 对齐、歌词编辑与偏移快捷键、多语言 `tr()`、封面加载（原封面位已让出，`:/images/cd.png` 保留但不再显示）。
 
+> **注记（2026-12-20，地图 [#652](https://github.com/wt159/SoundBridge/issues/652) / 执行票 [#659](https://github.com/wt159/SoundBridge/issues/659) / [#660](https://github.com/wt159/SoundBridge/issues/660)）**：上段「内嵌 tag」一项已按执行票 #659 / #660 定向解除至 P1+P2 文本歌词标签的逐格式读取（P1 五格式 mp3 / flac / m4a / ape / asf·wma 与 P2 ogg / mkv·mka / opus / aiff·aif / wav；共享 `MKVExtractor` 的 `.w64` / `.au` / `.nsp` / `.amr` 仍恒空串）。**仍在界外**：网络歌词（§11 界外 HTTPS；网络源内嵌歌词恒空串）、逐字 karaoke 对齐、歌词编辑与偏移快捷键、多语言 `tr()`、封面加载，以及 `SYLT` / `SLT`、ID3v2.2 `ULT`、ASF 手写回退路径解析。上段原句保留不改。
+
 #### 判据
 
 `UI-LYR1`–`UI-LYR7`（§9.7.2）。人工冒烟：真实曲库放一首带 `.lrc` 的曲目，目视当前行随时间推进、长句右端省略、切歌整块换词。
@@ -1874,7 +1876,7 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 2. **「SDK 公开契约」第五次定向覆盖**：仅 `Player` 新增一个**非虚**只读成员 `std::string trackLyrics(int index) const`（契约见 [`player-state-contract.md`](player-state-contract.md) §4.6）；`ExtractorHelper` 增一个内部虚方法 `getLyrics()`（非公开面，仅五个提取器 override，不随 SDK 头发布）。`SOUNDBRIDGE_ABI_VERSION` **保持 2**；`TrackInfo` / `PlayerCallbacks` / `PlayerCommandPort`（22）/ `AppUiPorts`（四字段）**均不动**。`PlayerViewState` 增 `embeddedLyrics` 一个字段属 app 内部接缝（#658），不计入 SDK 公开契约。
 3. 其余条目（视觉重设计、元数据编辑、封面、多语言、关于对话框、自动化 UI 测试目标与 CI、打包）一律不动。
 
-**注（2026-12-20，执行票 [#660](https://github.com/wt159/SoundBridge/issues/660)）**：上条第 1 点的「P2 其余容器」按执行票 #660 定向解除为 ogg / mkv / mka / opus / aiff / aif / wav 的文本歌词标签读取（键表、回退与忽略规则见 §8.12 P2 注记），沿用 P1 的统一归一 / 只读查询 / 不合并口径。**仍在界外**：共享 `MKVExtractor` 的 `.w64` / `.au` / `.nsp` / `.amr`（恒空串）、网络源内嵌歌词、`SYLT` / `SLT`（时间轴同步歌词）、ID3v2.2 `ULT`、ASF 手写回退路径解析。**SDK 公开契约零改动**（`trackLyrics` 已在前条新增）：`SOUNDBRIDGE_ABI_VERSION` 保持 2，`TrackInfo` / `PlayerCallbacks` / `PlayerCommandPort`（22）/ `AppUiPorts`（四字段）均不动；不新增判据条目 / 锚点 / ctest 目标，不新建 ADR。
+**注（2026-12-20，执行票 [#660](https://github.com/wt159/SoundBridge/issues/660)）**：上条第 1 点的「P2 其余容器」按执行票 #660 定向解除为 ogg / mkv / mka / opus / aiff / aif / wav 的文本歌词标签读取（键表、回退与忽略规则见 §8.12 P2 注记），沿用 P1 的统一归一 / 只读查询 / 不合并口径。**仍在界外**：共享 `MKVExtractor` 的 `.w64` / `.au` / `.nsp` / `.amr`（恒空串）、网络源内嵌歌词、`SYLT` / `SLT`（时间轴同步歌词）、ID3v2.2 `ULT`、ASF 手写回退路径解析。**SDK 公开契约零改动**（`trackLyrics` 已在前条新增）：`SOUNDBRIDGE_ABI_VERSION` 保持 2，`TrackInfo` / `PlayerCallbacks` / `PlayerCommandPort`（22）/ `AppUiPorts`（四字段）均不动；不新增判据条目 / 锚点 / ctest 目标，不新建 ADR。`ExtractorHelper::getLyrics()` 由 P1 五格式扩至 P1+P2 共 9 个提取器 override（内部方法，非公开面；P1 注记中的「仅五个提取器 override」为时点原文保留）。
 
 ## 11. 变更记录
 

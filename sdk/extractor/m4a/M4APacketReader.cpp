@@ -2,10 +2,12 @@
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include "AbortInterrupt.hpp"
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 extern "C" {
 #include "libavformat/avformat.h"
@@ -25,6 +27,169 @@ int64_t saturatingAdd(int64_t a, int64_t b)
     if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
     if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
     return a + b;
+}
+
+// —— MP4 box 定向读取（`©lyr` 原始 payload）——
+// avformat 的 `av_dict_set` 会把 `ilst` data 原样当 C 字符串复制，首个 NUL 即截断，
+// 无法还原 type 2 UTF-16 等未转码字节的真实长度；这里从数据源有界解析 box 取原始
+// payload 与真实长度，交共享归一（内部 NUL 判 encoding）。所有步进都被父级边界约束。
+struct Mp4Box {
+    char type[4];
+    uint64_t payloadOffset;
+    uint64_t payloadSize;
+    uint64_t nextOffset;
+};
+
+bool boxTypeIs(const Mp4Box &box, const char type[4])
+{
+    return std::memcmp(box.type, type, 4) == 0;
+}
+
+bool nextBoxInRange(DataSourceBase *source, uint64_t fileSize, uint64_t &cursor, uint64_t end,
+                    Mp4Box &out)
+{
+    if (source == nullptr || cursor >= end) {
+        return false;
+    }
+    if (end > fileSize || end - cursor < 8) {
+        cursor = end;
+        return false;
+    }
+    uint8_t header[8];
+    if (source->readAt(static_cast<off64_t>(cursor), header, sizeof(header))
+        != static_cast<ssize_t>(sizeof(header))) {
+        cursor = end;
+        return false;
+    }
+    uint64_t boxSize = (static_cast<uint64_t>(header[0]) << 24)
+        | (static_cast<uint64_t>(header[1]) << 16) | (static_cast<uint64_t>(header[2]) << 8)
+        | static_cast<uint64_t>(header[3]);
+    std::memcpy(out.type, header + 4, 4);
+    uint64_t headerSize = 8;
+    if (boxSize == 1) {
+        // 64-bit largesize：紧跟 8 字节大端长度。
+        if (end - cursor < 16) {
+            cursor = end;
+            return false;
+        }
+        uint8_t large[8];
+        if (source->readAt(static_cast<off64_t>(cursor + 8), large, sizeof(large))
+            != static_cast<ssize_t>(sizeof(large))) {
+            cursor = end;
+            return false;
+        }
+        boxSize = 0;
+        for (int i = 0; i < 8; ++i) {
+            boxSize = (boxSize << 8) | static_cast<uint64_t>(large[i]);
+        }
+        headerSize = 16;
+        if (boxSize < headerSize) {
+            cursor = end;
+            return false;
+        }
+    } else if (boxSize == 0) {
+        // size==0：延伸到父级末尾。
+        boxSize = end - cursor;
+    } else if (boxSize < 8) {
+        cursor = end;
+        return false;
+    }
+    if (boxSize > end - cursor) {
+        cursor = end;
+        return false;
+    }
+    out.payloadOffset = cursor + headerSize;
+    out.payloadSize   = boxSize - headerSize;
+    out.nextOffset    = cursor + boxSize;
+    cursor            = out.nextOffset;
+    return true;
+}
+
+bool findChildBox(DataSourceBase *source, uint64_t fileSize, uint64_t begin, uint64_t end,
+                  const char type[4], Mp4Box &out)
+{
+    uint64_t cursor = begin;
+    Mp4Box box;
+    while (nextBoxInRange(source, fileSize, cursor, end, box)) {
+        if (boxTypeIs(box, type)) {
+            out = box;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool findIlstInMeta(DataSourceBase *source, uint64_t fileSize, const Mp4Box &meta, Mp4Box &ilst)
+{
+    const uint64_t end = meta.payloadOffset + meta.payloadSize;
+    // meta 是 FullBox：先跳过 4 字节 version/flags；若该处首子 box 不合法再容错不跳。
+    if (meta.payloadSize >= 4
+        && findChildBox(source, fileSize, meta.payloadOffset + 4, end, "ilst", ilst)) {
+        return true;
+    }
+    return findChildBox(source, fileSize, meta.payloadOffset, end, "ilst", ilst);
+}
+
+bool findLyricsDataPayload(DataSourceBase *source, uint64_t fileSize, uint64_t &payloadOffset,
+                           uint64_t &payloadSize)
+{
+    const char kLyricsType[4] = { static_cast<char>(0xA9), 'l', 'y', 'r' };
+    bool found                = false;
+    uint64_t topCursor        = 0;
+    Mp4Box top;
+    while (nextBoxInRange(source, fileSize, topCursor, fileSize, top)) {
+        if (!boxTypeIs(top, "moov")) {
+            continue;
+        }
+        const uint64_t moovEnd = top.payloadOffset + top.payloadSize;
+        uint64_t udtaCursor    = top.payloadOffset;
+        Mp4Box udta;
+        while (nextBoxInRange(source, fileSize, udtaCursor, moovEnd, udta)) {
+            if (!boxTypeIs(udta, "udta")) {
+                continue;
+            }
+            const uint64_t udtaEnd = udta.payloadOffset + udta.payloadSize;
+            uint64_t metaCursor    = udta.payloadOffset;
+            Mp4Box meta;
+            while (nextBoxInRange(source, fileSize, metaCursor, udtaEnd, meta)) {
+                if (!boxTypeIs(meta, "meta")) {
+                    continue;
+                }
+                Mp4Box ilst;
+                if (!findIlstInMeta(source, fileSize, meta, ilst)) {
+                    continue;
+                }
+                const uint64_t ilstEnd = ilst.payloadOffset + ilst.payloadSize;
+                uint64_t itemCursor    = ilst.payloadOffset;
+                Mp4Box item;
+                while (nextBoxInRange(source, fileSize, itemCursor, ilstEnd, item)) {
+                    if (!boxTypeIs(item, kLyricsType)) {
+                        continue;
+                    }
+                    // 多个 ©lyr 时 FFmpeg 字典后写覆盖（last-wins）：取最后一个 ©lyr 的
+                    // 第一个 data 作为候选（该项无合法 data 时不回看更早的 ©lyr）。
+                    found                  = false;
+                    const uint64_t itemEnd = item.payloadOffset + item.payloadSize;
+                    uint64_t dataCursor    = item.payloadOffset;
+                    Mp4Box data;
+                    while (nextBoxInRange(source, fileSize, dataCursor, itemEnd, data)) {
+                        if (!boxTypeIs(data, "data")) {
+                            continue;
+                        }
+                        // iTunes data atom 头 16 字节：size(4) + 'data'(4) + type(4) +
+                        // locale(4)；box 头已吃掉 8 字节，payload 再跳过 type/locale 8 字节。
+                        if (data.payloadSize >= 8) {
+                            payloadOffset = data.payloadOffset + 8;
+                            payloadSize   = data.payloadSize - 8;
+                            found         = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return found;
 }
 } // namespace
 
@@ -238,11 +403,37 @@ bool M4APacketReader::streamInfo(M4AStreamInfo &info) const
 
 void M4APacketReader::collectLyrics(lyrics_tag::Collector &collector) const
 {
+    DataSourceBase *source = m_ioData.source;
+    if (source != nullptr && m_ioData.size > 0) {
+        uint64_t payloadOffset = 0;
+        uint64_t payloadSize   = 0;
+        if (findLyricsDataPayload(source, static_cast<uint64_t>(m_ioData.size), payloadOffset,
+                                  payloadSize)) {
+            // 超限值不读入 / 不分配：按真实长度记 oversize（原始 > 256 KiB 口径）。
+            if (payloadSize > lyrics_tag::kMaxRawBytes) {
+                lyrics_tag::Candidate candidate;
+                candidate.normalized.reason = lyrics_tag::Reason::Oversize;
+                candidate.rawBytes          = static_cast<size_t>(std::min<uint64_t>(
+                    payloadSize, static_cast<uint64_t>(SIZE_MAX)));
+                collector.consider(candidate);
+                return;
+            }
+            std::string raw(static_cast<size_t>(payloadSize), '\0');
+            if (payloadSize == 0
+                || source->readAt(static_cast<off64_t>(payloadOffset), &raw[0], raw.size())
+                    == static_cast<ssize_t>(raw.size())) {
+                lyrics_tag::considerUtf8Value(collector, payloadSize == 0 ? "" : raw.data(),
+                                              raw.size());
+                return;
+            }
+        }
+    }
+    // 直接解析完全找不到 ©lyr（如非标准布局）时才回退 avformat 字典键 `lyrics`
+    // （FFmpeg mov demuxer 把 `ilst` 的 `©lyr` 落到该键；av_dict_get 默认大小写不敏感，
+    // 只取基础键、不按语言后缀挑选，#656 §4）。标准布局必须以直接解析为准。
     if (m_fmt == nullptr || m_fmt->metadata == nullptr) {
         return;
     }
-    // FFmpeg mov demuxer 把 `ilst` 的 `©lyr` 落到字典键 `lyrics`（重复覆盖）；av_dict_get 默认
-    // 大小写不敏感。只取基础键，不按语言后缀挑选（#656 §4）。
     const AVDictionaryEntry *entry = av_dict_get(m_fmt->metadata, "lyrics", nullptr, 0);
     if (entry != nullptr && entry->value != nullptr) {
         lyrics_tag::considerUtf8Value(collector, entry->value, std::strlen(entry->value));

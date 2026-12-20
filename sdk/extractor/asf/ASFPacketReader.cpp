@@ -2,10 +2,14 @@
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include "AbortInterrupt.hpp"
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
 
 extern "C" {
 #include "libavformat/avformat.h"
@@ -251,6 +255,30 @@ bool isLyricsFamilyKey(const char *key)
     }
     return key[6] == '\0' || key[6] == '-';
 }
+
+std::string asciiLowerKey(const char *key)
+{
+    std::string out(key == nullptr ? "" : key);
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i] >= 'A' && out[i] <= 'Z') {
+            out[i] = static_cast<char>(out[i] - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
+struct LyricsFamilyEntry {
+    std::string sortKey; // ASCII 小写化 key：字典序的定义（与键大小写不敏感匹配一致）
+    const char *value;
+};
+
+bool bySortKey(const LyricsFamilyEntry &a, const LyricsFamilyEntry &b)
+{
+    if (a.sortKey != b.sortKey) {
+        return a.sortKey < b.sortKey;
+    }
+    return std::strcmp(a.value, b.value) < 0;
+}
 } // namespace
 
 void ASFPacketReader::collectLyrics(lyrics_tag::Collector &collector) const
@@ -266,13 +294,22 @@ void ASFPacketReader::collectLyrics(lyrics_tag::Collector &collector) const
     if (collector.hasText()) {
         return;
     }
-    // 2) 缺失/空白/被拒时按字典遍历顺序取键族第一条非空白。
+    // 2) 缺失/空白/被拒时：先收集全部键族条目，按 ASCII 小写键的字典序升序排列，
+    //    再依序归一，首条归一化后非空白者胜出（空白 / 被拒继续下一条）。
+    std::vector<LyricsFamilyEntry> entries;
     const AVDictionaryEntry *entry = nullptr;
     while ((entry = av_dict_get(m_fmt->metadata, "", entry, AV_DICT_IGNORE_SUFFIX)) != nullptr) {
         if (!isLyricsFamilyKey(entry->key) || entry->value == nullptr) {
             continue;
         }
-        lyrics_tag::considerUtf8Value(collector, entry->value, std::strlen(entry->value));
+        LyricsFamilyEntry item;
+        item.sortKey = asciiLowerKey(entry->key);
+        item.value   = entry->value;
+        entries.push_back(item);
+    }
+    std::sort(entries.begin(), entries.end(), bySortKey);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        lyrics_tag::considerUtf8Value(collector, entries[i].value, std::strlen(entries[i].value));
         if (collector.hasText()) {
             return;
         }

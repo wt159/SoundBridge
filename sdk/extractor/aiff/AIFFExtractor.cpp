@@ -1,7 +1,7 @@
 #include "AIFFExtractor.h"
 #include "ErrorUtils.h"
-#include "LogWrapper.h"
 #include "LyricsTag.hpp"
+#include "LogWrapper.h"
 #include <algorithm>
 #include <cstring>
 

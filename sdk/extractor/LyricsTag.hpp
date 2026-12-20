@@ -28,7 +28,8 @@ namespace lyrics_tag {
 enum class Reason {
     None,
     Malformed, // 结构畸形（帧长不足 / 描述终止符缺失 / BOM 缺失 / 坏长度）
-    Encoding,  // 内部 NUL / 不支持的编码
+    // 归一化后仍含内部 NUL（非尾部 NUL）：典型是未转码的 UTF-16 / 二进制原始字节直存。
+    Encoding,
     Oversize,  // 三个上限任一被超过
 };
 
@@ -70,7 +71,8 @@ Candidate decodeUslt(const uint8_t *payload, size_t size);
 class Collector {
 public:
     void consider(const Candidate &candidate);
-    void considerNormalized(const Normalized &normalized, size_t rawBytes, bool emptyDescriptor = false);
+    void considerNormalized(const Normalized &normalized, size_t rawBytes,
+                            bool emptyDescriptor = false);
 
     const std::string &text() const { return m_text; }
     bool hasText() const { return !m_text.empty(); }
@@ -94,11 +96,13 @@ public:
     virtual bool read(uint64_t rel, char *out, size_t len) const = 0;
 };
 
-// VorbisComment payload（`u32le vendor_len + vendor + u32le count + count×(u32le entry_len + "KEY=value")`）
+// VorbisComment payload（`u32le vendor_len + vendor + u32le count +
+// count×(u32le entry_len + "KEY=value")`）
 // 自 DataSource 的 [offset, offset+size) 流式读取：先全部 LYRICS（文件顺序），无结果再全部
 // UNSYNCEDLYRICS（文件顺序）。所有边界检查失败只记一条 malformed；非歌词条目只按 offset 跳过，
 // 不分配/不读入；值超 256 KiB 不读入，直接记 oversize。
-void parseVorbisComment(DataSourceBase *source, off64_t offset, uint64_t size, Collector &collector);
+void parseVorbisComment(DataSourceBase *source, off64_t offset, uint64_t size,
+                        Collector &collector);
 
 // 同一份 VorbisComment 解析（OGG 跨页 packet 经 VorbisCommentView 喂入）。
 void parseVorbisComment(const VorbisCommentView &view, Collector &collector);
@@ -119,14 +123,18 @@ void collectUsltFromId3Chunk(DataSourceBase *source, off64_t offset, uint64_t ch
 // valueLen 超限时不拷贝，直接记 oversize。
 void considerUtf8Value(Collector &collector, const char *value, size_t valueLen);
 
-// 拒绝日志 `path=` 用：`toString()` 定义在 DataSource 上，真实数据源（FileSource /
-// HttpSource / UrlSource 等）均为其子类。
+// 拒绝日志 `path=` 用：`toString()` 定义在 DataSource 上；非 DataSource 派生的
+// DataSourceBase（MemorySource / 测试源等）返回空串，不做未定义行为的向下转型。
 inline std::string sourcePath(DataSourceBase *source)
 {
     if (source == nullptr) {
         return std::string();
     }
-    return static_cast<DataSource *>(source)->toString();
+    DataSource *dataSource = dynamic_cast<DataSource *>(source);
+    if (dataSource == nullptr) {
+        return std::string();
+    }
+    return dataSource->toString();
 }
 
 } // namespace lyrics_tag

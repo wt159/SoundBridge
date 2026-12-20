@@ -204,10 +204,12 @@ public:
     virtual off64_t getDataSize() { return 0; }
     virtual off64_t getAudioDataOffset() { return 0; }
 
-    // 内嵌文本歌词原文（#655 / #656 / #657 / 执行票 #659）：探测期（init）解析并统一归一后的
-    // 合法 UTF-8 原文（无前导 BOM、无 NUL、≤ 64 KiB、≤ 2048 行）；无标签 / 空白 / 被拒一律
-    // 空串。仅 P1 五格式（mp3 / flac / m4a / ape / asf·wma）override，基类默认空串；
-    // 不被读取的其它格式（P2 及界外）保持空串。
+    // 内嵌文本歌词原文（#655 / #656 / #657 / 执行票 #659 / #660）：探测期（init）解析并统一
+    // 归一后的合法 UTF-8 原文（无前导 BOM、无 NUL、≤ 64 KiB、≤ 2048 行）；无标签 / 空白 /
+    // 被拒一律空串。9 个提取器类 override：P1 五格式（mp3 / flac / m4a / ape / asf·wma，
+    // 其中 asf 仅 avformat 主路径；手写回退路径空串）+ P2（aiff·aif / wav / ogg，以及
+    // 共享 MKVExtractor 的 mkv·mka·opus）。共享 MKVExtractor 的 w64 / au / nsp / amr、
+    // ASF 手写回退路径与网络源一律基类空串。
     virtual std::string getLyrics() const { return std::string(); }
 
     // 观测点（规格第 5 节 / 票面 #56）：提取器 init 的只读扫描耗时，单位微秒。

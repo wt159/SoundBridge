@@ -13,9 +13,16 @@
 #include "../mocks/PlayerMocks.hpp"
 #include <FileSource.h>
 #include <LyricsTag.hpp>
-#include <doctest/doctest.h>
 #include <mp3/MP3Extractor.h>
 #include <wav/WAVExtractor.h>
+
+// HttpMocks 自带 winsock2 / windows 头宏：放在全部项目头之后（同 test_http_source）。
+// 该头在匿名 namespace 定义整组 mock 辅助函数，本文件只用到 MockHttpServer 一族，
+// 未用到的内部函数在 -Werror=unused-function 下会告警，仅在包含处局部抑制。
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "../mocks/HttpMocks.hpp"
+#pragma GCC diagnostic pop
 
 #include <algorithm>
 #include <chrono>
@@ -26,6 +33,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <doctest/doctest.h>
 
 namespace {
 
@@ -86,6 +95,12 @@ void appendU32Be(std::vector<char> &out, uint32_t value)
     for (int i = 3; i >= 0; --i) {
         out.push_back(static_cast<char>((value >> (8 * i)) & 0xFF));
     }
+}
+
+void appendU16Be(std::vector<char> &out, uint16_t value)
+{
+    out.push_back(static_cast<char>((value >> 8) & 0xFF));
+    out.push_back(static_cast<char>(value & 0xFF));
 }
 
 void appendU64Le(std::vector<char> &out, uint64_t value)
@@ -287,6 +302,63 @@ std::vector<char> buildMp3(
     return out;
 }
 
+struct Id3FrameSpec {
+    std::string id;
+    std::vector<char> payload;
+    uint16_t flags;
+    Id3FrameSpec(const std::string &frameId, const std::vector<char> &data,
+                 uint16_t frameFlags = 0)
+        : id(frameId)
+        , payload(data)
+        , flags(frameFlags)
+    {
+    }
+};
+
+std::vector<char> buildMp3WithId3Frames(uint8_t version, const std::vector<Id3FrameSpec> &frames)
+{
+    std::vector<char> body;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        appendString(body, frames[i].id);
+        const uint32_t frameSize = static_cast<uint32_t>(frames[i].payload.size());
+        if (version == 4) {
+            body.push_back(static_cast<char>((frameSize >> 21) & 0x7F));
+            body.push_back(static_cast<char>((frameSize >> 14) & 0x7F));
+            body.push_back(static_cast<char>((frameSize >> 7) & 0x7F));
+            body.push_back(static_cast<char>(frameSize & 0x7F));
+        } else {
+            appendU32Be(body, frameSize);
+        }
+        appendU16Be(body, frames[i].flags);
+        body.insert(body.end(), frames[i].payload.begin(), frames[i].payload.end());
+    }
+    const uint32_t size = static_cast<uint32_t>(body.size());
+    std::vector<char> out;
+    appendString(out, "ID3");
+    out.push_back(static_cast<char>(version));
+    out.push_back('\x00');
+    out.push_back('\x00');
+    out.push_back(static_cast<char>((size >> 21) & 0x7F));
+    out.push_back(static_cast<char>((size >> 14) & 0x7F));
+    out.push_back(static_cast<char>((size >> 7) & 0x7F));
+    out.push_back(static_cast<char>(size & 0x7F));
+    out.insert(out.end(), body.begin(), body.end());
+    const std::vector<char> audio = realMp3AudioTail();
+    out.insert(out.end(), audio.begin(), audio.end());
+    return out;
+}
+
+// 分组标识帧：分组位（v2.3 0x0020 / v2.4 0x0040）置位时，payload 首字节是 group id，
+// 其后才是原有 USLT payload。group id 取 0x00，使旧实现误把它当 encoding=0 解析出正文。
+std::vector<char> groupedUsltPayload(const std::string &text)
+{
+    std::vector<char> payload;
+    payload.push_back('\0');
+    const std::vector<char> uslt = makeUsltUtf8("", text);
+    payload.insert(payload.end(), uslt.begin(), uslt.end());
+    return payload;
+}
+
 // ---------------------------------------------------------------------------
 // 构造器：VorbisComment / FLAC 夹具
 // ---------------------------------------------------------------------------
@@ -321,7 +393,8 @@ std::vector<char> buildFlacWithComment(const std::vector<char> &commentPayload)
             return std::vector<char>();
         }
         const uint8_t first = static_cast<uint8_t>(blockHeader[0]);
-        const uint32_t blockSize = (static_cast<uint32_t>(static_cast<uint8_t>(blockHeader[1])) << 16)
+        const uint32_t blockSize
+            = (static_cast<uint32_t>(static_cast<uint8_t>(blockHeader[1])) << 16)
             | (static_cast<uint32_t>(static_cast<uint8_t>(blockHeader[2])) << 8)
             | static_cast<uint32_t>(static_cast<uint8_t>(blockHeader[3]));
         offset += 4 + static_cast<off64_t>(blockSize);
@@ -383,7 +456,7 @@ std::vector<char> makeBox(const char type[4], const std::vector<char> &payload)
     return out;
 }
 
-std::vector<char> buildM4aWithLyrics(const std::string &lyricsRaw)
+std::vector<char> buildM4aWithLyrics(const std::string &lyricsRaw, uint32_t dataType = 1)
 {
     const std::vector<char> source = readWhole(mediaPath("music-alac.m4a"));
     if (source.size() < 16) {
@@ -410,9 +483,9 @@ std::vector<char> buildM4aWithLyrics(const std::string &lyricsRaw)
         return std::vector<char>();
     }
 
-    // data atom: 头(size+'data') + type(1=UTF-8) + locale(0) + 文本。
+    // data atom: 头(size+'data') + type(1=UTF-8 / 2=UTF-16 等) + locale(0) + 原始字节。
     std::vector<char> dataPayload;
-    appendU32Be(dataPayload, 1);
+    appendU32Be(dataPayload, dataType);
     appendU32Be(dataPayload, 0);
     appendString(dataPayload, lyricsRaw);
     const std::vector<char> dataAtom = makeBox("data", dataPayload);
@@ -794,9 +867,11 @@ TEST_SUITE("LyricsTag")
         }
         {
             // 单独 CR 与 LF 等价计数：2047 个 CR ⇒ 2048 行保留，2048 个 CR ⇒ oversize。
-            const Normalized ok = lyrics_tag::normalizeUtf8(std::string("a") + std::string(kLines - 1, '\r'));
+            const Normalized ok
+                = lyrics_tag::normalizeUtf8(std::string("a") + std::string(kLines - 1, '\r'));
             CHECK(ok.ok());
-            const Normalized over = lyrics_tag::normalizeUtf8(std::string("a") + std::string(kLines, '\r'));
+            const Normalized over
+                = lyrics_tag::normalizeUtf8(std::string("a") + std::string(kLines, '\r'));
             CHECK(over.reason == Reason::Oversize);
         }
     }
@@ -853,7 +928,8 @@ TEST_SUITE("LyricsTag")
         }
         {
             // 0x01 UTF-16 带 BOM（BE=FE FF）。
-            std::vector<char> text = { static_cast<char>(0xFE), static_cast<char>(0xFF), 0x00, 'H', 0x00, 'i' };
+            std::vector<char> text = { static_cast<char>(0xFE), static_cast<char>(0xFF),
+                                       0x00, 'H', 0x00, 'i' };
             const std::vector<char> payload = makeUslt(0x01, "eng", std::vector<char>(), text);
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
@@ -913,7 +989,8 @@ TEST_SUITE("LyricsTag")
         {
             // 非空描述符（UTF-16LE）与宽终止符 00 00。
             const std::vector<char> desc = utf16LeAscii("desc");
-            std::vector<char> text = { static_cast<char>(0xFF), static_cast<char>(0xFE), 'Y', 0x00 };
+            std::vector<char> text
+                = { static_cast<char>(0xFF), static_cast<char>(0xFE), 'Y', 0x00 };
             const std::vector<char> payload = makeUslt(0x01, "eng", desc, text);
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
@@ -972,7 +1049,8 @@ TEST_SUITE("LyricsTag")
         }
         {
             // enc 0x01 BOM 之后无字节（rawLen < 2）⇒ malformed。
-            std::vector<char> payload = { 0x01, 'e', 'n', 'g', '\0', '\0', static_cast<char>(0xFF) };
+            std::vector<char> payload
+                = { 0x01, 'e', 'n', 'g', '\0', '\0', static_cast<char>(0xFF) };
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
             CHECK(c.normalized.reason == Reason::Malformed);
@@ -991,7 +1069,8 @@ TEST_SUITE("LyricsTag")
             // 原始文本段 = 256 KiB 整（64 KiB 文本 + 尾部 NUL 填充）：保留。
             std::string text(kNorm, 'a');
             text.append(kRaw - kNorm, '\0');
-            const std::vector<char> payload = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
+            const std::vector<char> payload
+                = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
             CHECK(c.normalized.ok());
@@ -1001,7 +1080,8 @@ TEST_SUITE("LyricsTag")
         {
             // 原始文本段 = 256 KiB + 1：oversize，不转码。
             std::string text(kRaw + 1, 'a');
-            const std::vector<char> payload = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
+            const std::vector<char> payload
+                = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
             CHECK(c.normalized.reason == Reason::Oversize);
@@ -1010,7 +1090,8 @@ TEST_SUITE("LyricsTag")
         {
             // 原始未超但归一化超 64 KiB：oversize。
             const std::string text(kNorm + 1, 'a');
-            const std::vector<char> payload = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
+            const std::vector<char> payload
+                = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
             CHECK(c.normalized.reason == Reason::Oversize);
@@ -1019,7 +1100,8 @@ TEST_SUITE("LyricsTag")
         {
             // 行数超 2048：oversize。
             const std::string text = std::string("a") + std::string(lyrics_tag::kMaxLines, '\n');
-            const std::vector<char> payload = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
+            const std::vector<char> payload
+                = makeUslt(0x03, "eng", std::vector<char>(), bytesOf(text));
             const Candidate c = lyrics_tag::decodeUslt(
                 reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
             CHECK(c.normalized.reason == Reason::Oversize);
@@ -1392,11 +1474,14 @@ TEST_SUITE("LyricsTag")
             Fixture f;
             f.name = "select.mp3";
             // 帧序：非空描述（含合法文本）在最前；空描述档里先空白再首条非空白。
-            f.frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("desc", "non-empty loses")));
+            f.frames.push_back(
+                std::make_pair(std::string("USLT"), makeUsltUtf8("desc", "non-empty loses")));
             f.frames.push_back(std::make_pair(std::string("TIT2"), std::vector<char>{ 0x03, 'T' }));
             f.frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", " \n\t")));
-            f.frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", "EMPTY-DESC WINS")));
-            f.frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", "later loses")));
+            f.frames.push_back(
+                std::make_pair(std::string("USLT"), makeUsltUtf8("", "EMPTY-DESC WINS")));
+            f.frames.push_back(
+                std::make_pair(std::string("USLT"), makeUsltUtf8("", "later loses")));
             f.expected = "EMPTY-DESC WINS";
             fixtures.push_back(f);
         }
@@ -1406,7 +1491,8 @@ TEST_SUITE("LyricsTag")
             // 只有非空描述档：首条畸形被拒后继续，下一条合法非空描述胜出。
             const std::vector<char> malformed = { 0x03, 'e', 'n', 'g', 'x', 'y' };
             f.frames.push_back(std::make_pair(std::string("USLT"), malformed));
-            f.frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("desc", "FALLBACK WINS")));
+            f.frames.push_back(
+                std::make_pair(std::string("USLT"), makeUsltUtf8("desc", "FALLBACK WINS")));
             f.expected = "FALLBACK WINS";
             fixtures.push_back(f);
         }
@@ -1428,7 +1514,9 @@ TEST_SUITE("LyricsTag")
         {
             Fixture f;
             f.name = "no_uslt.mp3";
-            f.frames.push_back(std::make_pair(std::string("TIT2"), std::vector<char>{ 0x03, 'T', 'i', 't', 'l', 'e' }));
+            f.frames.push_back(
+                std::make_pair(std::string("TIT2"),
+                               std::vector<char>{ 0x03, 'T', 'i', 't', 'l', 'e' }));
             f.expected = "";
             fixtures.push_back(f);
         }
@@ -1438,7 +1526,9 @@ TEST_SUITE("LyricsTag")
             std::vector<char> text = { static_cast<char>(0xFF), static_cast<char>(0xFE) };
             const std::vector<char> body = utf16LeAscii("Hi USLT");
             text.insert(text.end(), body.begin(), body.end());
-            f.frames.push_back(std::make_pair(std::string("USLT"), makeUslt(0x01, "eng", std::vector<char>(), text)));
+            f.frames.push_back(
+                std::make_pair(std::string("USLT"),
+                               makeUslt(0x01, "eng", std::vector<char>(), text)));
             f.expected = "Hi USLT";
             fixtures.push_back(f);
         }
@@ -2066,9 +2156,11 @@ TEST_SUITE("EmbeddedLyricsPlayer")
 
         {
             std::vector<std::pair<std::string, std::vector<char> > > frames;
-            frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("desc", "non-empty loses")));
+            frames.push_back(
+                std::make_pair(std::string("USLT"), makeUsltUtf8("desc", "non-empty loses")));
             frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", " \n\t")));
-            frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", "MP3 第一行\r\n第二行")));
+            frames.push_back(
+                std::make_pair(std::string("USLT"), makeUsltUtf8("", "MP3 第一行\r\n第二行")));
             const std::vector<char> bytes = buildMp3(frames);
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("mp3_select.mp3", bytes).empty());
@@ -2115,8 +2207,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
             std::vector<char> text = { static_cast<char>(0xFF), static_cast<char>(0xFE) };
             const std::vector<char> body = utf16LeAscii("Hi");
             text.insert(text.end(), body.begin(), body.end());
-            frames.push_back(
-                std::make_pair(std::string("USLT"), makeUslt(0x01, "eng", std::vector<char>(), text)));
+            frames.push_back(std::make_pair(
+                std::string("USLT"), makeUslt(0x01, "eng", std::vector<char>(), text)));
             const std::vector<char> bytes = buildMp3(frames);
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("mp3_utf16.mp3", bytes).empty());
@@ -2136,7 +2228,66 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         checkScannedTracks(player, callback, expected);
     }
 
-    TEST_CASE("UI-LYR11 flac VorbisComment lyrics are readable per track through Player::trackLyrics")
+    TEST_CASE("UI-LYR11 mp3 grouped USLT frames are treated as absent")
+    {
+        TempMediaDir temp("lyr11_mp3_group");
+        std::vector<ExpectedTrack> expected;
+        {
+            // ID3v2.3 只有一条带分组位（0x0020）的 USLT：视作候选不存在（空串、不拒绝）。
+            std::vector<Id3FrameSpec> frames;
+            frames.push_back(
+                Id3FrameSpec(std::string("USLT"), groupedUsltPayload("GROUPED LOSES"), 0x0020));
+            const std::vector<char> bytes = buildMp3WithId3Frames(3, frames);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mp3_group_only.mp3", bytes).empty());
+            expected.push_back(ExpectedTrack { "mp3_group_only.mp3", "" });
+        }
+        {
+            // 分组 USLT 排在正常 USLT 之前：跳过分组帧，返回正常帧文本。
+            std::vector<Id3FrameSpec> frames;
+            frames.push_back(
+                Id3FrameSpec(std::string("USLT"), groupedUsltPayload("GROUPED LOSES"), 0x0020));
+            frames.push_back(Id3FrameSpec(std::string("USLT"), makeUsltUtf8("", "NORMAL WINS")));
+            const std::vector<char> bytes = buildMp3WithId3Frames(3, frames);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mp3_group_then_normal.mp3", bytes).empty());
+            expected.push_back(ExpectedTrack { "mp3_group_then_normal.mp3", "NORMAL WINS" });
+        }
+        {
+            // ID3v2.4 分组位（0x0040）同样按「候选不存在」跳过。
+            std::vector<Id3FrameSpec> frames;
+            frames.push_back(Id3FrameSpec(std::string("USLT"), groupedUsltPayload("V24 GROUPED"),
+                                          0x0040));
+            const std::vector<char> bytes = buildMp3WithId3Frames(4, frames);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mp3_v24_group_only.mp3", bytes).empty());
+            expected.push_back(ExpectedTrack { "mp3_v24_group_only.mp3", "" });
+        }
+        {
+            std::vector<Id3FrameSpec> frames;
+            frames.push_back(Id3FrameSpec(std::string("USLT"), groupedUsltPayload("V24 GROUPED"),
+                                          0x0040));
+            frames.push_back(
+                Id3FrameSpec(std::string("USLT"), makeUsltUtf8("", "V24 NORMAL WINS")));
+            const std::vector<char> bytes = buildMp3WithId3Frames(4, frames);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mp3_v24_group_then_normal.mp3", bytes).empty());
+            expected.push_back(
+                ExpectedTrack { "mp3_v24_group_then_normal.mp3", "V24 NORMAL WINS" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 flac VorbisComment lyrics are readable per track "
+              "through Player::trackLyrics")
     {
         TempMediaDir temp("lyr11_flac");
         std::vector<ExpectedTrack> expected;
@@ -2220,13 +2371,31 @@ TEST_SUITE("EmbeddedLyricsPlayer")
             expected.push_back(ExpectedTrack { "m4a_lyrics.m4a", "M4A 歌词\n第二行" });
         }
         {
+            // data type 2 = UTF-16 原始字节（未转码）：UTF-16LE "AB" 含内部 NUL ⇒
+            // encoding 拒绝（旧实现经 av_dict 截成 "A" 返回）。
+            const std::string utf16le("A\0B\0", 4);
+            const std::vector<char> bytes = buildM4aWithLyrics(utf16le, 2);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("m4a_utf16le_type2.m4a", bytes).empty());
+            expected.push_back(ExpectedTrack { "m4a_utf16le_type2.m4a", "" });
+        }
+        {
+            // data type 2 UTF-16BE "AB"（00 41 00 42）：首字节 NUL ⇒ encoding 拒绝。
+            const std::string utf16be("\0A\0B", 4);
+            const std::vector<char> bytes = buildM4aWithLyrics(utf16be, 2);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("m4a_utf16be_type2.m4a", bytes).empty());
+            expected.push_back(ExpectedTrack { "m4a_utf16be_type2.m4a", "" });
+        }
+        {
             std::string raw = "A";
             raw.push_back(static_cast<char>(0xFF));
             raw += "B";
             const std::vector<char> bytes = buildM4aWithLyrics(raw);
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("m4a_invalid.m4a", bytes).empty());
-            expected.push_back(ExpectedTrack { "m4a_invalid.m4a", "A" + std::string(kReplacement) + "B" });
+            expected.push_back(
+                ExpectedTrack { "m4a_invalid.m4a", "A" + std::string(kReplacement) + "B" });
         }
         {
             const std::vector<char> bytes = buildM4aWithLyrics(" \n\t");
@@ -2362,6 +2531,28 @@ TEST_SUITE("EmbeddedLyricsPlayer")
             expected.push_back(ExpectedTrack { "asf_blank.asf", "after blank" });
         }
         {
+            // 键族按字典序（ASCII 小写化 key 升序）取首条非空白：插入顺序与字典序相反，
+            // 字典序第一条 lyrics-eng 胜出，而非先插入的 lyrics-zho。
+            const std::vector<char> bytes = injectAsfMetadata(
+                asfSource,
+                { std::make_pair(std::string("lyrics-zho"), utf16LeAscii("ZHO LOSES")),
+                  std::make_pair(std::string("lyrics-fra"), utf16LeAscii("FRA LOSES")),
+                  std::make_pair(std::string("lyrics-eng"), utf16LeAscii("ENG WINS")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("asf_key_order.asf", bytes).empty());
+            expected.push_back(ExpectedTrack { "asf_key_order.asf", "ENG WINS" });
+        }
+        {
+            // 字典序第一条空白 ⇒ 继续按字典序取第二条非空白。
+            const std::vector<char> bytes = injectAsfMetadata(
+                asfSource,
+                { std::make_pair(std::string("lyrics-zho"), utf16LeAscii("ZHO FALLBACK")),
+                  std::make_pair(std::string("lyrics-eng"), utf16LeAscii(" \t\r\n")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("asf_key_fallback.asf", bytes).empty());
+            expected.push_back(ExpectedTrack { "asf_key_fallback.asf", "ZHO FALLBACK" });
+        }
+        {
             REQUIRE(!temp.write("asf_none.asf", asfSource).empty());
             expected.push_back(ExpectedTrack { "asf_none.asf", "" });
         }
@@ -2397,7 +2588,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
     // UI-LYR11 P2（#660）：ogg / mkv / mka / opus / aiff / aif / wav
     // =======================================================================
 
-    TEST_CASE("UI-LYR11 P2 ogg VorbisComment lyrics are readable per track through Player::trackLyrics")
+    TEST_CASE("UI-LYR11 P2 ogg VorbisComment lyrics are readable per track "
+              "through Player::trackLyrics")
     {
         TempMediaDir temp("lyr11p2_ogg");
         std::vector<ExpectedTrack> expected;
@@ -2466,7 +2658,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         checkScannedTracks(player, callback, expected);
     }
 
-    TEST_CASE("UI-LYR11 P2 mkv/mka Matroska Tags lyrics are readable per track through Player::trackLyrics")
+    TEST_CASE("UI-LYR11 P2 mkv/mka Matroska Tags lyrics are readable per track "
+              "through Player::trackLyrics")
     {
         TempMediaDir temp("lyr11p2_mkv");
         std::vector<ExpectedTrack> expected;
@@ -2633,7 +2826,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         checkScannedTracks(player, callback, expected);
     }
 
-    TEST_CASE("UI-LYR11 P2 aiff/aif ID3 chunk USLT lyrics are readable per track through Player::trackLyrics")
+    TEST_CASE("UI-LYR11 P2 aiff/aif ID3 chunk USLT lyrics are readable per track "
+              "through Player::trackLyrics")
     {
         TempMediaDir temp("lyr11p2_aiff");
         std::vector<ExpectedTrack> expected;
@@ -2642,9 +2836,9 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         typedef std::pair<std::string, std::vector<char> > Chunk;
 
         {
-            const std::vector<char> bytes
-                = buildAiffWithChunks({ Chunk("COMM", comm), Chunk("SSND", ssnd),
-                                        Chunk("ID3 ", makeId3ChunkWithUslt("", "AIFF 歌词\r\n第二行")) });
+            const std::vector<char> bytes = buildAiffWithChunks(
+                { Chunk("COMM", comm), Chunk("SSND", ssnd),
+                  Chunk("ID3 ", makeId3ChunkWithUslt("", "AIFF 歌词\r\n第二行")) });
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("aiff_id3.aiff", bytes).empty());
             expected.push_back(ExpectedTrack { "aiff_id3.aiff", "AIFF 歌词\r\n第二行" });
@@ -2689,8 +2883,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
             const std::vector<char> body = utf16LeAscii("AIFF UTF16");
             text.insert(text.end(), body.begin(), body.end());
             std::vector<std::pair<std::string, std::vector<char> > > frames;
-            frames.push_back(
-                std::make_pair(std::string("USLT"), makeUslt(0x01, "eng", std::vector<char>(), text)));
+            frames.push_back(std::make_pair(
+                std::string("USLT"), makeUslt(0x01, "eng", std::vector<char>(), text)));
             const std::vector<char> bytes
                 = buildAiffWithChunks({ Chunk("COMM", comm),
                                         Chunk("ID3 ", makeId3ChunkPayload(frames, false)),
@@ -2752,7 +2946,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         checkScannedTracks(player, callback, expected);
     }
 
-    TEST_CASE("UI-LYR11 P2 wav id3/ID3 chunk USLT lyrics are readable per track through Player::trackLyrics")
+    TEST_CASE("UI-LYR11 P2 wav id3/ID3 chunk USLT lyrics are readable per track "
+              "through Player::trackLyrics")
     {
         TempMediaDir temp("lyr11p2_wav");
         std::vector<ExpectedTrack> expected;
@@ -2771,7 +2966,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         {
             const std::vector<char> bytes
                 = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
-                                       Chunk("id3 ", makeId3ChunkWithUslt("", "wav lowercase id3")) });
+                                       Chunk("id3 ",
+                                             makeId3ChunkWithUslt("", "wav lowercase id3")) });
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("wav_id3_lowercase.wav", bytes).empty());
             expected.push_back(ExpectedTrack { "wav_id3_lowercase.wav", "wav lowercase id3" });
@@ -2811,7 +3007,8 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         {
             const std::vector<char> bytes
                 = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
-                                       Chunk("ID3 ", makeId3ChunkWithUslt("", "奇数 ID3 尾部", true)) });
+                                       Chunk("ID3 ",
+                                             makeId3ChunkWithUslt("", "奇数 ID3 尾部", true)) });
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("wav_odd_id3_tail.wav", bytes).empty());
             expected.push_back(ExpectedTrack { "wav_odd_id3_tail.wav", "奇数 ID3 尾部" });
@@ -2887,6 +3084,48 @@ TEST_SUITE("EmbeddedLyricsPlayer")
         REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
                         "scan timeout");
         checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 P2 http URL embedded lyrics stay empty")
+    {
+        TempMediaDir temp("lyr11p2_http");
+        const std::vector<char> fmt = wavFmtPayload(1, 8000, 16);
+        const std::vector<char> pcm = wavPcmSamples(800, 1, 16);
+        const std::vector<char> wavBytes
+            = buildWavWithChunks({ std::make_pair(std::string("fmt "), fmt),
+                                   std::make_pair(std::string("data"), pcm),
+                                   std::make_pair(std::string("ID3 "),
+                                                  makeId3ChunkWithUslt("", "HTTP 歌词")) });
+        REQUIRE(!wavBytes.empty());
+        REQUIRE(!temp.write("local.wav", wavBytes).empty());
+
+        {
+            // 对照：同一份字节走本地文件探测时内嵌歌词可读。
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+            player.addMusicDirectory(temp.dir());
+            REQUIRE_MESSAGE(waitForScannedTracks(player, callback, 1), "scan timeout");
+            CHECK(callback.error_count.load() == 0);
+            CHECK(player.trackLyrics(0) == "HTTP 歌词");
+        }
+
+        const std::vector<uint8_t> serverBytes(wavBytes.begin(), wavBytes.end());
+        sb_httpmock::MockHttpServer server(serverBytes);
+        REQUIRE(server.port() > 0);
+        const std::string url = server.url("/lyrics.wav");
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addTrack(url);
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, 1), "scan timeout");
+        CHECK(callback.error_count.load() == 0);
+        CHECK(player.trackCount() == 1);
+        CHECK(player.trackLyrics(0).empty());
+        CHECK(player.trackDuration(0) > 0);
     }
 
     TEST_CASE("UI-LYR11 P2 shared MKVExtractor w64/au/nsp/amr containers stay empty")

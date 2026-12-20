@@ -296,7 +296,8 @@ status_t ASFExtractor::initWithFFmpegDemux()
          m_audioPacketCount);
     m_lyrics = lyricsCollector.text();
     if (m_lyrics.empty() && lyricsCollector.rejected()) {
-        LOGW("lyrics rejected path=%s reason=%s bytes=%zu", lyrics_tag::sourcePath(m_dataSource).c_str(),
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+             lyrics_tag::sourcePath(m_dataSource).c_str(),
              lyrics_tag::reasonName(lyricsCollector.rejectReason()),
              lyricsCollector.rejectBytes());
     }

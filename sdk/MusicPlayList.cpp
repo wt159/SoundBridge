@@ -1034,7 +1034,9 @@ MusicPlayList::ScanProbeOutcome MusicPlayList::probeMusicFile(const std::string 
     signalProperties.durationMs    = signalProperties.spec.durationMs;
     signalProperties.dataSize      = 0;
     // 内嵌歌词与 spec / durationMs 同批（#655 / 执行票 #659）：探测期已解析并归一化。
-    musicProperties->lyrics        = extractor->getLyrics();
+    // 网络源内嵌歌词恒空串（规格 §8.12 P1/P2 注记）：*不允许*读出并暴露给列表快照。
+    musicProperties->lyrics        = fileProperties.urlSource ? std::string()
+                                                              : extractor->getLyrics();
     // 探测结束即释放构造租约（streaming-playback-spec.md §4.5）：条目只留数据源对象、
     // extractor 与已解析元数据，常驻句柄数不再随条目数增长。播放前由 PlaybackTask 重开。
     processProperties.source->release();
