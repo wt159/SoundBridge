@@ -1,6 +1,7 @@
 #include "AIFFExtractor.h"
 #include "ErrorUtils.h"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -125,6 +126,7 @@ status_t AIFFExtractor::init()
 {
     off64_t offset = 0, fileSize = 0;
     int invalidChunkCount = 0;
+    lyrics_tag::Collector lyricsCollector;
     m_dataSource->getSize(&fileSize);
     while (1) {
         if (offset >= fileSize) {
@@ -213,6 +215,12 @@ status_t AIFFExtractor::init()
                 m_validFormat = false;
                 break;
             }
+        } else if (ck.chunkID == kChunkID_ID3) {
+            // #660 P2：`ID3 ` chunk 有界读入内存，交既有 ID3 解析 USLT（与 mp3 同一份规则）。
+            // 只影响歌词：读不足 / 非 ID3 头静默，chunk 偏移与奇偶 padding 仍走下方统一规则。
+            lyrics_tag::collectUsltFromId3Chunk(m_dataSource, offset, ck.chunkSize,
+                                                lyricsCollector);
+            offset += static_cast<off64_t>(ck.chunkSize);
         } else {
             // 未知 chunk（`CHAN` 通道布局、`FLLR` 填充、AIFC 扩展块…）：**连 payload 一起跳过**。
             // 只计数不前进会把 payload 当下一段头继续读，累计超限后整个文件判死——真实世界的
@@ -244,6 +252,14 @@ status_t AIFFExtractor::init()
 
     if (!m_validFormat) {
         return NO_INIT;
+    }
+
+    m_lyrics = lyricsCollector.text();
+    if (m_lyrics.empty() && lyricsCollector.rejected()) {
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+             lyrics_tag::sourcePath(m_dataSource).c_str(),
+             lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+             lyricsCollector.rejectBytes());
     }
 
     m_audioCodecID = AUDIO_CODEC_ID_NONE;

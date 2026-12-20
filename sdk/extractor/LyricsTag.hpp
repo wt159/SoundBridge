@@ -21,6 +21,8 @@
 #include <cstdint>
 #include <string>
 
+struct ID3;
+
 namespace lyrics_tag {
 
 enum class Reason {
@@ -82,11 +84,36 @@ private:
     size_t m_rejectBytes  = 0;
 };
 
+// VorbisComment 字节视图（#660 P2）：FLAC（DataSource 区间）与 OGG（按 lacing 跨页
+// 重组的第 2 个 packet）共用同一份 `KEY=value` 解析状态机，不复制第二份解析。
+// read(rel, out, len) 只允许访问 [0, size())，越界 / 短读返回 false。
+class VorbisCommentView {
+public:
+    virtual ~VorbisCommentView() { }
+    virtual uint64_t size() const = 0;
+    virtual bool read(uint64_t rel, char *out, size_t len) const = 0;
+};
+
 // VorbisComment payload（`u32le vendor_len + vendor + u32le count + count×(u32le entry_len + "KEY=value")`）
 // 自 DataSource 的 [offset, offset+size) 流式读取：先全部 LYRICS（文件顺序），无结果再全部
 // UNSYNCEDLYRICS（文件顺序）。所有边界检查失败只记一条 malformed；非歌词条目只按 offset 跳过，
 // 不分配/不读入；值超 256 KiB 不读入，直接记 oversize。
 void parseVorbisComment(DataSourceBase *source, off64_t offset, uint64_t size, Collector &collector);
+
+// 同一份 VorbisComment 解析（OGG 跨页 packet 经 VorbisCommentView 喂入）。
+void parseVorbisComment(const VorbisCommentView &view, Collector &collector);
+
+// ID3v2.3 / 2.4 `USLT` 选帧（#656 / #657 / 执行票 #659）：空 content descriptor 的帧全部
+// 优先于非空描述帧，各档内按帧序；逐候选被拒或空白继续，首条归一化后非空白者胜出。
+// mp3（DataSource ID3）与 aiff / wav（ID3 chunk 内存 ID3）共用这一份实现。
+void collectUslt(const ID3 &id3, Collector &collector);
+
+// 容器 ID3 chunk（AIFF `ID3 ` / WAV `id3 ` / `ID3 `）的 [offset, offset+chunkSize)：
+// 按 min(chunkSize, 文件剩余) 有界读入内存（不超过 ID3 自身的 3 MiB 标签上限，不按声明
+// 长度盲分配），交既有 ID3 解析 `USLT` 写入 collector；读不足 / 非 ID3 头静默返回，
+// 不与越界 chunk 纠缠。容器循环的偏移与 padding 语义由各提取器自己保持。
+void collectUsltFromId3Chunk(DataSourceBase *source, off64_t offset, uint64_t chunkSize,
+                             Collector &collector);
 
 // avformat 字典字符串值（FFmpeg 已转成 UTF-8）→ 统一归一后喂 collector。
 // valueLen 超限时不拷贝，直接记 oversize。

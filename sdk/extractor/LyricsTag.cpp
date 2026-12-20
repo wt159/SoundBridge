@@ -1,4 +1,5 @@
 #include "LyricsTag.hpp"
+#include "mp3/ID3.h"
 
 #include <algorithm>
 #include <cstring>
@@ -222,12 +223,41 @@ std::string decodeUtf16(const uint8_t *data, size_t size, bool bigEndian)
     return out;
 }
 
-// 有界区域读取（VorbisComment）：所有访问都不越过 [begin, begin+size)。
-bool readU32Le(DataSourceBase *source, uint64_t begin, uint64_t rel, uint32_t &out)
+// DataSource 区间 → VorbisCommentView（FLAC 的既有入口走这一层，行为逐字不变）。
+class SourceCommentView : public VorbisCommentView {
+public:
+    SourceCommentView(DataSourceBase *source, uint64_t begin, uint64_t size)
+        : m_source(source)
+        , m_begin(begin)
+        , m_size(size)
+    {
+    }
+
+    uint64_t size() const override { return m_size; }
+
+    bool read(uint64_t rel, char *out, size_t len) const override
+    {
+        if (len == 0) {
+            return true;
+        }
+        if (rel > m_size || len > m_size - rel) {
+            return false;
+        }
+        const off64_t off = static_cast<off64_t>(m_begin + rel);
+        return m_source->readAt(off, out, len) == static_cast<ssize_t>(len);
+    }
+
+private:
+    DataSourceBase *m_source;
+    uint64_t m_begin;
+    uint64_t m_size;
+};
+
+// 有界区域读取（VorbisComment）：所有访问都不越过 [0, view.size())。
+bool readU32Le(const VorbisCommentView &view, uint64_t rel, uint32_t &out)
 {
     uint8_t buf[4];
-    const off64_t off = static_cast<off64_t>(begin + rel);
-    if (source->readAt(off, buf, sizeof(buf)) != static_cast<ssize_t>(sizeof(buf))) {
+    if (!view.read(rel, reinterpret_cast<char *>(buf), sizeof(buf))) {
         return false;
     }
     out = static_cast<uint32_t>(buf[0]) | (static_cast<uint32_t>(buf[1]) << 8)
@@ -235,13 +265,12 @@ bool readU32Le(DataSourceBase *source, uint64_t begin, uint64_t rel, uint32_t &o
     return true;
 }
 
-bool readBytes(DataSourceBase *source, uint64_t begin, uint64_t rel, char *out, size_t len)
+bool readBytes(const VorbisCommentView &view, uint64_t rel, char *out, size_t len)
 {
     if (len == 0) {
         return true;
     }
-    const off64_t off = static_cast<off64_t>(begin + rel);
-    return source->readAt(off, out, len) == static_cast<ssize_t>(len);
+    return view.read(rel, out, len);
 }
 
 bool equalsAsciiIgnoreCase(const char *a, size_t aLen, const char *b)
@@ -267,14 +296,14 @@ bool equalsAsciiIgnoreCase(const char *a, size_t aLen, const char *b)
 }
 
 // 单趟扫描：结构畸形返回 false（由调用方记一条 malformed）。
-bool scanVorbisPass(DataSourceBase *source, uint64_t begin, uint64_t size, const char *wantedKey,
-                    Collector &collector)
+bool scanVorbisPass(const VorbisCommentView &view, const char *wantedKey, Collector &collector)
 {
+    const uint64_t size = view.size();
     if (size < 4) {
         return false;
     }
     uint32_t vendorLen = 0;
-    if (!readU32Le(source, begin, 0, vendorLen)) {
+    if (!readU32Le(view, 0, vendorLen)) {
         return false;
     }
     if (vendorLen > size - 4) {
@@ -285,7 +314,7 @@ bool scanVorbisPass(DataSourceBase *source, uint64_t begin, uint64_t size, const
         return false;
     }
     uint32_t count = 0;
-    if (!readU32Le(source, begin, rel, count)) {
+    if (!readU32Le(view, rel, count)) {
         return false;
     }
     rel += 4;
@@ -297,7 +326,7 @@ bool scanVorbisPass(DataSourceBase *source, uint64_t begin, uint64_t size, const
             return false;
         }
         uint32_t entryLen = 0;
-        if (!readU32Le(source, begin, rel, entryLen)) {
+        if (!readU32Le(view, rel, entryLen)) {
             return false;
         }
         rel += 4;
@@ -307,7 +336,7 @@ bool scanVorbisPass(DataSourceBase *source, uint64_t begin, uint64_t size, const
         // 只读键前缀（最多 16 字节）以定位 '='；其它键不读入、不分配。
         const size_t keyProbe = std::min<size_t>(entryLen, 16);
         char probe[16];
-        if (keyProbe > 0 && !readBytes(source, begin, rel, probe, keyProbe)) {
+        if (keyProbe > 0 && !readBytes(view, rel, probe, keyProbe)) {
             return false;
         }
         size_t eqPos = keyProbe;
@@ -328,7 +357,7 @@ bool scanVorbisPass(DataSourceBase *source, uint64_t begin, uint64_t size, const
             } else {
                 std::string raw(static_cast<size_t>(valueLen), '\0');
                 if (valueLen > 0
-                    && !readBytes(source, begin, rel + eqPos + 1, &raw[0],
+                    && !readBytes(view, rel + eqPos + 1, &raw[0],
                                   static_cast<size_t>(valueLen))) {
                     return false;
                 }
@@ -341,6 +370,10 @@ bool scanVorbisPass(DataSourceBase *source, uint64_t begin, uint64_t size, const
     }
     return true;
 }
+
+// 与 ID3.cpp 的 kMaxMetadataSize 同口径（3 MiB）：超过它的 ID3 头会被 ID3 自己拒绝，
+// 这里提前挡住，避免按 chunkSize / 声明长度做大分配。
+const uint64_t kMaxId3TagBodyBytes = 3 * 1024 * 1024;
 
 } // namespace
 
@@ -503,19 +536,101 @@ void parseVorbisComment(DataSourceBase *source, off64_t offset, uint64_t size, C
     if (source == nullptr || offset < 0 || collector.hasText()) {
         return;
     }
-    const uint64_t begin = static_cast<uint64_t>(offset);
+    const SourceCommentView view(source, static_cast<uint64_t>(offset), size);
+    parseVorbisComment(view, collector);
+}
+
+void parseVorbisComment(const VorbisCommentView &view, Collector &collector)
+{
+    if (collector.hasText()) {
+        return;
+    }
     Normalized malformed;
     malformed.reason = Reason::Malformed;
-    if (!scanVorbisPass(source, begin, size, "LYRICS", collector)) {
+    if (!scanVorbisPass(view, "LYRICS", collector)) {
         collector.considerNormalized(malformed, 0);
         return;
     }
     if (!collector.hasText()) {
-        if (!scanVorbisPass(source, begin, size, "UNSYNCEDLYRICS", collector)) {
+        if (!scanVorbisPass(view, "UNSYNCEDLYRICS", collector)) {
             collector.considerNormalized(malformed, 0);
             return;
         }
     }
+}
+
+void collectUslt(const ID3 &id3, Collector &collector)
+{
+    for (int pass = 0; pass < 2 && !collector.hasText(); ++pass) {
+        const bool wantEmptyDescriptor = (pass == 0);
+        ID3::Iterator it(id3, "USLT");
+        while (!it.done() && !collector.hasText()) {
+            size_t len         = 0;
+            const uint8_t *raw = it.getData(&len);
+            if (raw != nullptr) {
+                const Candidate candidate = decodeUslt(raw, len);
+                // 结构畸形（描述符都无法定位）归入非空描述档，仍参与拒绝记录。
+                const bool descriptorEmpty = candidate.normalized.reason == Reason::Malformed
+                    ? false
+                    : candidate.emptyDescriptor;
+                if (descriptorEmpty == wantEmptyDescriptor) {
+                    collector.consider(candidate);
+                }
+            }
+            it.next();
+        }
+    }
+}
+
+void collectUsltFromId3Chunk(DataSourceBase *source, off64_t offset, uint64_t chunkSize,
+                             Collector &collector)
+{
+    if (source == nullptr || offset < 0 || collector.hasText()) {
+        return;
+    }
+    off64_t fileSize = 0;
+    if (source->getSize(&fileSize) != sdk_utils::OK || fileSize <= offset) {
+        return;
+    }
+    const uint64_t available = static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(offset);
+    const uint64_t limit     = std::min<uint64_t>(chunkSize, available);
+    if (limit < 10) {
+        return;
+    }
+    uint8_t header[10];
+    if (source->readAt(offset, header, sizeof(header))
+        != static_cast<ssize_t>(sizeof(header))) {
+        return;
+    }
+    if (std::memcmp(header, "ID3", 3) != 0) {
+        return;
+    }
+    // ID3v2 头 size 是 4 字节 syncsafe 整数（最高位必须为 0）。
+    for (int i = 6; i < 10; ++i) {
+        if ((header[i] & 0x80) != 0) {
+            return;
+        }
+    }
+    const uint64_t tagBody = (static_cast<uint64_t>(header[6]) << 21)
+        | (static_cast<uint64_t>(header[7]) << 14)
+        | (static_cast<uint64_t>(header[8]) << 7) | static_cast<uint64_t>(header[9]);
+    if (tagBody > kMaxId3TagBodyBytes) {
+        return;
+    }
+    const uint64_t tagBytes = 10 + tagBody;
+    if (tagBytes > limit) {
+        return; // 声明长度超出 chunk 或文件剩余：读不足，按无标签静默
+    }
+    std::vector<uint8_t> data(static_cast<size_t>(tagBytes));
+    if (source->readAt(offset, data.data(), data.size())
+        != static_cast<ssize_t>(data.size())) {
+        return;
+    }
+    ID3 id3(data.data(), data.size(), true);
+    if (!id3.isValid()) {
+        return;
+    }
+    collectUslt(id3, collector);
 }
 
 void considerUtf8Value(Collector &collector, const char *value, size_t valueLen)

@@ -7,12 +7,15 @@
 // 坏长度只判 malformed / 超限值不读入），以及 MP3 的 USLT 选帧优先级。
 
 #include "../fixtures/RealMediaFixture.hpp"
+#include "../fixtures/SyntheticAiff.hpp"
+#include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
 #include "../mocks/PlayerMocks.hpp"
 #include <FileSource.h>
 #include <LyricsTag.hpp>
 #include <doctest/doctest.h>
 #include <mp3/MP3Extractor.h>
+#include <wav/WAVExtractor.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1525,6 +1528,535 @@ void checkScannedTracks(soundbridge::Player &player, MockPlayerCallbacks &callba
 
 } // namespace
 
+// ===========================================================================
+// P2（#660）容器夹具构造器：Ogg lacing / 跨页重组、Matroska Tags、AIFF/WAV
+// chunk 列表。全部合成或改写临时目录里的副本，不落库任何二进制素材。
+// ===========================================================================
+
+namespace {
+
+// ---- Ogg 页 / lacing / CRC（多项式 0x04C11DB7，无反射、无终值 XOR）----
+
+struct OggPage {
+    uint8_t headerType = 0;
+    uint64_t granule   = 0;
+    uint32_t serial    = 0;
+    uint32_t sequence  = 0;
+    std::vector<uint8_t> segments;
+    std::vector<char> payload;
+};
+
+uint32_t oggCrc32(const char *data, size_t size)
+{
+    static uint32_t table[256];
+    static bool tableReady = false;
+    if (!tableReady) {
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t r = i << 24;
+            for (int bit = 0; bit < 8; ++bit) {
+                r = (r & 0x80000000u) != 0 ? ((r << 1) ^ 0x04C11DB7u) : (r << 1);
+            }
+            table[i] = r;
+        }
+        tableReady = true;
+    }
+    uint32_t crc = 0;
+    for (size_t i = 0; i < size; ++i) {
+        const uint8_t byte = static_cast<uint8_t>(data[i]);
+        crc = (crc << 8) ^ table[((crc >> 24) & 0xFFu) ^ byte];
+    }
+    return crc;
+}
+
+bool parseOggPages(const std::vector<char> &bytes, std::vector<OggPage> &pages)
+{
+    pages.clear();
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        if (bytes.size() - offset < 27 || std::memcmp(&bytes[offset], "OggS", 4) != 0) {
+            return false;
+        }
+        OggPage page;
+        page.headerType   = static_cast<uint8_t>(bytes[offset + 5]);
+        page.granule      = readU64Le(bytes, offset + 6);
+        page.serial       = readU32Le(bytes, offset + 14);
+        page.sequence     = readU32Le(bytes, offset + 18);
+        const size_t numSegments = static_cast<uint8_t>(bytes[offset + 26]);
+        if (bytes.size() - offset < 27 + numSegments) {
+            return false;
+        }
+        size_t payloadSize = 0;
+        for (size_t i = 0; i < numSegments; ++i) {
+            const uint8_t len = static_cast<uint8_t>(bytes[offset + 27 + i]);
+            page.segments.push_back(len);
+            payloadSize += len;
+        }
+        const size_t payloadStart = offset + 27 + numSegments;
+        if (bytes.size() - payloadStart < payloadSize) {
+            return false;
+        }
+        page.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(payloadStart),
+                            bytes.begin()
+                                + static_cast<std::ptrdiff_t>(payloadStart + payloadSize));
+        pages.push_back(page);
+        offset = payloadStart + payloadSize;
+    }
+    return !pages.empty();
+}
+
+std::vector<char> buildOggPage(const OggPage &fields)
+{
+    std::vector<char> page;
+    appendString(page, "OggS");
+    page.push_back('\0');
+    page.push_back(static_cast<char>(fields.headerType));
+    appendU64Le(page, fields.granule);
+    appendU32Le(page, fields.serial);
+    appendU32Le(page, fields.sequence);
+    appendU32Le(page, 0); // CRC 占位，页定型后回填
+    page.push_back(static_cast<char>(fields.segments.size()));
+    for (size_t i = 0; i < fields.segments.size(); ++i) {
+        page.push_back(static_cast<char>(fields.segments[i]));
+    }
+    page.insert(page.end(), fields.payload.begin(), fields.payload.end());
+    writeU32Le(page, 22, oggCrc32(&page[0], page.size()));
+    return page;
+}
+
+// 把一个完整 packet 编成 1..N 页：首页 headerType = firstHeaderType（0x00 新包），
+// 后续页 0x01（continued）；每页最多 maxSegmentsPerPage 个 lacing 段（1..255）。
+// lacing 整除 255 时补一个 0 长度终止段——与真实编码器一致。
+std::vector<char> buildOggPacketPages(const std::vector<char> &packet, uint32_t serial,
+                                      uint32_t &nextSequence, size_t maxSegmentsPerPage,
+                                      uint8_t firstHeaderType)
+{
+    std::vector<uint8_t> lacing;
+    size_t remaining = packet.size();
+    while (remaining >= 255) {
+        lacing.push_back(255);
+        remaining -= 255;
+    }
+    lacing.push_back(static_cast<uint8_t>(remaining));
+
+    std::vector<char> out;
+    size_t segIndex   = 0;
+    size_t payloadPos = 0;
+    bool first        = true;
+    while (segIndex < lacing.size()) {
+        const size_t take = std::min(maxSegmentsPerPage, lacing.size() - segIndex);
+        OggPage page;
+        page.headerType = first ? firstHeaderType : static_cast<uint8_t>(0x01);
+        page.granule    = 0;
+        page.serial     = serial;
+        page.sequence   = nextSequence++;
+        size_t payloadLen = 0;
+        for (size_t i = 0; i < take; ++i) {
+            const uint8_t len = lacing[segIndex + i];
+            page.segments.push_back(len);
+            payloadLen += len;
+        }
+        page.payload.assign(packet.begin() + static_cast<std::ptrdiff_t>(payloadPos),
+                            packet.begin() + static_cast<std::ptrdiff_t>(payloadPos + payloadLen));
+        const std::vector<char> raw = buildOggPage(page);
+        out.insert(out.end(), raw.begin(), raw.end());
+        segIndex += take;
+        payloadPos += payloadLen;
+        first = false;
+    }
+    return out;
+}
+
+// 用新 header packet 重建真实 Ogg/Opus 文件：保留 packetPageIndex 之前的页（OpusHead /
+// Vorbis 识别头）与之后的音频页；新 packet 可占 1..N 页，后续页序号顺延并重算 CRC。
+std::vector<char> rebuildOggHeaderPacket(const std::vector<char> &source, size_t packetPageIndex,
+                                         const std::vector<char> &packet,
+                                         size_t maxSegmentsPerPage)
+{
+    std::vector<OggPage> pages;
+    if (!parseOggPages(source, pages) || packetPageIndex >= pages.size()) {
+        return std::vector<char>();
+    }
+    std::vector<char> out;
+    for (size_t i = 0; i < packetPageIndex; ++i) {
+        const std::vector<char> raw = buildOggPage(pages[i]);
+        out.insert(out.end(), raw.begin(), raw.end());
+    }
+    uint32_t nextSequence = pages[packetPageIndex].sequence;
+    const std::vector<char> replacement = buildOggPacketPages(
+        packet, pages[packetPageIndex].serial, nextSequence, maxSegmentsPerPage, 0x00);
+    out.insert(out.end(), replacement.begin(), replacement.end());
+    for (size_t i = packetPageIndex + 1; i < pages.size(); ++i) {
+        OggPage page      = pages[i];
+        page.sequence     = nextSequence++;
+        const std::vector<char> raw = buildOggPage(page);
+        out.insert(out.end(), raw.begin(), raw.end());
+    }
+    return out;
+}
+
+std::vector<char> makeVorbisCommentPacket(const std::vector<std::string> &entries)
+{
+    std::vector<char> packet;
+    appendBytes(packet, "\x03vorbis", 7);
+    const std::vector<char> payload = buildVorbisPayload("Xiph.Org libVorbis I", entries);
+    packet.insert(packet.end(), payload.begin(), payload.end());
+    return packet;
+}
+
+std::vector<char> makeOpusTagsPacket(const std::vector<std::string> &entries)
+{
+    std::vector<char> packet;
+    appendString(packet, "OpusTags");
+    const std::vector<char> payload = buildVorbisPayload("libopus 1.1", entries);
+    packet.insert(packet.end(), payload.begin(), payload.end());
+    return packet;
+}
+
+// ---- EBML / Matroska Tags（在真实 mkv/mka 的 Tags 位置原位换内容，总长不变）----
+
+bool readEbmlVint(const std::vector<char> &data, size_t pos, uint64_t &value, size_t &length)
+{
+    if (pos >= data.size()) {
+        return false;
+    }
+    const uint8_t first = static_cast<uint8_t>(data[pos]);
+    size_t len          = 1;
+    uint8_t mask        = 0x80;
+    while (len <= 8 && (first & mask) == 0) {
+        mask >>= 1;
+        ++len;
+    }
+    if (len > 8 || pos + len > data.size()) {
+        return false;
+    }
+    value = static_cast<uint64_t>(first & (mask - 1));
+    for (size_t i = 1; i < len; ++i) {
+        value = (value << 8) | static_cast<uint8_t>(data[pos + i]);
+    }
+    length = len;
+    return true;
+}
+
+bool readEbmlId(const std::vector<char> &data, size_t pos, uint64_t &id, size_t &length)
+{
+    uint64_t stripped = 0;
+    size_t len        = 0;
+    if (!readEbmlVint(data, pos, stripped, len)) {
+        return false;
+    }
+    uint64_t raw = 0;
+    for (size_t i = 0; i < len; ++i) {
+        raw = (raw << 8) | static_cast<uint8_t>(data[pos + i]);
+    }
+    id     = raw;
+    length = len;
+    return true;
+}
+
+void appendEbmlId(std::vector<char> &out, uint64_t id)
+{
+    size_t len = 4;
+    if (id <= 0xFFull) {
+        len = 1;
+    } else if (id <= 0xFFFFull) {
+        len = 2;
+    } else if (id <= 0xFFFFFFull) {
+        len = 3;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        out.push_back(static_cast<char>((id >> (8 * (len - 1 - i))) & 0xFFu));
+    }
+}
+
+void appendEbmlSize(std::vector<char> &out, uint64_t value)
+{
+    size_t len = 1;
+    while (len < 8 && value >= ((static_cast<uint64_t>(1) << (7 * len)) - 1)) {
+        ++len;
+    }
+    const uint64_t encoded = value | (static_cast<uint64_t>(1) << (7 * len));
+    for (size_t i = 0; i < len; ++i) {
+        out.push_back(static_cast<char>((encoded >> (8 * (len - 1 - i))) & 0xFFu));
+    }
+}
+
+std::vector<char> ebmlElement(uint64_t id, const std::vector<char> &payload)
+{
+    std::vector<char> out;
+    appendEbmlId(out, id);
+    appendEbmlSize(out, payload.size());
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
+void appendEbmlChild(std::vector<char> &parent, uint64_t id, const std::vector<char> &payload)
+{
+    const std::vector<char> child = ebmlElement(id, payload);
+    parent.insert(parent.end(), child.begin(), child.end());
+}
+
+std::vector<char> matroskaSimpleTag(const std::string &name, const std::string &value)
+{
+    std::vector<char> inner;
+    appendEbmlChild(inner, 0x45A3, bytesOf(name));  // TagName
+    appendEbmlChild(inner, 0x4487, bytesOf(value)); // TagString
+    return ebmlElement(0x67C8, inner);              // SimpleTag
+}
+
+// tagUid 为空 = 文件级 Tag（Targets 为空，落 AVFormatContext.metadata）；
+// 非空 = 指向该 TrackUID 的流级 Tag（落 AVStream.metadata）。
+std::vector<char> matroskaTag(const std::vector<std::pair<std::string, std::string>> &entries,
+                              const std::vector<char> &tagUid)
+{
+    std::vector<char> targets;
+    if (!tagUid.empty()) {
+        appendEbmlChild(targets, 0x63C5, tagUid); // TrackUID
+    }
+    std::vector<char> inner;
+    appendEbmlChild(inner, 0x63C0, targets); // Targets
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const std::vector<char> simpleTag = matroskaSimpleTag(entries[i].first, entries[i].second);
+        inner.insert(inner.end(), simpleTag.begin(), simpleTag.end());
+    }
+    return ebmlElement(0x7373, inner); // Tag
+}
+
+// 真实 TrackUID 原始字节（音频流级 Tag 必须引用它，FFmpeg 才把元数据挂到 AVStream）。
+std::vector<char> findMatroskaTrackUid(const std::vector<char> &source)
+{
+    for (size_t i = 0; i + 3 < source.size(); ++i) {
+        if (static_cast<uint8_t>(source[i]) == 0x73
+            && static_cast<uint8_t>(source[i + 1]) == 0xC5) {
+            uint64_t uidLen   = 0;
+            size_t lenBytes   = 0;
+            if (!readEbmlVint(source, i + 2, uidLen, lenBytes) || uidLen == 0 || uidLen > 8) {
+                return std::vector<char>();
+            }
+            const size_t dataStart = i + 2 + lenBytes;
+            if (dataStart + uidLen > source.size()) {
+                return std::vector<char>();
+            }
+            return std::vector<char>(
+                source.begin() + static_cast<std::ptrdiff_t>(dataStart),
+                source.begin() + static_cast<std::ptrdiff_t>(dataStart + uidLen));
+        }
+    }
+    return std::vector<char>();
+}
+
+// 把真实 mkv/mka 的 Tags 元素原位换成 tagsPayload：用 Void 元素补齐到原长度，
+// 后续元素偏移与 SeekHead 相对位置完全不变（delta 0，文件仍自洽）。
+std::vector<char> buildMatroskaWithTags(const std::vector<char> &source,
+                                        const std::vector<char> &tagsPayload)
+{
+    uint64_t id = 0;
+    uint64_t size = 0;
+    size_t idLen = 0;
+    size_t sizeLen = 0;
+    if (!readEbmlId(source, 0, id, idLen) || !readEbmlVint(source, idLen, size, sizeLen)) {
+        return std::vector<char>();
+    }
+    size_t pos = idLen + sizeLen + static_cast<size_t>(size);
+    if (!readEbmlId(source, pos, id, idLen) || !readEbmlVint(source, pos + idLen, size, sizeLen)
+        || id != 0x18538067ull) {
+        return std::vector<char>();
+    }
+    const size_t segPayloadStart = pos + idLen + sizeLen;
+    const size_t segEnd
+        = std::min(source.size(), segPayloadStart + static_cast<size_t>(size));
+    size_t tagsStart = 0;
+    size_t tagsEnd   = 0;
+    size_t child     = segPayloadStart;
+    while (child < segEnd) {
+        uint64_t childId   = 0;
+        uint64_t childSize = 0;
+        size_t cidLen      = 0;
+        size_t csizeLen    = 0;
+        if (!readEbmlId(source, child, childId, cidLen)
+            || !readEbmlVint(source, child + cidLen, childSize, csizeLen)) {
+            return std::vector<char>();
+        }
+        const size_t childEnd = child + cidLen + csizeLen + static_cast<size_t>(childSize);
+        if (childEnd > segEnd) {
+            return std::vector<char>();
+        }
+        if (childId == 0x1254C367ull) {
+            tagsStart = child;
+            tagsEnd   = childEnd;
+            break;
+        }
+        child = childEnd;
+    }
+    if (tagsStart == 0) {
+        return std::vector<char>();
+    }
+    const size_t oldTotal     = tagsEnd - tagsStart;
+    const size_t payloadLimit = oldTotal - 5; // 4 字节 ID + 1 字节短 size
+    if (payloadLimit >= 127 || tagsPayload.size() + 2 > payloadLimit) {
+        return std::vector<char>();
+    }
+    std::vector<char> payload = tagsPayload;
+    const size_t pad          = payloadLimit - payload.size(); // >= 2
+    const std::vector<char> voidElem = ebmlElement(0xEC, std::vector<char>(pad - 2, 0));
+    payload.insert(payload.end(), voidElem.begin(), voidElem.end());
+    const std::vector<char> newTags = ebmlElement(0x1254C367ull, payload);
+    if (newTags.size() != oldTotal) {
+        return std::vector<char>();
+    }
+    std::vector<char> out;
+    out.reserve(source.size());
+    out.insert(out.end(), source.begin(), source.begin() + static_cast<std::ptrdiff_t>(tagsStart));
+    out.insert(out.end(), newTags.begin(), newTags.end());
+    out.insert(out.end(), source.begin() + static_cast<std::ptrdiff_t>(tagsEnd), source.end());
+    return out;
+}
+
+// ---- AIFF / WAV chunk 列表构造器（统一偶字节对齐 padding）----
+
+void appendAiffChunk(std::vector<char> &out, const char chunkId[4],
+                     const std::vector<char> &payload)
+{
+    appendString(out, std::string(chunkId, 4));
+    appendU32Be(out, static_cast<uint32_t>(payload.size()));
+    out.insert(out.end(), payload.begin(), payload.end());
+    if ((payload.size() & 1u) != 0) {
+        out.push_back('\0');
+    }
+}
+
+std::vector<char> buildAiffWithChunks(
+    const std::vector<std::pair<std::string, std::vector<char> > > &chunks)
+{
+    std::vector<char> body;
+    appendString(body, "AIFF");
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        if (chunks[i].first.size() != 4) {
+            return std::vector<char>();
+        }
+        appendAiffChunk(body, chunks[i].first.c_str(), chunks[i].second);
+    }
+    std::vector<char> out;
+    appendString(out, "FORM");
+    appendU32Be(out, static_cast<uint32_t>(body.size()));
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+std::vector<char> aiffCommPayload(uint16_t channels, uint32_t frames, uint16_t bits,
+                                  uint32_t sampleRate)
+{
+    std::vector<char> comm(18, 0);
+    synthetic_aiff::putBE16(comm, 0, channels);
+    synthetic_aiff::putBE32(comm, 2, frames);
+    synthetic_aiff::putBE16(comm, 6, bits);
+    synthetic_aiff::putBE80(comm, 8, sampleRate);
+    return comm;
+}
+
+std::vector<char> aiffSsndPayload(uint32_t frames, uint16_t channels)
+{
+    std::vector<char> ssnd(8, 0); // offset=0, blockSize=0
+    ssnd.reserve(8 + static_cast<size_t>(frames) * channels * 2u);
+    for (uint32_t i = 0; i < frames; ++i) {
+        const uint16_t value = ((i / 32) % 2 == 0) ? 8000 : static_cast<uint16_t>(-8000);
+        for (uint16_t ch = 0; ch < channels; ++ch) {
+            ssnd.push_back(static_cast<char>((value >> 8) & 0xFF));
+            ssnd.push_back(static_cast<char>(value & 0xFF));
+        }
+    }
+    return ssnd;
+}
+
+void appendWavChunk(std::vector<char> &out, const char chunkId[4],
+                    const std::vector<char> &payload)
+{
+    appendBytes(out, chunkId, 4);
+    appendU32Le(out, static_cast<uint32_t>(payload.size()));
+    out.insert(out.end(), payload.begin(), payload.end());
+    if ((payload.size() & 1u) != 0) {
+        out.push_back('\0'); // RIFF padding 不计入 chunkSize
+    }
+}
+
+std::vector<char> buildWavWithChunks(
+    const std::vector<std::pair<std::string, std::vector<char> > > &chunks)
+{
+    std::vector<char> body;
+    appendString(body, "WAVE");
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        if (chunks[i].first.size() != 4) {
+            return std::vector<char>();
+        }
+        appendWavChunk(body, chunks[i].first.c_str(), chunks[i].second);
+    }
+    std::vector<char> out;
+    appendString(out, "RIFF");
+    appendU32Le(out, static_cast<uint32_t>(body.size()));
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+std::vector<char> wavFmtPayload(uint16_t channels, uint32_t sampleRate, uint16_t bits)
+{
+    const uint16_t blockAlign = static_cast<uint16_t>(channels * (bits / 8));
+    std::vector<char> fmt;
+    appendU16Le(fmt, 1); // WAVE_FORMAT_PCM
+    appendU16Le(fmt, channels);
+    appendU32Le(fmt, sampleRate);
+    appendU32Le(fmt, sampleRate * blockAlign);
+    appendU16Le(fmt, blockAlign);
+    appendU16Le(fmt, bits);
+    return fmt;
+}
+
+std::vector<char> wavPcmSamples(uint32_t frames, uint16_t channels, uint16_t bits)
+{
+    std::vector<char> pcm;
+    for (uint32_t i = 0; i < frames; ++i) {
+        const int16_t value = ((i / 32) % 2 == 0) ? 8000 : -8000;
+        for (uint16_t ch = 0; ch < channels; ++ch) {
+            if (bits == 8) {
+                pcm.push_back(static_cast<char>(static_cast<int8_t>(value >> 8)));
+            } else {
+                appendU16Le(pcm, static_cast<uint16_t>(value));
+            }
+        }
+    }
+    return pcm;
+}
+
+// 容器 ID3 chunk 的 payload：既有 ID3v2.3 构造器（USLT）；oddLength 时多塞 1 字节让
+// chunk 长度为奇数（超出 ID3 声明长度的部分解析器不看），用来逼出 chunk 后的 padding。
+std::vector<char> makeId3ChunkPayload(
+    const std::vector<std::pair<std::string, std::vector<char> > > &frames, bool oddLength)
+{
+    std::vector<char> payload = buildId3v23Tag(frames);
+    if (oddLength && (payload.size() & 1u) == 0) {
+        payload.push_back('\0');
+    }
+    return payload;
+}
+
+std::vector<char> makeId3ChunkWithUslt(const std::string &descriptor, const std::string &text,
+                                       bool oddLength = false)
+{
+    std::vector<std::pair<std::string, std::vector<char> > > frames;
+    frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8(descriptor, text)));
+    return makeId3ChunkPayload(frames, oddLength);
+}
+
+// 强制 chunk 长度为偶数：WAV 主循环（P2 之前）不补 chunk padding，data 之前的 chunk
+// 必须偶数长度才不破坏既有偏移语义。
+std::vector<char> makeEvenId3Chunk(std::vector<char> payload)
+{
+    if ((payload.size() & 1u) != 0) {
+        payload.push_back('\0');
+    }
+    return payload;
+}
+
+} // namespace
+
 TEST_SUITE("EmbeddedLyricsPlayer")
 {
     TEST_CASE("UI-LYR11 mp3 USLT lyrics are readable per track through Player::trackLyrics")
@@ -1849,6 +2381,529 @@ TEST_SUITE("EmbeddedLyricsPlayer")
             REQUIRE(!bytes.empty());
             REQUIRE(!temp.write("wma_lyrics.wma", bytes).empty());
             expected.push_back(ExpectedTrack { "wma_lyrics.wma", "WMA lyrics" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    // =======================================================================
+    // UI-LYR11 P2（#660）：ogg / mkv / mka / opus / aiff / aif / wav
+    // =======================================================================
+
+    TEST_CASE("UI-LYR11 P2 ogg VorbisComment lyrics are readable per track through Player::trackLyrics")
+    {
+        TempMediaDir temp("lyr11p2_ogg");
+        std::vector<ExpectedTrack> expected;
+        const std::string bom = "\xEF\xBB\xBF";
+        const std::vector<char> source = readWhole(mediaPath("Ringtones-耳聆网.ogg"));
+        REQUIRE(!source.empty());
+
+        {
+            const std::vector<char> bytes = rebuildOggHeaderPacket(
+                source, 1,
+                makeVorbisCommentPacket({ "encoder=Lavf", "LYRICS= \t",
+                                          "lyrics=" + bom + "OGG 歌词\r\n第二行",
+                                          "UNSYNCEDLYRICS=should lose" }),
+                255);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("ogg_lyrics.ogg", bytes).empty());
+            expected.push_back(ExpectedTrack { "ogg_lyrics.ogg", "OGG 歌词\r\n第二行" });
+        }
+        {
+            const std::vector<char> bytes = rebuildOggHeaderPacket(
+                source, 1, makeVorbisCommentPacket({ "UNSYNCEDLYRICS=UNSYNCED 行" }), 255);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("ogg_unsynced.ogg", bytes).empty());
+            expected.push_back(ExpectedTrack { "ogg_unsynced.ogg", "UNSYNCED 行" });
+        }
+        {
+            // 第 2 个 packet > 单页上限（255 段 × 255 B = 65025 B）：按 Ogg lacing 跨页续接重组。
+            const std::vector<char> packet = makeVorbisCommentPacket(
+                { "PADDING=" + std::string(70000, 'p'), "LYRICS=跨页重组歌词" });
+            const std::vector<char> bytes = rebuildOggHeaderPacket(source, 1, packet, 255);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("ogg_multipage.ogg", bytes).empty());
+            expected.push_back(ExpectedTrack { "ogg_multipage.ogg", "跨页重组歌词" });
+        }
+        {
+            // Comment packet 不以 `\x03vorbis` 开头：只丢歌词，探测/播放列表照常。
+            std::vector<char> packet;
+            appendString(packet, "\x03vorbi");
+            const std::vector<char> payload
+                = buildVorbisPayload("Lavf", { "LYRICS=bad prefix" });
+            packet.insert(packet.end(), payload.begin(), payload.end());
+            const std::vector<char> bytes = rebuildOggHeaderPacket(source, 1, packet, 255);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("ogg_bad_prefix.ogg", bytes).empty());
+            expected.push_back(ExpectedTrack { "ogg_bad_prefix.ogg", "" });
+        }
+        {
+            const std::vector<char> bytes = rebuildOggHeaderPacket(
+                source, 1, makeVorbisCommentPacket({ "LYRICS= \r\n\t" }), 255);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("ogg_blank.ogg", bytes).empty());
+            expected.push_back(ExpectedTrack { "ogg_blank.ogg", "" });
+        }
+        {
+            REQUIRE(!temp.write("ogg_none.ogg", source).empty());
+            expected.push_back(ExpectedTrack { "ogg_none.ogg", "" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 P2 mkv/mka Matroska Tags lyrics are readable per track through Player::trackLyrics")
+    {
+        TempMediaDir temp("lyr11p2_mkv");
+        std::vector<ExpectedTrack> expected;
+        const std::vector<char> mkvSource = readWhole(mediaPath("music-mkv.mkv"));
+        const std::vector<char> mkaSource = readWhole(mediaPath("music-mka.mka"));
+        REQUIRE(!mkvSource.empty());
+        REQUIRE(!mkaSource.empty());
+        const std::vector<char> audioUid = findMatroskaTrackUid(mkvSource);
+        REQUIRE(!audioUid.empty());
+        const std::vector<char> noUid;
+        typedef std::vector<std::pair<std::string, std::string> > TagEntries;
+        auto makeMkv = [&mkvSource](const std::vector<std::vector<char> > &tags) {
+            std::vector<char> payload;
+            for (size_t i = 0; i < tags.size(); ++i) {
+                payload.insert(payload.end(), tags[i].begin(), tags[i].end());
+            }
+            return buildMatroskaWithTags(mkvSource, payload);
+        };
+
+        {
+            // 文件级 LYRICS 优先于流级 LYRICS；CUSTOM 等自定义键不参与。
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "LYRICS", "MKV 歌词\r\n第二行" } }, noUid),
+                  matroskaTag(TagEntries { { "LYRICS", "流级" } }, audioUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_lyrics.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_lyrics.mkv", "MKV 歌词\r\n第二行" });
+        }
+        {
+            // 文件级没有 LYRICS 时查音频流 metadata（AVStream.metadata）。
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "LYRICS", "流级歌词" } }, audioUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_stream.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_stream.mkv", "流级歌词" });
+        }
+        {
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "UNSYNCEDLYRICS", "UNSYNCED 回退" } }, noUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_unsynced.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_unsynced.mkv", "UNSYNCED 回退" });
+        }
+        {
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "LYRICS", " \t" },
+                                           { "UNSYNCEDLYRICS", "after blank" } },
+                              noUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_blank_fallback.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_blank_fallback.mkv", "after blank" });
+        }
+        {
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "LYRICS", " \r\n\t" } }, noUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_blank.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_blank.mkv", "" });
+        }
+        {
+            // `LYRICS-<lang>` / `lyrics-<lang>` 语言后缀键与自定义键一律忽略。
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "LYRICS-eng", "lang" },
+                                           { "lyrics-fra", "lang2" },
+                                           { "CUSTOM", "c" } },
+                              noUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_ignore.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_ignore.mkv", "" });
+        }
+        {
+            // 大小写不敏感的整键匹配（与 VorbisComment 的键口径一致）；CUSTOM 忽略。
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "lyrics", "lower key" }, { "CUSTOM", "c" } },
+                              noUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_lowercase.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_lowercase.mkv", "lower key" });
+        }
+        {
+            const std::vector<char> bytes = makeMkv(
+                { matroskaTag(TagEntries { { "UNSYNCEDLYRICS", "流级回退" } }, audioUid) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mkv_stream_unsynced.mkv", bytes).empty());
+            expected.push_back(ExpectedTrack { "mkv_stream_unsynced.mkv", "流级回退" });
+        }
+        {
+            REQUIRE(!temp.write("mkv_none.mkv", mkvSource).empty());
+            expected.push_back(ExpectedTrack { "mkv_none.mkv", "" });
+        }
+        {
+            // `.mka` 与 `.mkv` 共用 MKVExtractor：Matroska Tags 同样读出。
+            const std::vector<char> payload
+                = matroskaTag(TagEntries { { "LYRICS", "MKA 歌词" } }, noUid);
+            const std::vector<char> bytes = buildMatroskaWithTags(mkaSource, payload);
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("mka_lyrics.mka", bytes).empty());
+            expected.push_back(ExpectedTrack { "mka_lyrics.mka", "MKA 歌词" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 P2 opus OpusTags lyrics are readable per track through Player::trackLyrics")
+    {
+        TempMediaDir temp("lyr11p2_opus");
+        std::vector<ExpectedTrack> expected;
+        const std::string bom = "\xEF\xBB\xBF";
+        const std::vector<char> source = readWhole(mediaPath("music-opus.opus"));
+        REQUIRE(!source.empty());
+        auto makeOpus = [&source](const std::vector<std::string> &entries) {
+            return rebuildOggHeaderPacket(source, 1, makeOpusTagsPacket(entries), 255);
+        };
+
+        {
+            // 注：同一 metadata 字典里同名键会被 vendored FFmpeg 以 `;` 合并（ff_vorbis_comment），
+            // 所以 Opus 侧重单条 LYRICS 的读出与 UNSYNCEDLYRICS 回退，不重复造同名键。
+            const std::vector<char> bytes = makeOpus(
+                { "ENCODER=opusenc", "LYRICS=" + bom + "OPUS 歌词\r\n第二行",
+                  "UNSYNCEDLYRICS=should lose" });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("opus_lyrics.opus", bytes).empty());
+            expected.push_back(ExpectedTrack { "opus_lyrics.opus", "OPUS 歌词\r\n第二行" });
+        }
+        {
+            const std::vector<char> bytes = makeOpus({ "UNSYNCEDLYRICS=UNSYNCED opus" });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("opus_unsynced.opus", bytes).empty());
+            expected.push_back(ExpectedTrack { "opus_unsynced.opus", "UNSYNCED opus" });
+        }
+        {
+            const std::vector<char> bytes
+                = makeOpus({ "LYRICS= \r\n\t", "UNSYNCEDLYRICS=after blank" });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("opus_blank_fallback.opus", bytes).empty());
+            expected.push_back(ExpectedTrack { "opus_blank_fallback.opus", "after blank" });
+        }
+        {
+            const std::vector<char> bytes = makeOpus(
+                { "LYRICS-eng=lang lose", "lyrics-eng=lang lose", "CUSTOM=ignored" });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("opus_ignore.opus", bytes).empty());
+            expected.push_back(ExpectedTrack { "opus_ignore.opus", "" });
+        }
+        {
+            REQUIRE(!temp.write("opus_none.opus", source).empty());
+            expected.push_back(ExpectedTrack { "opus_none.opus", "" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 P2 aiff/aif ID3 chunk USLT lyrics are readable per track through Player::trackLyrics")
+    {
+        TempMediaDir temp("lyr11p2_aiff");
+        std::vector<ExpectedTrack> expected;
+        const std::vector<char> comm = aiffCommPayload(1, 800, 16, 8000);
+        const std::vector<char> ssnd = aiffSsndPayload(800, 1);
+        typedef std::pair<std::string, std::vector<char> > Chunk;
+
+        {
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm), Chunk("SSND", ssnd),
+                                        Chunk("ID3 ", makeId3ChunkWithUslt("", "AIFF 歌词\r\n第二行")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_id3.aiff", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_id3.aiff", "AIFF 歌词\r\n第二行" });
+        }
+        {
+            // 与 mp3 同一份 USLT 选帧：空描述档内按帧序，首条非空白胜出。
+            std::vector<std::pair<std::string, std::vector<char> > > frames;
+            frames.push_back(std::make_pair(std::string("USLT"),
+                                            makeUsltUtf8("desc", "non-empty loses")));
+            frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", " \n\t")));
+            frames.push_back(std::make_pair(std::string("USLT"), makeUsltUtf8("", "AIF 优先")));
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm),
+                                        Chunk("ID3 ", makeId3ChunkPayload(frames, false)),
+                                        Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aif_id3_priority.aif", bytes).empty());
+            expected.push_back(ExpectedTrack { "aif_id3_priority.aif", "AIF 优先" });
+        }
+        {
+            // 奇数长度的 ID3 chunk 在 COMM 之前：chunk 尾要吃掉 1 字节 padding 才能找到 COMM。
+            const std::vector<char> bytes = buildAiffWithChunks(
+                { Chunk("ID3 ", makeId3ChunkWithUslt("", "AIFF 奇数长度", true)),
+                  Chunk("COMM", comm), Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_odd_id3_first.aiff", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_odd_id3_first.aiff", "AIFF 奇数长度" });
+        }
+        {
+            const std::vector<char> oddUnknown(5, 'Z');
+            const std::vector<char> bytes = buildAiffWithChunks(
+                { Chunk("COMM", comm), Chunk("FLLR", oddUnknown),
+                  Chunk("ID3 ", makeId3ChunkWithUslt("", "FLLR padding 之后")),
+                  Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_odd_unknown_then_id3.aiff", bytes).empty());
+            expected.push_back(
+                ExpectedTrack { "aiff_odd_unknown_then_id3.aiff", "FLLR padding 之后" });
+        }
+        {
+            std::vector<char> text = { static_cast<char>(0xFF), static_cast<char>(0xFE) };
+            const std::vector<char> body = utf16LeAscii("AIFF UTF16");
+            text.insert(text.end(), body.begin(), body.end());
+            std::vector<std::pair<std::string, std::vector<char> > > frames;
+            frames.push_back(
+                std::make_pair(std::string("USLT"), makeUslt(0x01, "eng", std::vector<char>(), text)));
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm),
+                                        Chunk("ID3 ", makeId3ChunkPayload(frames, false)),
+                                        Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_id3_utf16.aiff", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_id3_utf16.aiff", "AIFF UTF16" });
+        }
+        {
+            // 坏 ID3 chunk（不是 ID3 头）：只丢歌词，不影响探测。
+            const std::vector<char> bad(14, 'x');
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm), Chunk("ID3 ", bad),
+                                        Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_id3_malformed.aiff", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_id3_malformed.aiff", "" });
+        }
+        {
+            std::vector<std::pair<std::string, std::vector<char> > > frames;
+            const std::vector<char> malformed = { 0x03, 'e', 'n', 'g', 'x', 'y' };
+            frames.push_back(std::make_pair(std::string("USLT"), malformed));
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm),
+                                        Chunk("ID3 ", makeId3ChunkPayload(frames, false)),
+                                        Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_id3_reject.aiff", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_id3_reject.aiff", "" });
+        }
+        {
+            std::vector<std::pair<std::string, std::vector<char> > > frames;
+            frames.push_back(std::make_pair(
+                std::string("USLT"),
+                makeUsltUtf8("", std::string(lyrics_tag::kMaxRawBytes + 1, 'a'))));
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm),
+                                        Chunk("ID3 ", makeId3ChunkPayload(frames, false)),
+                                        Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_id3_oversize.aiff", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_id3_oversize.aiff", "" });
+        }
+        {
+            const std::vector<char> bytes
+                = buildAiffWithChunks({ Chunk("COMM", comm), Chunk("SSND", ssnd) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("aiff_control_no_id3.aif", bytes).empty());
+            expected.push_back(ExpectedTrack { "aiff_control_no_id3.aif", "" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 P2 wav id3/ID3 chunk USLT lyrics are readable per track through Player::trackLyrics")
+    {
+        TempMediaDir temp("lyr11p2_wav");
+        std::vector<ExpectedTrack> expected;
+        const std::vector<char> fmt = wavFmtPayload(1, 8000, 16);
+        const std::vector<char> pcm = wavPcmSamples(800, 1, 16);
+        typedef std::pair<std::string, std::vector<char> > Chunk;
+
+        {
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
+                                       Chunk("ID3 ", makeId3ChunkWithUslt("", "WAV 歌词\r\n第二行")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_id3_after_data.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_id3_after_data.wav", "WAV 歌词\r\n第二行" });
+        }
+        {
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
+                                       Chunk("id3 ", makeId3ChunkWithUslt("", "wav lowercase id3")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_id3_lowercase.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_id3_lowercase.wav", "wav lowercase id3" });
+        }
+        {
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt),
+                                       Chunk("ID3 ", makeEvenId3Chunk(
+                                                         makeId3ChunkWithUslt("", "WAV 前置 ID3"))),
+                                       Chunk("data", pcm) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_id3_before_data.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_id3_before_data.wav", "WAV 前置 ID3" });
+        }
+        {
+            // 奇数长度的 data（8-bit 801 帧）后有 1 字节 padding，再跟 ID3 chunk。
+            const std::vector<char> fmt8 = wavFmtPayload(1, 8000, 8);
+            const std::vector<char> pcm8 = wavPcmSamples(801, 1, 8);
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt8), Chunk("data", pcm8),
+                                       Chunk("ID3 ", makeId3ChunkWithUslt("", "奇数 data 后")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_odd_data_pad.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_odd_data_pad.wav", "奇数 data 后" });
+        }
+        {
+            // data 之后的未知奇数块同样带 1 字节 padding，尾部扫描要跳过它才找到 ID3。
+            const std::vector<char> oddChunk(5, 'q');
+            const std::vector<char> bytes = buildWavWithChunks(
+                { Chunk("fmt ", fmt), Chunk("data", pcm), Chunk("FLLR", oddChunk),
+                  Chunk("ID3 ", makeId3ChunkWithUslt("", "奇数块 padding 之后")) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_odd_chunk_between.wav", bytes).empty());
+            expected.push_back(
+                ExpectedTrack { "wav_odd_chunk_between.wav", "奇数块 padding 之后" });
+        }
+        {
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
+                                       Chunk("ID3 ", makeId3ChunkWithUslt("", "奇数 ID3 尾部", true)) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_odd_id3_tail.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_odd_id3_tail.wav", "奇数 ID3 尾部" });
+        }
+        {
+            // 合法无 ID3 对照：逐字段与既有 WAV 解析一致（init OK、spec / 可播样本不变）。
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm) });
+            REQUIRE(!bytes.empty());
+            const std::string path = temp.write("wav_control_no_id3.wav", bytes);
+            REQUIRE(!path.empty());
+            expected.push_back(ExpectedTrack { "wav_control_no_id3.wav", "" });
+            FileSource source(path.c_str());
+            REQUIRE(source.initCheck() == sdk_utils::OK);
+            WAVExtractor extractor(&source);
+            CHECK(extractor.initCheck() == sdk_utils::OK);
+            const AudioSpec spec = extractor.getAudioSpec();
+            CHECK(spec.sampleRate == 8000);
+            CHECK(spec.numChannel == 1);
+            CHECK(spec.samples == 800u);
+            CHECK(spec.durationMs == 100u);
+            CHECK(extractor.getLyrics().empty());
+        }
+        {
+            // data 之后的尾部只剩 5 字节（不足一个 chunk 头）：尾部扫描静默停止，data 结果不变。
+            std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm) });
+            REQUIRE(!bytes.empty());
+            appendString(bytes, "junk!");
+            writeU32Le(bytes, 4, static_cast<uint32_t>(bytes.size() - 8));
+            REQUIRE(!temp.write("wav_tail_garbage.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_tail_garbage.wav", "" });
+        }
+        {
+            // 坏 ID3 chunk（不是 ID3 头）：只丢歌词，不影响探测。
+            const std::vector<char> bad(14, 'x');
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
+                                       Chunk("id3 ", bad) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_id3_malformed.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_id3_malformed.wav", "" });
+        }
+        {
+            std::vector<std::pair<std::string, std::vector<char> > > frames;
+            const std::vector<char> malformed = { 0x03, 'e', 'n', 'g', 'x', 'y' };
+            frames.push_back(std::make_pair(std::string("USLT"), malformed));
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
+                                       Chunk("ID3 ", makeId3ChunkPayload(frames, false)) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_id3_reject.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_id3_reject.wav", "" });
+        }
+        {
+            std::vector<std::pair<std::string, std::vector<char> > > frames;
+            frames.push_back(std::make_pair(
+                std::string("USLT"),
+                makeUsltUtf8("", std::string(lyrics_tag::kMaxRawBytes + 1, 'a'))));
+            const std::vector<char> bytes
+                = buildWavWithChunks({ Chunk("fmt ", fmt), Chunk("data", pcm),
+                                       Chunk("ID3 ", makeId3ChunkPayload(frames, false)) });
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write("wav_id3_oversize.wav", bytes).empty());
+            expected.push_back(ExpectedTrack { "wav_id3_oversize.wav", "" });
+        }
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+        player.addMusicDirectory(temp.dir());
+        REQUIRE_MESSAGE(waitForScannedTracks(player, callback, static_cast<int>(expected.size())),
+                        "scan timeout");
+        checkScannedTracks(player, callback, expected);
+    }
+
+    TEST_CASE("UI-LYR11 P2 shared MKVExtractor w64/au/nsp/amr containers stay empty")
+    {
+        TempMediaDir temp("lyr11p2_mkv_others");
+        std::vector<ExpectedTrack> expected;
+        const std::pair<const char *, const char *> fixtures[] = {
+            { "music-w64.w64", "w64_none.w64" },
+            { "music-au.au", "au_none.au" },
+            { "music-nsp.nsp", "nsp_none.nsp" },
+            { "music-amr.amr", "amr_none.amr" },
+        };
+        for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); ++i) {
+            const std::vector<char> bytes = readWhole(mediaPath(fixtures[i].first));
+            REQUIRE(!bytes.empty());
+            REQUIRE(!temp.write(fixtures[i].second, bytes).empty());
+            expected.push_back(ExpectedTrack { fixtures[i].second, "" });
         }
 
         MockPlayerCallbacks callback;
