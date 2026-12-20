@@ -1,5 +1,6 @@
 #include "M4AExtractor.h"
 #include "ErrorUtils.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <cstring>
 
@@ -128,6 +129,11 @@ status_t M4AExtractor::initWithFFmpegDemux()
         memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
     }
 
+    // 内嵌歌词（#656 / #657 / 执行票 #659）：demux 关闭前从字典取原始值，交共享归一。
+    // 失败只丢歌词，不影响 spec / 时长 / 探测成败。
+    lyrics_tag::Collector lyricsCollector;
+    scanner.collectLyrics(lyricsCollector);
+
     // 只读扫描：逐包走完整份文件，只为按**包时间轴**累加标称时长，逐包丢掉负载。
     // 时长归属（#15 / #39）：以逐包 duration 累加为准，mdhd/mvhd 的声明值只作兜底；
     // 包时长来自 stts 解出的时间轴，不受容器脏字段污染。moov 即便在尾部也只是被读一遍，
@@ -162,6 +168,13 @@ status_t M4AExtractor::initWithFFmpegDemux()
 
     LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
          m_audioPacketCount);
+    m_lyrics = lyricsCollector.text();
+    if (m_lyrics.empty() && lyricsCollector.rejected()) {
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+             lyrics_tag::sourcePath(m_dataSource).c_str(),
+             lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+             lyricsCollector.rejectBytes());
+    }
     normalizeAudioSpec(m_audioSpec);
     return OK;
 }

@@ -15,6 +15,7 @@ public:
     virtual AudioSpec getAudioSpec() { return m_audioSpec; }
     virtual AudioCodecID getAudioCodecID() { return m_audioCodecID; }
     virtual bool isDataTruncated() const { return m_dataTruncated; }
+    virtual std::string getLyrics() const override { return m_lyrics; }
     DataSourceBase *getDataSource() override { return m_dataSource; }
 
     // —— 包工厂的单包面（#61 / ADR 0003）——
@@ -51,4 +52,6 @@ private:
     AudioCodecID m_audioCodecID;
     std::unique_ptr<PcmPacketReader> m_reader;
     size_t m_nextPacketIndex;
+    // 内嵌文本歌词（#660 P2）：init 期从 `id3 ` / `ID3 ` chunk 读出并缓存。
+    std::string m_lyrics;
 };

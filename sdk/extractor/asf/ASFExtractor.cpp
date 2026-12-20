@@ -1,5 +1,6 @@
 #include "ASFExtractor.h"
 #include "ErrorUtils.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <climits>
 #include <cstdio>
@@ -242,6 +243,11 @@ status_t ASFExtractor::initWithFFmpegDemux()
         memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
     }
 
+    // 内嵌歌词（#656 / #657 / 执行票 #659）：仅 avformat 主路径；demux 关闭前取候选交共享归一。
+    // 手写回退路径（本类 init 的兜底解析）不加歌词解析，该路径 getLyrics() 返回空串。
+    lyrics_tag::Collector lyricsCollector;
+    scanner.collectLyrics(lyricsCollector);
+
     // 只读扫描：逐包走完整份文件，按**包时间轴**累加标称时长，逐包丢掉负载。
     // 时长归属（#15 / #39 / bad-input "asf duration follows the packet timeline"）：
     // 逐包 duration 累加优先，File Properties 的 playDuration / 容器 fmt->duration 只兜底；
@@ -288,6 +294,13 @@ status_t ASFExtractor::initWithFFmpegDemux()
 
     LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
          m_audioPacketCount);
+    m_lyrics = lyricsCollector.text();
+    if (m_lyrics.empty() && lyricsCollector.rejected()) {
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+             lyrics_tag::sourcePath(m_dataSource).c_str(),
+             lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+             lyricsCollector.rejectBytes());
+    }
     normalizeAudioSpec(m_audioSpec);
     return OK;
 }

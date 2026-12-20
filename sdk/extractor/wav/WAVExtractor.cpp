@@ -1,5 +1,6 @@
 #include "WAVExtractor.h"
 #include "ErrorUtils.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <algorithm>
 #include <cstring>
@@ -39,6 +40,49 @@ static uint16_t U16_LE_AT(const uint8_t *ptr)
 {
     return ptr[1] << 8 | ptr[0];
 }
+
+// 内嵌文本歌词（#660 P2）：`data` 之后继续只读扫描 RIFF chunk，只认 `id3 ` / `ID3 `。
+// 与既有主循环不同，这里按 RIFF 规范对奇数长度 chunk 跳过 1 字节 padding（否则 data 为
+// 奇数大小时会错位一字节）；任何越界 / 截断 / 畸形都只是停止扫描（不进 ID3），绝不改变
+// 已经确定的 data 结果——不改 PCM 数据边界、解码路径与既有 WAV 行为。
+namespace {
+
+bool isId3ChunkId(const uint8_t *chunkHeader)
+{
+    return !memcmp(chunkHeader, "id3 ", 4) || !memcmp(chunkHeader, "ID3 ", 4);
+}
+
+void scanWavLyricsAfterData(DataSourceBase *source, off64_t offset, size_t remainingSize,
+                            lyrics_tag::Collector &collector)
+{
+    while (remainingSize >= 8 && !collector.hasText()) {
+        uint8_t chunkHeader[8];
+        if (source->readAt(offset, chunkHeader, sizeof(chunkHeader))
+            < static_cast<ssize_t>(sizeof(chunkHeader))) {
+            return;
+        }
+        remainingSize -= sizeof(chunkHeader);
+        offset += static_cast<off64_t>(sizeof(chunkHeader));
+
+        const uint32_t chunkSize = U32_LE_AT(&chunkHeader[4]);
+        if (chunkSize > remainingSize) {
+            return;
+        }
+        if (isId3ChunkId(chunkHeader)) {
+            lyrics_tag::collectUsltFromId3Chunk(source, offset, chunkSize, collector);
+        }
+        offset += static_cast<off64_t>(chunkSize);
+        if ((chunkSize & 1u) != 0) {
+            // 奇数长度 chunk 的 padding 不计入 chunkSize（RIFF 偶字节对齐）。
+            offset += 1;
+            if (remainingSize > 0) {
+                remainingSize -= 1;
+            }
+        }
+    }
+}
+
+} // namespace
 
 WAVExtractor::WAVExtractor(DataSourceBase *source)
     : m_dataSource(source)
@@ -288,6 +332,7 @@ status_t WAVExtractor::init()
 
     off64_t offset       = 12;
     size_t remainingSize = totalSize;
+    lyrics_tag::Collector lyricsCollector;
     while (remainingSize >= 8) {
         uint8_t chunkHeader[8];
         if (m_dataSource->readAt(offset, chunkHeader, 8) < 8) {
@@ -311,8 +356,30 @@ status_t WAVExtractor::init()
             }
         } else if (!memcmp(chunkHeader, "data", 4)) {
             if (m_validFormat) {
-                return parseDataChunk(offset, chunkSize);
+                const status_t dataStatus = parseDataChunk(offset, chunkSize);
+                // #660 P2：`data` 之后继续只读扫描定位 tag（允许 id3 chunk 出现在 data 之后）。
+                // data 的状态与边界已定，尾部扫描只影响歌词，不影响 initCheck。
+                off64_t tailOffset       = offset + static_cast<off64_t>(chunkSize);
+                size_t tailRemaining     = remainingSize - chunkSize;
+                if ((chunkSize & 1u) != 0) {
+                    tailOffset += 1;
+                    if (tailRemaining > 0) {
+                        tailRemaining -= 1;
+                    }
+                }
+                scanWavLyricsAfterData(m_dataSource, tailOffset, tailRemaining, lyricsCollector);
+                m_lyrics = lyricsCollector.text();
+                if (m_lyrics.empty() && lyricsCollector.rejected()) {
+                    LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+                         lyrics_tag::sourcePath(m_dataSource).c_str(),
+                         lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+                         lyricsCollector.rejectBytes());
+                }
+                return dataStatus;
             }
+        } else if (isId3ChunkId(chunkHeader)) {
+            // data 之前的 `id3 `/`ID3 `：读法不变（未知 chunk 原本也只是按 chunkSize 跳过）。
+            lyrics_tag::collectUsltFromId3Chunk(m_dataSource, offset, chunkSize, lyricsCollector);
         }
         offset += chunkSize;
     }

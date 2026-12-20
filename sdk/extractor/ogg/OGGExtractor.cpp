@@ -1,7 +1,9 @@
 #include "OGGExtractor.h"
 #include "ByteUtils.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include "type_name.hpp"
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -91,6 +93,178 @@ AudioCodecID detectCodec(const uint8_t *data, size_t size, AudioSpec &spec)
         return AUDIO_CODEC_ID_NONE;
     }
     return AUDIO_CODEC_ID_NONE;
+}
+
+// ---------------------------------------------------------------------------
+// 内嵌文本歌词（#660 P2）：按 Ogg lacing 跨页重组音频流（serial == audioSerial）的第 2 个
+// packet（Vorbis comment），不整包读入：只记每页贡献的连续字节区间，解析经共享的
+// VorbisCommentView 走 `LyricsTag` 同一份 KEY=value 状态机。
+// ---------------------------------------------------------------------------
+
+struct PacketSpan {
+    off64_t offset  = 0;
+    uint64_t length = 0;
+};
+
+class PacketCommentView : public lyrics_tag::VorbisCommentView {
+public:
+    PacketCommentView(DataSourceBase *source, const std::vector<PacketSpan> &spans,
+                      uint64_t prefixBytes)
+        : m_source(source)
+        , m_spans(spans)
+        , m_prefix(prefixBytes)
+    {
+        uint64_t total = 0;
+        m_ends.reserve(spans.size());
+        for (size_t i = 0; i < spans.size(); ++i) {
+            total += spans[i].length;
+            m_ends.push_back(total);
+        }
+        m_viewSize = total > prefixBytes ? total - prefixBytes : 0;
+    }
+
+    uint64_t size() const override { return m_viewSize; }
+
+    bool read(uint64_t rel, char *out, size_t len) const override
+    {
+        if (len == 0) {
+            return true;
+        }
+        if (rel > m_viewSize || len > m_viewSize - rel) {
+            return false;
+        }
+        uint64_t pos       = rel + m_prefix;
+        uint64_t remaining = len;
+        size_t index       = static_cast<size_t>(
+            std::upper_bound(m_ends.begin(), m_ends.end(), pos) - m_ends.begin());
+        while (remaining > 0) {
+            if (index >= m_spans.size()) {
+                return false;
+            }
+            const PacketSpan &span   = m_spans[index];
+            const uint64_t spanStart = m_ends[index] - span.length;
+            if (pos < spanStart) {
+                return false;
+            }
+            const uint64_t inSpan = pos - spanStart;
+            const uint64_t take   = std::min<uint64_t>(remaining, span.length - inSpan);
+            if (m_source->readAt(span.offset + static_cast<off64_t>(inSpan), out,
+                                 static_cast<size_t>(take))
+                != static_cast<ssize_t>(take)) {
+                return false;
+            }
+            out       += take;
+            pos       += take;
+            remaining -= take;
+            ++index;
+        }
+        return true;
+    }
+
+private:
+    DataSourceBase *m_source;
+    const std::vector<PacketSpan> &m_spans;
+    std::vector<uint64_t> m_ends;
+    uint64_t m_prefix;
+    uint64_t m_viewSize = 0;
+};
+
+enum class PacketScanResult {
+    Found,
+    Absent,
+    Malformed,
+};
+
+// 从音频逻辑流（serial == audioSerial）的第一个 packet 起数，重组第 2 个 packet：
+//  - 段表按 255 字节续接判定包边界；跨页由 headerType & 0x01（continued）接续；
+//  - 只收集该 packet 的字节区间（每页至多一段），区间数上限 16K ⇒ 有界内存；
+//  - 页面从文件头按偏移链读（readPage 只看 27B 头 + 段表，读完就丢）。
+PacketScanResult collectSecondPacket(DataSourceBase *source, off64_t fileSize,
+                                     uint32_t audioSerial, std::vector<PacketSpan> &spans,
+                                     uint64_t &packetBytes)
+{
+    spans.clear();
+    packetBytes = 0;
+    const size_t kMaxSpans = 16384;
+
+    off64_t offset    = 0;
+    bool inPacket     = false;
+    int currentIndex  = -1;
+    int nextIndex     = 0;
+    while (offset < fileSize) {
+        PageView page;
+        if (!readPage(source, fileSize, offset, page)) {
+            // 页链截断：没凑齐第 2 个 packet 就按没有处理（ADR 0002 降级），
+            // 但包组装到一半被打断是结构畸形。
+            return (inPacket && currentIndex == 1) ? PacketScanResult::Malformed
+                                                   : PacketScanResult::Absent;
+        }
+        offset = page.nextOffset;
+        if (page.serial != audioSerial) {
+            continue;
+        }
+        const bool continued = (page.headerType & 0x01) != 0;
+        uint64_t payloadPos  = static_cast<uint64_t>(page.payloadOffset);
+        int start            = 0;
+        if (continued && !inPacket) {
+            // 本页首段是某个未在追踪的包的续段：整段跳过到它的终止段（< 255）。
+            bool ended = false;
+            for (uint8_t i = 0; i < page.numSegments; ++i) {
+                const uint8_t len = page.segmentTable[i];
+                payloadPos += len;
+                if (len < 255) {
+                    start = static_cast<int>(i) + 1;
+                    ended = true;
+                    break;
+                }
+            }
+            if (!ended) {
+                continue;
+            }
+        } else if (!continued && inPacket) {
+            // 上一页的包未写终止段即被新页打断（缺 continuation 标记）。
+            if (currentIndex == 1) {
+                return PacketScanResult::Malformed;
+            }
+            inPacket     = false;
+            currentIndex = -1;
+        }
+        for (int i = start; i < static_cast<int>(page.numSegments); ++i) {
+            const uint8_t len = page.segmentTable[i];
+            if (!inPacket) {
+                currentIndex = nextIndex++;
+                inPacket     = true;
+            }
+            if (currentIndex == 1) {
+                if (len > 0) {
+                    if (!spans.empty()
+                        && spans.back().offset + static_cast<off64_t>(spans.back().length)
+                            == static_cast<off64_t>(payloadPos)) {
+                        spans.back().length += len;
+                    } else {
+                        if (spans.size() >= kMaxSpans) {
+                            return PacketScanResult::Malformed;
+                        }
+                        PacketSpan span;
+                        span.offset = static_cast<off64_t>(payloadPos);
+                        span.length = len;
+                        spans.push_back(span);
+                    }
+                    packetBytes += len;
+                }
+            }
+            payloadPos += len;
+            if (len < 255) {
+                if (currentIndex == 1) {
+                    return PacketScanResult::Found;
+                }
+                inPacket     = false;
+                currentIndex = -1;
+            }
+        }
+    }
+    return (inPacket && currentIndex == 1) ? PacketScanResult::Malformed
+                                           : PacketScanResult::Absent;
 }
 
 } // namespace
@@ -197,6 +371,40 @@ status_t OGGExtractor::init()
         m_spec.durationMs = lastGranule * 1000ULL / static_cast<uint64_t>(m_spec.sampleRate);
         LOGD("durationMs from last granule: %llu samples -> %llu ms",
              (unsigned long long)lastGranule, (unsigned long long)m_spec.durationMs);
+    }
+
+    // 内嵌文本歌词（#660 P2）：只有 Vorbis 走本提取器；`\x03vorbis` 后 7 字节起是
+    // VorbisComment，复用 FLAC 的同一份 KEY=value 解析（先 LYRICS 后 UNSYNCEDLYRICS）。
+    // 无 comment packet / 无歌词键 / 仅空白静默；comment 结构畸形才在最终为空时记一条日志。
+    if (m_audioCodecID == AUDIO_CODEC_ID_VORBIS) {
+        lyrics_tag::Collector lyricsCollector;
+        std::vector<PacketSpan> spans;
+        uint64_t packetBytes = 0;
+        const PacketScanResult scan
+            = collectSecondPacket(m_dataSource, fileSize, audioSerial, spans, packetBytes);
+        lyrics_tag::Normalized malformed;
+        malformed.reason = lyrics_tag::Reason::Malformed;
+        if (scan == PacketScanResult::Malformed) {
+            lyricsCollector.considerNormalized(malformed, 0);
+        } else if (scan == PacketScanResult::Found) {
+            const PacketCommentView fullView(m_dataSource, spans, 0);
+            char prefix[7];
+            if (packetBytes < sizeof(prefix) || fullView.size() < sizeof(prefix)
+                || !fullView.read(0, prefix, sizeof(prefix))
+                || memcmp(prefix, "\x03vorbis", sizeof(prefix)) != 0) {
+                lyricsCollector.considerNormalized(malformed, 0);
+            } else {
+                const PacketCommentView commentView(m_dataSource, spans, sizeof(prefix));
+                lyrics_tag::parseVorbisComment(commentView, lyricsCollector);
+            }
+        }
+        m_lyrics = lyricsCollector.text();
+        if (m_lyrics.empty() && lyricsCollector.rejected()) {
+            LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+                 lyrics_tag::sourcePath(m_dataSource).c_str(),
+                 lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+                 lyricsCollector.rejectBytes());
+        }
     }
 
     normalizeAudioSpec(m_spec);

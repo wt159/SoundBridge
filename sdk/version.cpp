@@ -5,7 +5,7 @@
 //   2) 枚举：公开枚举 sizeof == 4，PlayerState / PlaybackMode / LogLevel 的隐式值；
 //   3) 形态 traits：Player / PlayerCallbacks 的抽象、虚析构、多态、标准布局、可拷贝性；
 //   4) PlayerCallbacks 纯虚集合：6 个虚函数的签名钉子 + 本 TU 内 ProbeCallbacks 全 override；
-//   5) Player 公开签名：28 个公开成员函数逐项 is_same + 构造函数 is_constructible；
+//   5) Player 公开签名：29 个公开成员函数逐项 is_same + 构造函数 is_constructible；
 //   6) 公开自由函数：7 个非重载函数签名。
 // 审计层见 scripts/audit_invariants.py 的 audit_abi()（version.h 宏 ↔ 文档不变式锚）。
 //
@@ -121,7 +121,7 @@ struct ProbeCallbacks : PlayerCallbacks {
 static_assert(!std::is_abstract<ProbeCallbacks>::value,
               "ABI: PlayerCallbacks pure-virtual set / signature changed");
 
-// ---------------------------------------------------------------- Player 公开成员签名（28）
+// ---------------------------------------------------------------- Player 公开成员签名（29）
 
 typedef void (Player::*PlayerVoid)();
 typedef void (Player::*PlayerSetString)(const std::string &);
@@ -180,6 +180,8 @@ static_assert(std::is_same<decltype(&Player::trackDuration), PlayerU64IntConst>:
               "ABI: Player::trackDuration signature changed");
 static_assert(std::is_same<decltype(&Player::trackDirectory), PlayerStringIntConst>::value,
               "ABI: Player::trackDirectory signature changed");
+static_assert(std::is_same<decltype(&Player::trackLyrics), PlayerStringIntConst>::value,
+              "ABI: Player::trackLyrics signature changed");
 static_assert(std::is_same<decltype(&Player::setPlaybackMode), PlayerSetMode>::value,
               "ABI: Player::setPlaybackMode signature changed");
 static_assert(std::is_same<decltype(&Player::playbackMode), PlayerModeConst>::value,

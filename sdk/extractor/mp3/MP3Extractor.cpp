@@ -1,6 +1,7 @@
 #include "MP3Extractor.h"
 #include "ByteUtils.h"
 #include "ID3.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <cstring>
 
@@ -270,6 +271,28 @@ static void parseItunesGaplessInfo(DataSourceBase *source)
     }
 }
 
+// 内嵌文本歌词（#656 / #657 / 执行票 #659）：只读 ID3v2.3/2.4 `USLT`（不读 v2.2 `ULT`、
+// 不碰 `SYLT`/`SLT`/`TXXX`）。选帧与拒绝日志口径见 `LyricsTag.hpp` 的 `collectUslt`
+// （与 aiff / wav 的 ID3 chunk 共用同一份实现）；这里只负责读源与日志。
+static void parseEmbeddedLyrics(DataSourceBase *source, std::string &lyricsOut)
+{
+    lyricsOut.clear();
+    if (source == nullptr) {
+        return;
+    }
+    ID3 id3(source, true);
+    if (!id3.isValid()) {
+        return;
+    }
+    lyrics_tag::Collector collector;
+    lyrics_tag::collectUslt(id3, collector);
+    lyricsOut = collector.text();
+    if (lyricsOut.empty() && collector.rejected()) {
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu", lyrics_tag::sourcePath(source).c_str(),
+             lyrics_tag::reasonName(collector.rejectReason()), collector.rejectBytes());
+    }
+}
+
 // 尾部 128 字节 ID3v1 尾标裁剪（原构造函数内联段，纯搬运）：
 // 包序列不把尾标当坏数据交给解码器。
 static int64_t computeMp3AudioEnd(DataSourceBase *source, int64_t dataSize,
@@ -378,6 +401,7 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     m_initCheck = OK;
 
     parseItunesGaplessInfo(m_dataSource);
+    parseEmbeddedLyrics(m_dataSource, m_lyrics);
 
     m_audioCodecID = AUDIO_CODEC_ID_MP3;
 

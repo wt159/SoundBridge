@@ -11,6 +11,10 @@ struct AVFormatContext;
 struct AVIOContext;
 struct AVPacket;
 
+namespace lyrics_tag {
+class Collector;
+}
+
 // mkv 的 demux 面（票面 #63 / ADR 0003「包为唯一层间单元 / 读过 ≠ 常驻」）。
 //
 // mkv 的块边界只有解复用器知道：变长块 + 交错 cluster，字节长度无法从采样数反推。
@@ -46,6 +50,11 @@ public:
 
     // open() 之后读出音频流的定长事实（spec / 标称时长的换算刻度 / extradata）。
     bool streamInfo(MKVStreamInfo &info) const;
+    // open() 之后读取内嵌文本歌词候选（#660 P2）：仅 Matroska（`.mkv` / `.mka`）查
+    // `AVFormatContext.metadata` 与音频流 `AVStream.metadata` 的 `LYRICS`→`UNSYNCEDLYRICS`；
+    // 仅 Ogg-Opus（`.opus`）查音频流 metadata 的同一对键；其余容器不读（恒空）。
+    // 只在 demux 句柄关闭前调用（值指针属于 AVFormatContext / AVStream 的字典）。
+    void collectLyrics(lyrics_tag::Collector &collector) const;
 
     // 拉下一包；返回 false 表示序列结束（含坏数据导致的提前结束，交 EOS 汇总兜底）。
     bool nextPacket(AudioBuffer::AudioBufferPtr &packet);

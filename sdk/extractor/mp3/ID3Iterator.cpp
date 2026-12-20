@@ -381,15 +381,16 @@ int ID3::Iterator::findV23Frame()
 
     uint16_t flags = U16_AT(&mParent.mData[mOffset + 8]);
 
-    if ((mParent.mVersion == ID3_V2_4 && (flags & 0x000c))
-        || (mParent.mVersion == ID3_V2_3 && (flags & 0x00c0))) {
-        // Compression or encryption are not supported at this time.
+    if ((mParent.mVersion == ID3_V2_4 && (flags & 0x004c))
+        || (mParent.mVersion == ID3_V2_3 && (flags & 0x00e0))) {
+        // Compression, encryption or grouping identity are not supported at this time:
+        // the clean frame payload is unavailable, so treat this frame as absent.
         // Per-frame unsynchronization and data-length indicator
-        // have already been taken care of.
+        // have already been taken care of (v2.4 bits untouched here).
 
         LOG_DEBUG(LOG_TAG,
                   "Skipping unsupported frame (compression, encryption "
-                  "or per-frame unsynchronization flagged");
+                  "or grouping identity flagged");
 
         return 2;
     }

@@ -1187,6 +1187,10 @@ void MusicPlayer::Impl::updateMusicList(std::vector<MusicPropertiesPtr> &list)
         index.directory  = property->fileProperties.urlSource
                              ? std::string()
                              : property->fileProperties.fileDir;
+        /* 内嵌歌词快照与时长 / 目录同批（契约 §4.6）：探测期已解析归一化；
+           网络源内嵌歌词恒空串（规格 §8.12 注记），此处按同一来源标记纵深门控。 */
+        index.lyrics     = property->fileProperties.urlSource ? std::string()
+                                                              : property->lyrics;
         m_musicListIndex.push_back(index);
     }
     m_listener->onMusicPlayerMusicListChanged(m_musicListIndex);

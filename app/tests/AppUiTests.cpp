@@ -436,6 +436,8 @@ private slots:
     /* LYR 区：长行全文可及（规格 §8.12 注记 / §9.7.2，地图 #459 / 执行票 #462）。 */
     void lyr8_line_hit_test_and_elide_rule();
     void lyr9_tooltip_follows_elided_line();
+    /* LYR 区：内嵌歌词第二来源（规格 §8.12 注记 / §9.7.2，地图 #655 / 执行票 #659）。 */
+    void lyr12_embedded_lyrics_sources_and_priority();
 
     /* 形态区：运行期形态（便携 / 安装）的 app 侧前提（地图 #390 / 执行票 #406）。
        不是新的 UI 判据，落的是 `PKG-M7` 的自动化半边：安装态不扫进程工作目录。 */
@@ -4468,6 +4470,165 @@ void AppUiTests::lyr9_tooltip_follows_elided_line()
 
     QToolTip::hideText();
     view.hide();
+}
+
+void AppUiTests::lyr12_embedded_lyrics_sources_and_priority()
+{
+    /* 两源数据口径（§8.12 注记 / #655 / #659）：`.lrc` 优先、内嵌文本歌词兜底、不合并。
+       状态帧里的 `embeddedLyrics` 是 SDK 已归一的原文，优先级只在
+       `MainWindow::updateLyrics` 决定；视图不新增来源指示或控件。 */
+    const QString dir = makeLyricsDir("embedded_priority");
+    writeTextFile(dir + "/lrcwins.wav", "RIFF");
+    writeTextFile(dir + "/lrcwins.lrc", "[00:01.00]FILE WINS\n[00:03.00]second file line\n");
+    writeTextFile(dir + "/embeddedonly.wav", "RIFF");
+    writeTextFile(dir + "/lrcblank.wav", "RIFF");
+    writeTextFile(dir + "/lrcblank.lrc", "[ti:OnlyMeta]\n[ar:Artist]\n");
+    writeTextFile(dir + "/lrcmissing.wav", "RIFF");
+    writeTextFile(dir + "/lrcmissing.lrc", "");
+    writeTextFile(dir + "/none.wav", "RIFF");
+    writeTextFile(dir + "/embeddedmeta.wav", "RIFF");
+    writeTextFile(dir + "/reload.wav", "RIFF");
+
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake, dir));
+    m_lastWindow = w.get();
+    LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
+    QVERIFY(view != nullptr);
+
+    fake.state.playlist = (QStringList() << "lrcwins.wav" << "embeddedonly.wav" << "lrcblank.wav"
+                                         << "lrcmissing.wav" << "none.wav" << "embeddedmeta.wav"
+                                         << "reload.wav");
+    fake.state.trackIds
+        = (QStringList() << (dir + "/lrcwins.wav") << (dir + "/embeddedonly.wav")
+                         << (dir + "/lrcblank.wav") << (dir + "/lrcmissing.wav")
+                         << (dir + "/none.wav") << (dir + "/embeddedmeta.wav")
+                         << (dir + "/reload.wav"));
+
+    /* ① `.lrc` 优先：同目录 `.lrc` 有可读行时，内嵌原文整段忽略（不合并、不追加）。 */
+    fake.state.currentTrackIndex = 0;
+    fake.state.positionMs        = 0;
+    fake.state.embeddedLyrics    = "[00:01.00]EMBEDDED LOSES\n[00:02.00]not appended";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 2);
+    QCOMPARE(view->lines().at(0), QString("FILE WINS"));
+    QCOMPARE(view->lines().at(1), QString("second file line"));
+    QVERIFY(view->statusText().isEmpty());
+    QCOMPARE(view->currentLine(), -1);
+
+    fake.state.positionMs = 1500;
+    inject(w.get(), &fake);
+    QCOMPARE(view->currentLine(), 0);
+    QCOMPARE(view->currentText(), QString("FILE WINS"));
+
+    /* ② 切到无 `.lrc` 的曲目：同一帧直接显示内嵌歌词（切走即重载，不留 A 的残影）。 */
+    fake.state.currentTrackIndex = 1;
+    fake.state.positionMs        = 2500;
+    fake.state.embeddedLyrics    = "[00:01.00]embedded line\n[00:02.00]second embedded";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 2);
+    QCOMPARE(view->lines().at(0), QString("embedded line"));
+    QCOMPARE(view->lines().at(1), QString("second embedded"));
+    QCOMPARE(view->currentLine(), 1);
+    QCOMPARE(view->currentText(), QString("second embedded"));
+
+    /* ③ `.lrc` 只有零可读行（全元数据）：回退内嵌原文，纯文本档逐行保留、timed=false。 */
+    fake.state.currentTrackIndex = 2;
+    fake.state.positionMs        = 9000;
+    fake.state.embeddedLyrics    = "plain embedded\ntext";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 2);
+    QCOMPARE(view->lines().at(0), QString("plain embedded"));
+    QCOMPARE(view->lines().at(1), QString("text"));
+    QCOMPARE(view->currentLine(), -1);
+
+    /* ④ `.lrc` 为空文件：同样回退内嵌，时间标签照常生效。 */
+    fake.state.currentTrackIndex = 3;
+    fake.state.positionMs        = 1200;
+    fake.state.embeddedLyrics    = "[00:01.00]fallback after empty lrc";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 1);
+    QCOMPARE(view->lines().at(0), QString("fallback after empty lrc"));
+    QCOMPARE(view->currentLine(), 0);
+    QCOMPARE(view->currentText(), QString("fallback after empty lrc"));
+
+    /* ⑤ 两源皆无：落「无歌词」（NO LYRICS），位置帧不改变。 */
+    fake.state.currentTrackIndex = 4;
+    fake.state.positionMs        = 0;
+    fake.state.embeddedLyrics.clear();
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::NoLyrics));
+    QCOMPARE(view->statusText(), QString("NO LYRICS"));
+    QVERIFY(view->lines().isEmpty());
+    fake.state.positionMs = 5000;
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::NoLyrics));
+
+    /* ⑥ 内嵌原文存在但零可读行（仅元数据标签）：等同无歌词，不退回、不留空白态。 */
+    fake.state.currentTrackIndex = 5;
+    fake.state.positionMs        = 0;
+    fake.state.embeddedLyrics    = "[ti:Title]\n[ar:Artist]\n";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::NoLyrics));
+    QCOMPARE(view->statusText(), QString("NO LYRICS"));
+    QVERIFY(view->lines().isEmpty());
+
+    /* ⑦ 同一身份键、内嵌原文变化：任一变化即重载（缓存键含内嵌原文）。 */
+    fake.state.currentTrackIndex = 6;
+    fake.state.positionMs        = 777;
+    fake.state.embeddedLyrics    = "FIRST EMBEDDED";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 1);
+    QCOMPARE(view->lines().at(0), QString("FIRST EMBEDDED"));
+    fake.state.embeddedLyrics = "SECOND EMBEDDED";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 1);
+    QCOMPARE(view->lines().at(0), QString("SECOND EMBEDDED"));
+    QCOMPARE(fake.state.positionMs, qulonglong(777));
+
+    /* ⑧ 切回 A：重新按 `.lrc` 优先加载，不被上一曲的内嵌原文污染。 */
+    fake.state.currentTrackIndex = 0;
+    fake.state.positionMs        = 500;
+    fake.state.embeddedLyrics    = "[00:01.00]EMBEDDED LOSES\n";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QCOMPARE(view->lines().size(), 2);
+    QCOMPARE(view->lines().at(0), QString("FILE WINS"));
+
+    /* ⑨ 清空列表：与内嵌清空同帧落空白态（无当前曲目 ⇒ Empty，沉默不显示文案）。 */
+    fake.state.playlist.clear();
+    fake.state.trackIds.clear();
+    fake.state.currentTrackIndex = -1;
+    fake.state.positionMs        = 0;
+    fake.state.embeddedLyrics.clear();
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Empty));
+    QVERIFY(view->statusText().isEmpty());
+    QVERIFY(view->lines().isEmpty());
+
+    /* ⑩ 无来源指示、无新增控件：歌词区仍是自绘单控件；窗口任何 QLabel 都不出现
+       来源字样或内嵌正文（来源优先级只在解析结果里体现）。 */
+    fake.state.playlist = (QStringList() << "none.wav");
+    fake.state.trackIds = (QStringList() << (dir + "/none.wav"));
+    fake.state.currentTrackIndex = 0;
+    fake.state.embeddedLyrics    = "CHECK NO SOURCE BADGE";
+    inject(w.get(), &fake);
+    QCOMPARE(view->mode(), static_cast<int>(LyricsView::Lines));
+    QVERIFY(view->statusText().isEmpty());
+    QVERIFY2(view->findChildren<QWidget *>().isEmpty(),
+             "lyrics view must stay a single self-drawn widget");
+    const QList<QLabel *> labels = w->findChildren<QLabel *>();
+    for (const QLabel *label : labels) {
+        const QString text = label->text();
+        QVERIFY2(!text.contains("NO SOURCE BADGE"), qPrintable(text));
+        QVERIFY2(!text.contains(QString::fromUtf8("内嵌")), qPrintable(text));
+        QVERIFY2(!text.contains(QString::fromUtf8("来源")), qPrintable(text));
+    }
 }
 
 void AppUiTests::shape1_install_state_skips_default_probe()

@@ -11,6 +11,10 @@ struct AVFormatContext;
 struct AVIOContext;
 struct AVPacket;
 
+namespace lyrics_tag {
+class Collector;
+}
+
 // m4a 的 demux 面（票面 #64 / ADR 0003「包为唯一层间单元 / 读过 ≠ 常驻」）。
 //
 // 包边界只有解复用器知道：变长帧 / 块的字节长度无法从采样数反推。播放期重开一次
@@ -47,6 +51,10 @@ public:
 
     // open() 之后读出音频流的定长事实（spec / 标称时长的换算刻度 / extradata）。
     bool streamInfo(M4AStreamInfo &info) const;
+    // 读取内嵌文本歌词候选交共享归一：直接从数据源有界解析 `moov/udta/meta/ilst/©lyr`
+    // 的 `data` 原始 payload（取最后一个 ©lyr 的第一个 data）；仅在完全找不到 ©lyr 时
+    // 回退 avformat 字典键 `lyrics`。只在 demux 句柄关闭前调用。
+    void collectLyrics(lyrics_tag::Collector &collector) const;
 
     // 拉下一包；返回 false 表示序列结束（含坏数据导致的提前结束，交 EOS 汇总兜底）。
     bool nextPacket(AudioBuffer::AudioBufferPtr &packet);

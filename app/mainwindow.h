@@ -150,6 +150,9 @@ private:
        身份键（空 = 未加载 / 无曲目），切歌判定与收藏共用同一条 `TrackInfo::id`。 */
     LyricsView *mLyricsView = nullptr;
     QString mLyricsTrackId;
+    /* 当前已加载歌词对应的内嵌原文快照（来自 `PlayerViewState::embeddedLyrics`）。
+       身份键或内嵌原文任一变化即重载：`.lrc` 优先、内嵌兜底、不合并。 */
+    QString mLyricsEmbedded;
 
     /* 浮层（ADR 0015）。mListMask 已删除。 */
     VolumePopup *mVolumePopup;
@@ -267,7 +270,8 @@ protected:
 
     /* 歌词跟随（§8.12）：身份键变化即「清空 + 重载」，位置只改当前行。
        两步在同一次渲染内完成，不产生中间空白帧。 */
-    void updateLyrics(const QString &trackId, qulonglong positionMs);
+    void updateLyrics(const QString &trackId, qulonglong positionMs,
+                      const QString &embeddedLyrics);
 
 protected:
 private slots:

@@ -37,6 +37,12 @@ struct PlayerViewState {
     qulonglong durationMs = 0;
     qulonglong positionMs = 0;
     QStringList playlist;
+    /* 当前曲的内嵌歌词原文（#655 / #658）：来自 `Player::trackLyrics(currentIndex)`
+       在发布点（`onTrackChanged` / `onPlaylistChanged`）取值的快照，合法 UTF-8；
+       空串 = 无内嵌歌词 / 空白 / 被拒。只放当前曲一个字段，不含全列表歌词数组；
+       位置帧不重取（`UI-S12` 同口径）。优先级（`.lrc` 优先、内嵌兜底）在
+       `MainWindow::updateLyrics` 决定，本状态不携带来源标记。 */
+    QString embeddedLyrics;
     /* 与 playlist 同序的行内时长（毫秒），来自 SDK 的发布点快照（§3.1 注记 / 契约 §4.3）。
        只在 onPlaylistChanged 一次性填充；位置帧不写不读（`UI-S12`）。缺项按 0 = 未知。 */
     QVector<qulonglong> playlistDurationsMs;

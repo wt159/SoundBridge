@@ -256,6 +256,9 @@ void PlayerController::onTrackChanged(int index)
 {
     m_currentTrackIndex   = index;
     m_errorSubtitleActive = false;
+    // 当前曲内嵌歌词原文随换曲帧刷新（契约 §4.6）：与 trackId 同帧发布，切歌同帧重载。
+    m_viewState.embeddedLyrics
+        = QString::fromUtf8(m_player->trackLyrics(index).c_str());
     // 撤回信号先于状态帧：主窗口先清「切换中」，随后到达的渲染帧恢复状态文案
     // （同曲重播也撤回——TC 就是结果到达的唯一事实，#289）。
     emit trackSwitchSettled();
@@ -296,6 +299,10 @@ void PlayerController::onPlaylistChanged(const std::list<soundbridge::TrackInfo>
     m_viewState.trackIds            = ids;
     m_viewState.playlistDurationsMs = durations;
     m_viewState.playlistDirectories = directories;
+    // 列表帧到达时按当前曲下标重取内嵌歌词（契约 §4.6）：首曲的 onTrackChanged 先于
+    // onPlaylistChanged 时前者取不到快照，这里与标题同帧补齐。
+    m_viewState.embeddedLyrics
+        = QString::fromUtf8(m_player->trackLyrics(m_currentTrackIndex).c_str());
     publishViewState();
 }
 

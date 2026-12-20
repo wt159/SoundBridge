@@ -1,4 +1,5 @@
 ﻿#include "FLACExtractor.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <cstring>
 
@@ -141,6 +142,9 @@ status_t FLACExtractor::init()
     // Check file format
     uint8_t id[4];
     off64_t offset = 0;
+    // 内嵌歌词收集器（#656 / #657 / 执行票 #659）：VORBIS_COMMENT 块内 LYRICS 优先、
+    // UNSYNCEDLYRICS 回退；坏块只丢歌词，不让 init 失败。
+    lyrics_tag::Collector lyricsCollector;
     if (m_dataSource->readAt(0, &id, 4) < 4) {
         return NO_INIT;
     }
@@ -195,6 +199,10 @@ status_t FLACExtractor::init()
                 LOGD("block header type is SEEKTABLE");
             } else if (block.header.type == VORBIS_COMMENT) {
                 LOGD("block header type is VORBIS_COMMENT");
+                // payload 起点 = offset（块头之后），长度 = 24 位 blockSize；流式/有界读取。
+                lyrics_tag::parseVorbisComment(m_dataSource, offset,
+                                               static_cast<uint64_t>(block.header.blockSize),
+                                               lyricsCollector);
             } else if (block.header.type == CUESHEET) {
                 LOGD("block header type is CUESHEET");
             } else if (block.header.type == PICTURE) {
@@ -241,6 +249,13 @@ status_t FLACExtractor::init()
     LOGI("sampleRate: %d, numChannel: %d, bytesPerSample: %d, samples:%d", m_spec.sampleRate,
          m_spec.numChannel, m_spec.bytesPerSample, m_spec.samples);
     LOGI("durationMs: %lu", m_spec.durationMs);
+    m_lyrics = lyricsCollector.text();
+    if (m_lyrics.empty() && lyricsCollector.rejected()) {
+        LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
+             lyrics_tag::sourcePath(m_dataSource).c_str(),
+             lyrics_tag::reasonName(lyricsCollector.rejectReason()),
+             lyricsCollector.rejectBytes());
+    }
     normalizeAudioSpec(m_spec);
     return NO_ERROR;
 }

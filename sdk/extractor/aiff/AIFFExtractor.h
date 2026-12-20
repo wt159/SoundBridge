@@ -14,6 +14,7 @@ enum {
     kChunkID_COMM = 0x434F4D4D, /* 'COMM' */
     kChunkID_SSND = 0x53534E44, /* 'SSND' */
     kChunkID_FVER = 0x46564552, /* 'FVER' */
+    kChunkID_ID3 = 0x49443320, /* 'ID3 ' */
 };
 
 struct Chunk {
@@ -40,6 +41,7 @@ public:
     virtual AudioSpec getAudioSpec() { return m_audioSpec; }
     virtual AudioCodecID getAudioCodecID() { return m_audioCodecID; }
     virtual bool isDataTruncated() const { return m_dataTruncated; }
+    virtual std::string getLyrics() const override { return m_lyrics; }
     DataSourceBase *getDataSource() override { return m_dataSource; }
 
     // —— 包工厂的单包面（#61 / ADR 0003）——
@@ -76,4 +78,6 @@ private:
     size_t m_dataSize;
     std::unique_ptr<PcmPacketReader> m_reader;
     size_t m_nextPacketIndex;
+    // 内嵌文本歌词（#660 P2）：init 期从 `ID3 ` chunk 读出并缓存。
+    std::string m_lyrics;
 };
