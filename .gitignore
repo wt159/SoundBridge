@@ -29,3 +29,7 @@ coverage.log
 /log/
 # ctest 在仓库目录被误调起时的产物（Testing/Temporary/LastTest.log）
 Testing/
+# scripts/fetch_samples.py 下载的公版/测试样本：本地素材，不入库
+music/samples/
+# 本地工具（例如临时 ffmpeg），不入库
+.tools/
