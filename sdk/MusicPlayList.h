@@ -112,6 +112,10 @@ struct MusicProperties {
     FileProperties fileProperties;
     SignalProperties signalProperties;
     ProcessProperties processProperties;
+    // 探测期解析并统一归一后的内嵌歌词原文（#655 / #657 / 执行票 #659）：与 spec / durationMs
+    // 同批从 extractor->getLyrics() 拷出；无标签 / 空白 / 被拒为空串。发布点经 MusicIndex
+    // 进入 PlayerCallbacksAdapter 快照，供 Player::trackLyrics() 读取。
+    std::string lyrics;
 };
 
 using MusicPropertiesPtr = std::shared_ptr<MusicProperties>;

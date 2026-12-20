@@ -1,4 +1,5 @@
 #include "ASFPacketReader.h"
+#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include "AbortInterrupt.hpp"
 #include <chrono>
@@ -228,6 +229,54 @@ bool ASFPacketReader::streamInfo(ASFStreamInfo &info) const
         info.extradata.assign(par->extradata, par->extradata + par->extradata_size);
     }
     return true;
+}
+
+namespace {
+// 键族 `lyrics` 或 `lyrics-` 前缀（ASCII 大小写不敏感；ASF 的 `ID3` 属性经 FFmpeg 读成
+// `lyrics-<lang>` / `lyrics-<desc>-<lang>`）。不按语言挑选（#656 §4）。
+bool isLyricsFamilyKey(const char *key)
+{
+    if (key == nullptr) {
+        return false;
+    }
+    static const char kBase[] = "lyrics";
+    for (size_t i = 0; kBase[i] != '\0'; ++i) {
+        char c = key[i];
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+        if (c != kBase[i]) {
+            return false;
+        }
+    }
+    return key[6] == '\0' || key[6] == '-';
+}
+} // namespace
+
+void ASFPacketReader::collectLyrics(lyrics_tag::Collector &collector) const
+{
+    if (m_fmt == nullptr || m_fmt->metadata == nullptr) {
+        return;
+    }
+    // 1) `WM/Lyrics`（约定键，大小写不敏感），由 ffmpeg 把 UTF-16LE 转成 UTF-8。
+    const AVDictionaryEntry *wm = av_dict_get(m_fmt->metadata, "WM/Lyrics", nullptr, 0);
+    if (wm != nullptr && wm->value != nullptr) {
+        lyrics_tag::considerUtf8Value(collector, wm->value, std::strlen(wm->value));
+    }
+    if (collector.hasText()) {
+        return;
+    }
+    // 2) 缺失/空白/被拒时按字典遍历顺序取键族第一条非空白。
+    const AVDictionaryEntry *entry = nullptr;
+    while ((entry = av_dict_get(m_fmt->metadata, "", entry, AV_DICT_IGNORE_SUFFIX)) != nullptr) {
+        if (!isLyricsFamilyKey(entry->key) || entry->value == nullptr) {
+            continue;
+        }
+        lyrics_tag::considerUtf8Value(collector, entry->value, std::strlen(entry->value));
+        if (collector.hasText()) {
+            return;
+        }
+    }
 }
 
 bool ASFPacketReader::nextPacket(AudioBuffer::AudioBufferPtr &packet)

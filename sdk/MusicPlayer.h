@@ -40,6 +40,9 @@ struct MusicIndex {
     // 该条所在目录（分隔符 '/'、含末尾 '/'），发布点原样取自 FileProperties::fileDir；
     // URL 来源置空（fileDir 此时是 URL 前缀，不是目录，契约 §4.4）。
     std::string directory;
+    // 该条内嵌歌词原文（探测期已归一化；无则空串）。供 soundbridge::Player::trackLyrics()
+    // 在发布点建快照（契约 §4.6）。
+    std::string lyrics;
 };
 
 class MusicPlayerListener {

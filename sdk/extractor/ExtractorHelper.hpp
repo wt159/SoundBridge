@@ -204,6 +204,12 @@ public:
     virtual off64_t getDataSize() { return 0; }
     virtual off64_t getAudioDataOffset() { return 0; }
 
+    // 内嵌文本歌词原文（#655 / #656 / #657 / 执行票 #659）：探测期（init）解析并统一归一后的
+    // 合法 UTF-8 原文（无前导 BOM、无 NUL、≤ 64 KiB、≤ 2048 行）；无标签 / 空白 / 被拒一律
+    // 空串。仅 P1 五格式（mp3 / flac / m4a / ape / asf·wma）override，基类默认空串；
+    // 不被读取的其它格式（P2 及界外）保持空串。
+    virtual std::string getLyrics() const { return std::string(); }
+
     // 观测点（规格第 5 节 / 票面 #56）：提取器 init 的只读扫描耗时，单位微秒。
     // 由 ExtractorFactory 在构造后回填（构造就是 init），解码器在 start() 时抄进 StreamMetrics。
     // #56–#65 后 init 已是只读扫描 + O(1) 摘要，全量装载 payload 不再发生；

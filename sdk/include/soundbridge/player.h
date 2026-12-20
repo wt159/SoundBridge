@@ -113,6 +113,18 @@ public:
     // - index 越界、来源是 http(s) URL（fileDir 此时只是 URL 前缀）、
     //   或无路径来源，均返回**空串**。
     std::string trackDirectory(int index) const;
+    // 列表里第 index 条的**内嵌歌词原文**。**非虚成员函数**，ABI 不变
+    // （契约见 doc/player-state-contract.md §4.6）：
+    // - 返回探测期从容器文本歌词标签解析并归一化后的**原文**（合法 UTF-8、
+    //   无前导 BOM / 无 NUL、≤ 64 KiB、≤ 2048 行）；SDK 不解析 LRC、不按来源合并，
+    //   优先级（同目录 `.lrc` 优先、内嵌兜底）归调用方（app）。
+    // - 读的是 onPlaylistChanged 发布点建的同一批快照，**不**活读内部条目；不入队、
+    //   不碰 WorkQueue，属纯读取，可从回调内调用。
+    // - index 越界、未知、无标签、仅空白、被拒（畸形 / 编码 / 超限）一律返回**空串**；
+    //   被拒时 SDK 在探测期对每文件至多发一条 WARN 日志（带 path / reason / bytes，
+    //   不打印歌词正文），探测与入列不受影响。
+    // - 列表变化后旧下标即失效；调用方以 onPlaylistChanged 为准刷新快照。
+    std::string trackLyrics(int index) const;
 
     // Settings
     void setPlaybackMode(PlaybackMode mode);
