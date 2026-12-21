@@ -114,6 +114,17 @@ private:
     // 设备队列（规格 §3.2）。切换失败（无下一首 / 索引越界）保留正在播的 PCM。
     void beginSegmentSwitch(const char *reason);
     void endSegmentSwitch(bool switched);
+    // 两种错误入口（解码错误 / 播放列表错误）的共用自动跳过恢复，见 GLOSSARY「错误恢复」。
+    // 差异只有恢复终态与入口既有口径：解码错误先持切歌门闩、落 Paused；播放列表错误
+    // 计入跳过失败预算、无候选时记 Warning、落 Stopped。
+    enum class ErrorRecoveryKind {
+        Decode,
+        Playlist,
+    };
+    bool canAutoSkipError(ErrorCode code) const;
+    // guardUid 由入口在错误发生时确定：解码取触发错误的是哪首（cur->uid），
+    // 列表取当时当前曲目（0 = 无当前曲目）；异步推进前用它校验曲目未被换掉。
+    void recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip, uint64_t guardUid);
     void handleDecodeError(const MusicPropertiesPtr &cur);
     // 当前曲目是否仍是 uid 指定的那一条。给「延迟前进」的排队 lambda 做前提校验用（#264 §4）。
     bool currentTrackIs(uint64_t uid);
@@ -1059,6 +1070,60 @@ bool MusicPlayer::Impl::currentTrackIs(uint64_t uid)
     return cur != nullptr && cur->uid == uid;
 }
 
+bool MusicPlayer::Impl::canAutoSkipError(ErrorCode code) const
+{
+    // 规格 §6.3 / #90：两条错误入口统一，自动跳过以 SkipTrack 为准；
+    // 设备错误是 StopPlayback，不该靠跳轨绕过。
+    return GetErrorInfo(code).action == ErrorAction::SkipTrack && shouldAutoSkipOnError();
+}
+
+void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip,
+                                         uint64_t guardUid)
+{
+    const MusicPlayerState terminalState = kind == ErrorRecoveryKind::Decode
+                                               ? MusicPlayerState::PausedState
+                                               : MusicPlayerState::StoppedState;
+    if (!canAutoSkip) {
+        // 不跳轨：落到恢复终态（解码错误停在坏处 Paused，播放列表错误 Stopped）；
+        // 原因事件已由入口先于本调用发出（error → state，契约 §3 / #87）。
+        updatePlayState(terminalState);
+        return;
+    }
+    if (kind == ErrorRecoveryKind::Decode) {
+        m_switching.store(true);
+    } else {
+        m_skipFailures.fetch_add(1);
+    }
+    m_workQueue.asyncRunTask([this, kind, guardUid, terminalState]() {
+        if (isShuttingDown()) {
+            return;
+        }
+        // 前提校验（#264 §4）：当前曲目已被删除 / 被补位替换时放弃本次前进，
+        // 否则补位已经选过落点还会被再跳一次。
+        if (guardUid != 0 && !currentTrackIs(guardUid)) {
+            m_switching.store(false);
+            return;
+        }
+        const bool advanced = (m_musicList != nullptr) && m_musicList->skipToNextPlayable();
+        if (advanced && m_musicList->switchPending()) {
+            // ADR 0020 决策 4：候选重开进入等待期——门闩保持 true；失败终态落
+            // terminalState（与同步路径一致），由 onPendingSwitchSettled 落地。
+            m_pendingSkipTerminal.store(terminalState);
+            return;
+        }
+        m_switching.store(false);
+        if (advanced) {
+            _play();
+        } else {
+            if (kind == ErrorRecoveryKind::Playlist) {
+                LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, m_traceId,
+                                   "auto-skip failed: no playable track");
+            }
+            updatePlayState(terminalState);
+        }
+    });
+}
+
 void MusicPlayer::Impl::handleDecodeError(const MusicPropertiesPtr &cur)
 {
     PlaybackTaskPtr task = m_musicList->currentTask();
@@ -1070,11 +1135,10 @@ void MusicPlayer::Impl::handleDecodeError(const MusicPropertiesPtr &cur)
         return;
     }
 
-    const ErrorCode code       = task->decoder->errorCode();
-    const std::string detail   = task->decoder->errorDetail();
-    const ErrorCodeInfo &info  = GetErrorInfo(code);
-    const uint64_t positionMs  = cur->signalProperties.curPositionMs.load();
-    const bool canAutoSkip     = (info.action == ErrorAction::SkipTrack) && shouldAutoSkipOnError();
+    const ErrorCode code      = task->decoder->errorCode();
+    const std::string detail  = task->decoder->errorDetail();
+    const uint64_t positionMs = cur->signalProperties.curPositionMs.load();
+    const bool canAutoSkip    = canAutoSkipError(code);
     LogPrintfWithTrace(SdkLogLevel::Error, LOG_TAG, m_traceId,
                        "decode error code=%d detail=%s index=%d positionMs=%llu path=%s",
                        static_cast<int>(code), detail.c_str(), static_cast<int>(cur->index),
@@ -1093,35 +1157,7 @@ void MusicPlayer::Impl::handleDecodeError(const MusicPropertiesPtr &cur)
     m_audioDev->clearQueue();
     m_audioDev->close();
 
-    if (!canAutoSkip) {
-        // 停在坏处：位置留在 curPositionMs，状态置 Paused（规格 8.2）
-        updatePlayState(MusicPlayerState::PausedState);
-        return;
-    }
-
-    m_switching.store(true);
-    const uint64_t guardUid = cur->uid;
-    m_workQueue.asyncRunTask([this, guardUid]() {
-        if (!currentTrackIs(guardUid)) {
-            // 当前曲目已被删除 / 被补位替换：补位已经选过落点并接管了播放，
-            // 这里再跳一次就是多跳过一首（#264 §4 的真竞态）。
-            m_switching.store(false);
-            return;
-        }
-        const bool advanced = (m_musicList != nullptr) && m_musicList->skipToNextPlayable();
-        if (advanced && m_musicList->switchPending()) {
-            // ADR 0020 决策 4：候选重开进入等待期——门闩保持 true；失败终态落
-            // Paused（与同步路径一致），由 onPendingSwitchSettled 落地。
-            m_pendingSkipTerminal.store(MusicPlayerState::PausedState);
-            return;
-        }
-        m_switching.store(false);
-        if (advanced) {
-            _play();
-        } else {
-            updatePlayState(MusicPlayerState::PausedState);
-        }
-    });
+    recoverFromError(ErrorRecoveryKind::Decode, canAutoSkip, cur->uid);
 }
 
 void MusicPlayer::Impl::startConsumerThread()
@@ -1292,18 +1328,7 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
     if (m_listener != nullptr) {
         m_listener->onMusicPlayerError(code, detail, index, path, m_traceId);
     }
-    // 规格 §6.3 / #90：与 handleDecodeError 统一，自动跳轨以 SkipTrack 为准；
-    // 设备错误是 StopPlayback，不该靠跳轨绕过。
-    const bool canAutoSkip = shouldAutoSkipOnError()
-        && GetErrorInfo(code).action == ErrorAction::SkipTrack;
-    if (!canAutoSkip) {
-        // 不跳轨：停在当前处置结果上，发且仅发一次状态事件。
-        updatePlayState(MusicPlayerState::StoppedState);
-        return;
-    }
-    // autoSkip 成功时状态可能根本不变（切歌前后都是 Playing，不闪 Stopped）；
-    // 只有跳轨失败才补那「一次状态事件」，避免先发一个不存在的状态。
-    m_skipFailures.fetch_add(1);
+    const bool canAutoSkip = canAutoSkipError(code);
     uint64_t guardUid = 0;
     {
         std::lock_guard<std::mutex> lock(m_curMusicMutex);
@@ -1311,31 +1336,7 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
             guardUid = m_curMusicProperties->uid;
         }
     }
-    m_workQueue.asyncRunTask([this, guardUid]() {
-        if (isShuttingDown()) {
-            return;
-        }
-        // 同一条前提校验（#264 §4）：当前曲目已被删除/替换时放弃本次前进。
-        // guardUid == 0 表示派发时就没有当前曲目，保持既有路径（跳到唯一可播的一首）。
-        if (guardUid != 0 && !currentTrackIs(guardUid)) {
-            m_switching.store(false);
-            return;
-        }
-        const bool advanced = m_musicList->skipToNextPlayable();
-        if (advanced && m_musicList->switchPending()) {
-            // 等待期：门闩保持 true；失败终态落 Stopped（与同步路径一致）。
-            m_pendingSkipTerminal.store(MusicPlayerState::StoppedState);
-            return;
-        }
-        m_switching.store(false);
-        if (advanced) {
-            _play();
-        } else {
-            LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, m_traceId,
-                               "auto-skip failed: no playable track");
-            updatePlayState(MusicPlayerState::StoppedState);
-        }
-    });
+    recoverFromError(ErrorRecoveryKind::Playlist, canAutoSkip, guardUid);
 }
 
 void MusicPlayer::Impl::bumpPositionSession()
