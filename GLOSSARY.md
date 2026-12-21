@@ -44,6 +44,26 @@ _Avoid_: 「解析器」——parser 是 ffmpeg 里码流层的切帧器，和�
 一种数据供给契约：解码与消费并行推进，播放期间为当前曲目持有的音频数据量不随素材时长增长。它不是一种可切换的播放模式，也不表达音频来源是否来自网络。
 _Avoid_: 「流式」「流式播放」「流式解码」「网络流」
 
+## 解码器内部
+
+`AudioStreamDecoder` 内部收成三个私有单元：播放任务泵、PCM 输出阶段，以及两者与 codec 之间的码流适配器接缝。它们都不是公开 interface。
+
+**码流适配器**：
+播放任务泵与某一种 codec 之间的窄 pull 式接口（`CodecAdapter` 接缝）：`open` / `nextChunk` / `seekTo` / `flush` / `md5Mismatch`，产出只有源格式 PCM 块或 `Continue` / `HoleSkipped` / `EndOfStream` / `Error`。FLAC、Vorbis、PCM、FFmpeg 四种 codec 各自实现；适配器自己持有格式对象，从泵给的拉取里取数，不回调泵。
+_Avoid_: 「解码器」（那指 FFmpeg/SDL 的 codec 对象）、「解码回调」——旧的 `AudioDecodeCallback` 风格正是被替换的对象
+
+**源格式 PCM 块**：
+码流适配器一次拉取交出的单元：planar 帧（FLAC / Vorbis / FFmpeg）或 interleaved 字节（PCM），保持解码产物的原始布局与采样率，尚未重采样，也没有 ring 口径。它不是压缩的「包」，也不是写入 ring 的块。
+_Avoid_: 「PCM 帧」「输出块」
+
+**播放任务泵**：
+`AudioStreamDecoder` 内唯一推动**播放任务状态**迁移的单元：持有 seek 槽与定位窗口、stop/cancel、码流适配器生命周期、LIVE 直通 seek 短路与重连预算；按 ring 空间决定的供给节拍向适配器拉取下一块；包记账与 EOS 汇总、错误分类也在它这里收口。它不写 ring，不开口径。
+_Avoid_: 「解码循环」「播放控制器」——四条 decode 循环收拢成它之后不再有「每个格式一套循环」
+
+**PCM 输出阶段**：
+`AudioStreamDecoder` 内把**源格式 PCM 块**变成写入 ring 的 PCM 的唯一阶段：源/设备格式对与首帧覆盖、重采样器生命周期与缓冲、planar→interleaved 与 24-bit 口径、seek 丢弃、写 ring、段位置时钟（`segmentBaseBytes` + `ring->readPos()`）与已解帧计量。它不决定何时拉下一块（供给节拍归泵），也不读写播放任务状态。
+_Avoid_: 「输出设备层」「resample 阶段」——它不止重采样，还包括格式对齐、写入与位置口径
+
 ## 播放状态
 
 **播放状态**：

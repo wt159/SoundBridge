@@ -19,6 +19,9 @@ set(DECODE_SOURCE_FILES
     VorbisDecode.cpp
     AudioDecodeProcess.cpp
     AudioStreamDecoder.cpp
+    CodecAdapter.cpp
+    PcmOutputStage.cpp
+    PlaybackTaskPump.cpp
     )
 
 add_library(AudioDecode ${DECODE_SOURCE_FILES})

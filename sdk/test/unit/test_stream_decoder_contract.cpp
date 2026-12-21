@@ -30,6 +30,8 @@ public:
     {
     }
 
+    // 没有真实数据源/包工厂：这些用例只验证格式信任策略与首帧覆盖，
+    // 走 start(extractor, false) 不进入解码线程。
     sdk_utils::status_t initCheck() override { return sdk_utils::OK; }
     AudioSpec getAudioSpec() override { return m_spec; }
     AudioCodecID getAudioCodecID() override { return m_codecId; }
@@ -44,14 +46,9 @@ private:
     AudioBuffer::AudioBufferPtr m_metaData;
 };
 
-class DecoderHarness : public AudioStreamDecoder {
+class NoCancelProbe : public DecodeCancelProbe {
 public:
-    DecoderHarness(AudioRingBuffer *ring, const AudioSpec &devSpec)
-        : AudioStreamDecoder(ring, devSpec)
-    {
-    }
-
-    using AudioStreamDecoder::onAudioDecodeCallback;
+    bool cancelRequested() const override { return false; }
 };
 
 } // namespace
@@ -62,46 +59,48 @@ TEST_SUITE("AudioStreamDecoder format trust policy")
     {
         AudioRingBuffer ring(8192);
         AudioSpec devSpec = makeDeviceSpec();
-        DecoderHarness decoder(&ring, devSpec);
+        AudioStreamDecoder decoder(&ring, devSpec);
 
         AudioSpec guessed = devSpec;
         ContractExtractor extractor(AUDIO_CODEC_ID_AAC, guessed);
 
         REQUIRE(decoder.start(&extractor, false) == sdk_utils::OK);
-        CHECK(decoder.m_srcSpec.sampleRate == guessed.sampleRate);
-        CHECK(decoder.m_srcSpec.numChannel == guessed.numChannel);
-        CHECK(decoder.m_srcSpec.format == AudioFormatUnknown);
-        CHECK(decoder.m_srcSpec.bytesPerSample == 0);
-        CHECK(decoder.m_srcSpec.bitsPerSample == guessed.bitsPerSample);
-        REQUIRE(decoder.m_lazyResample.isInit());
-        CHECK(decoder.m_lazyResample->IsValueCreated() == false);
+        const AudioSpec &src = decoder.m_output.sourceSpec();
+        CHECK(src.sampleRate == guessed.sampleRate);
+        CHECK(src.numChannel == guessed.numChannel);
+        CHECK(src.format == AudioFormatUnknown);
+        CHECK(src.bytesPerSample == 0);
+        CHECK(src.bitsPerSample == guessed.bitsPerSample);
+        REQUIRE(decoder.m_output.resamplerArmed());
+        CHECK(decoder.m_output.resamplerCreated() == false);
     }
 
     TEST_CASE("trusted pcm extractor keeps extractor audio format")
     {
         AudioRingBuffer ring(8192);
         AudioSpec devSpec = makeDeviceSpec();
-        DecoderHarness decoder(&ring, devSpec);
+        AudioStreamDecoder decoder(&ring, devSpec);
 
         AudioSpec guessed = devSpec;
         ContractExtractor extractor(AUDIO_CODEC_ID_NONE, guessed);
 
         REQUIRE(decoder.start(&extractor, false) == sdk_utils::OK);
-        CHECK(decoder.m_srcSpec.format == guessed.format);
-        CHECK(decoder.m_srcSpec.bytesPerSample == guessed.bytesPerSample);
-        CHECK(decoder.m_srcSpec.bitsPerSample == guessed.bitsPerSample);
+        const AudioSpec &src = decoder.m_output.sourceSpec();
+        CHECK(src.format == guessed.format);
+        CHECK(src.bytesPerSample == guessed.bytesPerSample);
+        CHECK(src.bitsPerSample == guessed.bitsPerSample);
         // 规格 6.2 S3：工厂**无条件**建（#39 之前这里是 `isInit() == false`）。
         // 声明值恰好等于设备规格时也要建，否则首帧实测值永远覆盖不上去；
         // 只是不提前 Value()——规格相同就用不到重采样器。
-        CHECK(decoder.m_lazyResample.isInit() == true);
-        CHECK(decoder.m_lazyResample->IsValueCreated() == false);
+        CHECK(decoder.m_output.resamplerArmed() == true);
+        CHECK(decoder.m_output.resamplerCreated() == false);
     }
 
     TEST_CASE("first decode callback promotes actual pcm format for generic ffmpeg codec")
     {
         AudioRingBuffer ring(8192);
         AudioSpec devSpec = makeDeviceSpec();
-        DecoderHarness decoder(&ring, devSpec);
+        AudioStreamDecoder decoder(&ring, devSpec);
 
         AudioSpec guessed = devSpec;
         ContractExtractor extractor(AUDIO_CODEC_ID_AAC, guessed);
@@ -121,13 +120,19 @@ TEST_SUITE("AudioStreamDecoder format trust policy")
         out.lineData            = lineData;
         out.lineSize            = lineSizes;
 
-        decoder.onAudioDecodeCallback(out);
+        SourcePcmChunk chunk;
+        chunk.layout   = SourcePcmChunk::Layout::Planar;
+        chunk.spec     = out.spec;
+        chunk.lineData = out.lineData;
+        NoCancelProbe probe;
+        decoder.m_output.writeChunk(chunk, probe);
 
-        CHECK(decoder.m_srcSpec.sampleRate == 48000);
-        CHECK(decoder.m_srcSpec.numChannel == 1);
-        CHECK(decoder.m_srcSpec.format == AudioFormatFLT32);
-        CHECK(decoder.m_srcSpec.bytesPerSample == 4);
-        CHECK(decoder.m_srcSpec.bitsPerSample == 32);
+        const AudioSpec &src = decoder.m_output.sourceSpec();
+        CHECK(src.sampleRate == 48000);
+        CHECK(src.numChannel == 1);
+        CHECK(src.format == AudioFormatFLT32);
+        CHECK(src.bytesPerSample == 4);
+        CHECK(src.bitsPerSample == 32);
     }
 }
 
@@ -140,7 +145,7 @@ TEST_SUITE("AudioStreamDecoder seek slot contract")
     {
         AudioRingBuffer ring(8192);
         AudioSpec devSpec = makeDeviceSpec();
-        DecoderHarness decoder(&ring, devSpec);
+        AudioStreamDecoder decoder(&ring, devSpec);
 
         decoder.setPendingSeekForTest(4200);
         // 前置断言：槽确实被写进去了。钩子或内存序失效时这条先红，

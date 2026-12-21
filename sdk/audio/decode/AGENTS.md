@@ -8,7 +8,10 @@
 sdk/audio/decode/
 ├── AudioDecode.*          # FFmpeg codec 封装 + parser/packet/frame 生命周期
 ├── AudioDecodeProcess.*   # 一次性把 extractor 数据解成完整 AudioBuffer
-├── AudioStreamDecoder.*   # 带线程、seek、EOS/ERROR 状态的流式解码器
+├── AudioStreamDecoder.*   # 流式解码器公开壳（interface 不变），内部转交泵/输出阶段
+├── PlaybackTaskPump.*     # 播放任务泵：状态机、seek/stop、供给节拍、EOS/重连与错误分类
+├── PcmOutputStage.*       # PCM 输出阶段：重采样、planar 交错、写 ring、段位置与计量
+├── CodecAdapter.*         # 码流适配器：四格式统一成 nextChunk 的 pull 接缝
 ├── FLACDecode.*           # FLAC 专用路径
 └── VorbisDecode.*         # Vorbis 专用路径
 ```
@@ -18,7 +21,9 @@ sdk/audio/decode/
 |------|------|------|
 | FFmpeg codec 初始化失败 | `AudioDecode.cpp` | `avcodec_find_decoder` / `avcodec_open2` / parser fallback |
 | codec 参数来自哪里 | `AudioDecodeProcess.cpp` | 从 extractor 读取 sampleRate/channels/blockAlign/extraData |
-| 流式 seek / stop / EOS | `AudioStreamDecoder.cpp` | `m_state`、`m_seekRequestMs`、`m_abortDecode` |
+| 流式 seek / stop / EOS | `PlaybackTaskPump.cpp` | 状态迁移、`m_seekRequestMs`、`m_abortDecode`、EOS 诊断与 LIVE 重连 |
+| 重采样 / 写入 ring / 段位置 | `PcmOutputStage.cpp` | 首帧规格覆盖、懒重采样器、seek 丢弃、位置与已解帧计量 |
+| 四格式包/帧拉取差异 | `CodecAdapter.cpp` | FLAC/Vorbis/PCM/FFmpeg 各自的 `nextChunk` 与 seek/flush 语义 |
 | FLAC/Vorbis 特化路径 | `FLACDecode.*`, `VorbisDecode.*` | DataSource 与 metadata 两条入口 |
 | 回归入口 | `../../test/unit/test_decode.cpp`, `../../test/TestSdkSuite.cpp` | doctest 覆盖最全，旧回归覆盖基础 decode |
 
@@ -27,6 +32,8 @@ sdk/audio/decode/
 - `AudioDecodeProcess` 的职责是“整段解完再合并 buffer”；`AudioStreamDecoder` 的职责是“边解边写 ring + 管理状态机”，两者不要混用职责。
 - `AudioStreamDecoder` 的 seek 不是同步完成语义；调用 `seekToMs()` 后要通过状态轮询和 ring drain 观察是否回到 `DECODING`/`EOS`。
 - codec 问题排查要先确认 extractor 给出的 `AudioCodecID`、`AudioSpec`、`extraData`、`blockAlign` 是否合理，再看 FFmpeg 报错。
+- 新格式的拉取/定位差异进 `CodecAdapter`（策略位 `needsFlush` / `usesReadDiagnostics` / `liveSeekShortCircuit` / `replayOnSeek` 等）；不要在泵或输出阶段加 `if (codecId == ...)`。
+- 内部枚举值不要与 `sdk::ErrorCode` 枚举名同名（如 `ResampleFailed` / `ResampleInitFailed`）；`audit_invariants.py` 的「有码但不承诺上报」白名单按词边界全仓扫描 `sdk/`，同名会被当成新增上报点（改用 `ResamplerFailed` / `ResamplerInitFailed`）。
 
 ## ANTI-PATTERNS
 - 不要再给 `AudioStreamDecoder` 加同步的单步解码入口（曾经的 `decodeNext()`，见 #18）。它天生要对三类 codec 维护三套语义，而 FLAC/Vorbis 的实例化开销使“每轮新建 + 只解一帧”成为最自然的写法，实测每轮产出的 FNV 指纹完全相同却返回「有进度」——`while (ret != EOS)` 永不终止。需要同步拿 PCM 就用 `AudioDecodeProcess`。
