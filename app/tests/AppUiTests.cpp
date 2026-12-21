@@ -980,12 +980,15 @@ void AppUiTests::l8_duration_slot_format_and_layout()
     const QDir mediaDir(QCoreApplication::applicationDirPath() + "/../../music");
     QVERIFY2(mediaDir.exists(), qPrintable("regression media dir missing: " + mediaDir.path()));
     const QStringList mediaFiles = mediaDir.entryList(QDir::Files, QDir::Name);
-    /* 27 条 = 17 条与格式面无关的既有素材 + 10 条格式面覆盖素材
+    /* 31 条 = 27 条（#527 时点：17 条与格式面无关的既有素材 + 10 条格式面覆盖素材
        （`music-aif.aif` / `music-aif-24bit.aif` / `music-mka.mka` / `music-au.au` /
        `music-w64.w64` / `music-nsp.nsp` / `music-wwsig.wsig` / `music-s24.wav` /
-       `music-amr.amr` / `music-opus.opus`）。
+       `music-amr.amr` / `music-opus.opus`））
+       + 4 个文件 = 2 首带 LRC 的演示曲目各一份 `.mp3` + `.lrc`
+       （`将进酒-李白.mp3` / `将进酒-李白.lrc` /
+       `水调歌头·明月几时有.mp3` / `水调歌头·明月几时有.lrc`，f4c3c4e5a）。
        注意 `小镇姑娘-陶喆.96.amr` 算在「既有」那一侧：它是 ASF/WMA 改名，从来不是 AMR 素材。 */
-    QCOMPARE(mediaFiles.size(), 27);
+    QCOMPARE(mediaFiles.size(), 31);
 
     /* 样本批二：已注册扩展名。清单**不在此另写一份**（§8.10「不留第二套白名单」），
        取注册表快照；条数按 §9.7.2 注记第 4 条锁定为 19（2026-12-13 #527 起；此前 17，

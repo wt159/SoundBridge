@@ -19,4 +19,7 @@ public:
     virtual void onPacketReleased(size_t bytes) = 0;
     // 本任务累计已从包工厂拉到的包数（含被跳过的空包之外的所有产出）。
     virtual void onPacketPulled(size_t totalPulled) = 0;
+    // 适配器为拉取式接缝额外持有的数据副本（例如逐包解码排队等送的帧）：
+    // bytes 是适配器此刻持有的绝对字节数，入队 / 消费 / 清空时上报。
+    virtual void onBufferedFrameBytes(size_t bytes) { (void)bytes; }
 };
