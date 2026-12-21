@@ -122,7 +122,9 @@ private:
         Playlist,
     };
     bool canAutoSkipError(ErrorCode code) const;
-    void recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip);
+    // guardUid 由入口在错误发生时确定：解码取触发错误的是哪首（cur->uid），
+    // 列表取当时当前曲目（0 = 无当前曲目）；异步推进前用它校验曲目未被换掉。
+    void recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip, uint64_t guardUid);
     void handleDecodeError(const MusicPropertiesPtr &cur);
     // 当前曲目是否仍是 uid 指定的那一条。给「延迟前进」的排队 lambda 做前提校验用（#264 §4）。
     bool currentTrackIs(uint64_t uid);
@@ -1075,7 +1077,8 @@ bool MusicPlayer::Impl::canAutoSkipError(ErrorCode code) const
     return GetErrorInfo(code).action == ErrorAction::SkipTrack && shouldAutoSkipOnError();
 }
 
-void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip)
+void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip,
+                                         uint64_t guardUid)
 {
     const MusicPlayerState terminalState = kind == ErrorRecoveryKind::Decode
                                                ? MusicPlayerState::PausedState
@@ -1090,14 +1093,6 @@ void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSki
         m_switching.store(true);
     } else {
         m_skipFailures.fetch_add(1);
-    }
-    // guardUid 取当前曲目（解码路径进入前已校验任务与当前曲目同 uid）；0 = 派发时无当前曲目。
-    uint64_t guardUid = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        if (m_curMusicProperties != nullptr) {
-            guardUid = m_curMusicProperties->uid;
-        }
     }
     m_workQueue.asyncRunTask([this, kind, guardUid, terminalState]() {
         if (isShuttingDown()) {
@@ -1162,7 +1157,7 @@ void MusicPlayer::Impl::handleDecodeError(const MusicPropertiesPtr &cur)
     m_audioDev->clearQueue();
     m_audioDev->close();
 
-    recoverFromError(ErrorRecoveryKind::Decode, canAutoSkip);
+    recoverFromError(ErrorRecoveryKind::Decode, canAutoSkip, cur->uid);
 }
 
 void MusicPlayer::Impl::startConsumerThread()
@@ -1334,7 +1329,14 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
         m_listener->onMusicPlayerError(code, detail, index, path, m_traceId);
     }
     const bool canAutoSkip = canAutoSkipError(code);
-    recoverFromError(ErrorRecoveryKind::Playlist, canAutoSkip);
+    uint64_t guardUid = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_curMusicMutex);
+        if (m_curMusicProperties != nullptr) {
+            guardUid = m_curMusicProperties->uid;
+        }
+    }
+    recoverFromError(ErrorRecoveryKind::Playlist, canAutoSkip, guardUid);
 }
 
 void MusicPlayer::Impl::bumpPositionSession()
