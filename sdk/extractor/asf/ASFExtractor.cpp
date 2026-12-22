@@ -1,15 +1,11 @@
 #include "ASFExtractor.h"
+#include "AvformatInitProbe.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <climits>
 #include <cstdio>
 #include <vector>
-extern "C" {
-#include "libavformat/avformat.h"
-#include "libavutil/avutil.h"
-}
 #include <cstring>
 
 #define LOG_TAG "ASFExtractor"
@@ -86,6 +82,35 @@ static void WAVEFormatEx2AudioSpec(WAVEFormatEx &format, AudioSpec &spec)
     spec.samples        = 0;
     spec.durationMs     = 0;
 }
+
+namespace {
+
+// ASF 的探测钩子：容器声明时长与包时间轴偏差超过 1% 时告警（仍用包时间轴）；
+// 没有包时间轴时回落声明值并记录。
+class AsfProbeHooks : public AvformatInitHooks {
+public:
+    void onDurationResolved(const AudioSpec &spec, uint64_t measuredMs,
+                            int64_t declaredUs) const override
+    {
+        if (measuredMs > 0) {
+            const uint64_t declaredMs
+                = declaredUs > 0 ? static_cast<uint64_t>(declaredUs / 1000) : 0;
+            const uint64_t diff
+                = declaredMs > measuredMs ? declaredMs - measuredMs : measuredMs - declaredMs;
+            if (declaredMs > 0 && diff * 100 > declaredMs) {
+                LOGW("declared duration %llu ms disagrees with packet timeline %llu ms (using "
+                     "packet timeline)",
+                     static_cast<unsigned long long>(declaredMs),
+                     static_cast<unsigned long long>(measuredMs));
+            }
+        } else if (declaredUs > 0) {
+            LOGW("no packet timeline, fall back to container duration %llu ms",
+                 static_cast<unsigned long long>(spec.durationMs));
+        }
+    }
+};
+
+} // namespace
 
 ASFExtractor::ASFExtractor(DataSourceBase *source)
     : m_dataSource(source)
@@ -196,93 +221,25 @@ status_t ASFExtractor::init()
 
 status_t ASFExtractor::initWithFFmpegDemux()
 {
-    off64_t fileSize = 0;
-    m_dataSource->getSize(&fileSize);
-    if (fileSize <= 0) {
-        LOGW("initWithFFmpegDemux invalid file size");
-        return NO_INIT;
-    }
-    m_fileSize = fileSize;
-
-    // init 期的 demux 只服务这一次**只读扫描**，结束时整个关掉（ADR 0003：只留 O(1) 摘要）。
+    // init 期的 demux 只服务这一次只读扫描（ADR 0003：只留 O(1) 摘要）。
     // 尾部 Simple Index Object 由 ffmpeg demux 内部按需读取，自仓不缓存整首索引。
-    ASFPacketReader scanner(m_dataSource, fileSize);
-    if (!scanner.open()) {
-        LOGW("initWithFFmpegDemux demux open failed");
-        return NO_INIT;
-    }
-
-    AvformatStreamInfo info;
-    if (!scanner.streamInfo(info)) {
-        LOGW("initWithFFmpegDemux invalid audio stream");
-        return NO_INIT;
-    }
-
-    m_audioCodecID         = static_cast<AudioCodecID>(info.codecId);
-    m_audioSpec.sampleRate = info.sampleRate;
-    m_audioSpec.numChannel = info.channels;
-    m_audioSpec.bitsPerSample
-        = info.bitsPerCodedSample > 0 ? info.bitsPerCodedSample : info.bitsPerRawSample;
-    m_audioSpec.bytesPerSample
-        = m_audioSpec.bitsPerSample > 0 ? (m_audioSpec.bitsPerSample + 7) / 8 : 0;
-    m_audioSpec.format = getAudioFormatByBitPreSample(m_audioSpec.bitsPerSample);
-    m_bitRate          = info.bitRate;
-    m_blockAlign       = info.blockAlign;
-    if (!info.extradata.empty()) {
-        m_codecExtraData = std::make_shared<AudioBuffer>(info.extradata.size());
-        memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
-    }
-
-    // 内嵌歌词（#656 / #657 / 执行票 #659）：仅 avformat 主路径；demux 关闭前取候选投进
-    // 歌词收集口。手写回退路径（本类 init 的兜底解析）不调用 finishLyrics，getLyrics() 保持空串。
-    scanner.collectLyrics(lyricsCollector());
-
-    // 只读扫描：逐包走完整份文件，按**包时间轴**累加标称时长，逐包丢掉负载。
     // 时长归属（#15 / #39 / bad-input "asf duration follows the packet timeline"）：
-    // 逐包 duration 累加优先，File Properties 的 playDuration / 容器 fmt->duration 只兜底；
-    // 前者不受容器脏字段污染，改 playDuration ×2 也不改变报出的时长与解出的字节。
-    int64_t totalPktDuration = 0;
-    AudioBuffer::AudioBufferPtr packet;
-    while (scanner.nextPacket(packet)) {
-        ++m_audioPacketCount;
-        if (scanner.lastPacketDuration() > 0) {
-            totalPktDuration += scanner.lastPacketDuration();
-        }
-        packet.reset();
+    // 逐包 duration 累加优先，File Properties 的 playDuration / 容器 fmt->duration 只兜底。
+    // 手写回退路径（init() 末尾的兜底解析）不经过探测，不调用 finishLyrics，getLyrics() 保持空串。
+    AsfProbeHooks hooks;
+    AvformatInitResult result;
+    const status_t status
+        = avformat_init::probe<ASFPacketReader>(m_dataSource, &hooks, &lyricsCollector(), result);
+    if (status != OK) {
+        return status;
     }
-    const uint64_t measuredMs = (totalPktDuration > 0 && info.timeBaseMs > 0)
-        ? static_cast<uint64_t>(totalPktDuration * info.timeBaseMs + 0.5)
-        : 0;
-    const int64_t declaredUs = scanner.declaredDurationUs();
-
-    // demux 到此为止：播放期会按需重开一个（规格 4.3 所有权清单）。
-    scanner.close();
-
-    if (measuredMs > 0) {
-        m_audioSpec.durationMs = measuredMs;
-        const uint64_t declaredMs
-            = declaredUs > 0 ? static_cast<uint64_t>(declaredUs / 1000) : 0;
-        const uint64_t diff
-            = declaredMs > measuredMs ? declaredMs - measuredMs : measuredMs - declaredMs;
-        if (declaredMs > 0 && diff * 100 > declaredMs) {
-            LOGW("declared duration %llu ms disagrees with packet timeline %llu ms (using packet "
-                 "timeline)",
-                 static_cast<unsigned long long>(declaredMs),
-                 static_cast<unsigned long long>(measuredMs));
-        }
-    } else if (declaredUs > 0) {
-        m_audioSpec.durationMs = static_cast<uint64_t>(declaredUs / 1000);
-        LOGW("no packet timeline, fall back to container duration %llu ms",
-             static_cast<unsigned long long>(m_audioSpec.durationMs));
-    }
-
-    if (m_audioPacketCount == 0) {
-        LOGW("initWithFFmpegDemux no audio payload found");
-        return NO_INIT;
-    }
-
-    LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
-         m_audioPacketCount);
+    m_fileSize         = result.fileSize;
+    m_audioCodecID     = result.codecId;
+    m_audioSpec        = result.spec;
+    m_bitRate          = result.bitRate;
+    m_blockAlign       = result.blockAlign;
+    m_codecExtraData   = result.codecExtraData;
+    m_audioPacketCount = result.packetCount;
     finishLyrics(m_dataSource);
     normalizeAudioSpec(m_audioSpec);
     return OK;

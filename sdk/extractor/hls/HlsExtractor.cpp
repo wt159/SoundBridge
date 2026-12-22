@@ -1,5 +1,6 @@
 #include "HlsExtractor.h"
 #include "AbortInterrupt.hpp"
+#include "AvformatInitProbe.h"
 #include "ErrorUtils.h"
 #include "LogWrapper.h"
 
@@ -141,13 +142,10 @@ status_t HlsExtractor::open()
 
     AVStream *stream = m_fmt->streams[m_audioIndex];
     AVCodecParameters *par = stream->codecpar;
-    m_audioSpec.sampleRate = par->sample_rate;
-    m_audioSpec.numChannel = par->channels;
-    m_audioSpec.bitsPerSample
-        = par->bits_per_coded_sample > 0 ? par->bits_per_coded_sample : par->bits_per_raw_sample;
-    m_audioSpec.bytesPerSample
-        = m_audioSpec.bitsPerSample > 0 ? (m_audioSpec.bitsPerSample + 7) / 8 : 0;
-    m_audioSpec.format = getAudioFormatByBitPreSample(m_audioSpec.bitsPerSample);
+    // 流事实 → spec 的换算与 avformat 提取器初始化探测共用（coded 优先，raw 兜底）。
+    avformat_init::applyStreamFields(par->sample_rate, par->channels,
+                                     par->bits_per_coded_sample, par->bits_per_raw_sample,
+                                     m_audioSpec);
 
     // 契约 #143 §5：VOD 由 hls demuxer 提供 duration（容器声明值，微秒）；
     // declaredDurationUs 口径 = AVFormatContext::duration（同 M4APacketReader）。
@@ -157,12 +155,8 @@ status_t HlsExtractor::open()
     }
 
     m_audioCodecID = mapAudioCodecId(par->codec_id);
-    if (par->extradata != nullptr && par->extradata_size > 0) {
-        m_codecExtraData = std::make_shared<AudioBuffer>(
-            static_cast<size_t>(par->extradata_size));
-        std::memcpy(m_codecExtraData->data(), par->extradata,
-                    static_cast<size_t>(par->extradata_size));
-    }
+    m_codecExtraData = avformat_init::copyExtradata(
+        par->extradata, par->extradata_size > 0 ? static_cast<size_t>(par->extradata_size) : 0);
 
     m_pkt = av_packet_alloc();
     if (m_pkt == nullptr) {

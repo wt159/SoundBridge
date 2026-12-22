@@ -1,9 +1,7 @@
 #include "M4AExtractor.h"
+#include "AvformatInitProbe.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
-#include "LogWrapper.h"
-#include <cstring>
 
 #define LOG_TAG "M4AExtractor"
 
@@ -90,80 +88,22 @@ int64_t M4AExtractor::packetBytePosition() const
 
 status_t M4AExtractor::initWithFFmpegDemux()
 {
-    off64_t fileSize = 0;
-    m_dataSource->getSize(&fileSize);
-    if (fileSize <= 0) {
-        LOGW("initWithFFmpegDemux invalid file size");
-        return NO_INIT;
+    // init 期的 demux 只服务这一次只读扫描（ADR 0003：只留 O(1) 摘要）；moov 即便在尾部
+    // 也只是被读一遍，不留下任何随包数增长的索引 / 逐包时间轴 / seek 表。
+    // 标称时长按包时间轴累加优先，mdhd/mvhd 的声明值只兜底（stts 解出的时间轴不受脏字段污染）。
+    AvformatInitResult result;
+    const status_t status
+        = avformat_init::probe<M4APacketReader>(m_dataSource, nullptr, &lyricsCollector(), result);
+    if (status != OK) {
+        return status;
     }
-    m_fileSize = fileSize;
-
-    // init 期的 demux 只服务这一次**只读扫描**，结束时整个关掉（ADR 0003：只留 O(1) 摘要）。
-    M4APacketReader scanner(m_dataSource, fileSize);
-    if (!scanner.open()) {
-        LOGW("initWithFFmpegDemux demux open failed");
-        return NO_INIT;
-    }
-
-    AvformatStreamInfo info;
-    if (!scanner.streamInfo(info)) {
-        LOGW("initWithFFmpegDemux invalid audio stream");
-        return NO_INIT;
-    }
-
-    m_audioCodecID         = static_cast<AudioCodecID>(info.codecId);
-    m_audioSpec.sampleRate = info.sampleRate;
-    m_audioSpec.numChannel = info.channels;
-    m_audioSpec.bitsPerSample
-        = info.bitsPerCodedSample > 0 ? info.bitsPerCodedSample : info.bitsPerRawSample;
-    m_audioSpec.bytesPerSample
-        = m_audioSpec.bitsPerSample > 0 ? (m_audioSpec.bitsPerSample + 7) / 8 : 0;
-    m_audioSpec.format = getAudioFormatByBitPreSample(m_audioSpec.bitsPerSample);
-    m_bitRate          = info.bitRate;
-    m_blockAlign       = info.blockAlign;
-    if (!info.extradata.empty()) {
-        m_codecExtraData = std::make_shared<AudioBuffer>(info.extradata.size());
-        memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
-    }
-
-    // 内嵌歌词（#656 / #657 / 执行票 #659）：demux 关闭前从字典取原始值，投进歌词收集口。
-    // 失败只丢歌词，不影响 spec / 时长 / 探测成败。
-    scanner.collectLyrics(lyricsCollector());
-
-    // 只读扫描：逐包走完整份文件，只为按**包时间轴**累加标称时长，逐包丢掉负载。
-    // 时长归属（#15 / #39）：以逐包 duration 累加为准，mdhd/mvhd 的声明值只作兜底；
-    // 包时长来自 stts 解出的时间轴，不受容器脏字段污染。moov 即便在尾部也只是被读一遍，
-    // 不留下任何随包数增长的索引 / 逐包时间轴 / seek 表（ADR 0003「读过 ≠ 常驻」）。
-    int64_t totalPktDuration = 0;
-    AudioBuffer::AudioBufferPtr packet;
-    while (scanner.nextPacket(packet)) {
-        ++m_audioPacketCount;
-        if (scanner.lastPacketDuration() > 0) {
-            totalPktDuration += scanner.lastPacketDuration();
-        }
-        packet.reset();
-    }
-    const uint64_t measuredMs = (totalPktDuration > 0 && info.timeBaseMs > 0)
-        ? static_cast<uint64_t>(totalPktDuration * info.timeBaseMs + 0.5)
-        : 0;
-    const int64_t declaredUs = scanner.declaredDurationUs();
-
-    // demux 到此为止：播放期会按需重开一个（规格 4.3 所有权清单）。
-    scanner.close();
-
-    if (measuredMs > 0) {
-        m_audioSpec.durationMs = measuredMs;
-    } else if (declaredUs > 0) {
-        m_audioSpec.durationMs = static_cast<uint64_t>(declaredUs / 1000);
-    }
-
-    if (m_audioPacketCount == 0) {
-        LOGW("initWithFFmpegDemux no audio payload found");
-        return NO_INIT;
-    }
-
-    LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
-         m_audioPacketCount);
+    m_fileSize         = result.fileSize;
+    m_audioCodecID     = result.codecId;
+    m_audioSpec        = result.spec;
+    m_bitRate          = result.bitRate;
+    m_blockAlign       = result.blockAlign;
+    m_codecExtraData   = result.codecExtraData;
+    m_audioPacketCount = result.packetCount;
     finishLyrics(m_dataSource);
     normalizeAudioSpec(m_audioSpec);
     return OK;

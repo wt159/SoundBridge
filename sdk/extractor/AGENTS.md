@@ -14,6 +14,7 @@ sdk/extractor/
 ├── UrlSource.*               # URL 直通数据源（FFmpeg 原生 URL 层；HLS VOD / LIVE / ICY 共用）
 ├── AbortInterrupt.hpp        # 取消信号 → AVERROR_EXIT 的 interrupt_callback
 ├── AvformatPacketReader.*    # ape/asf/m4a/mkv 共用的 FFmpeg demux 读取面（AVIO / open / seek / 逐包读取）
+├── AvformatInitProbe.*       # 上述四格式共用的 init 只读扫描（流事实→spec / 时长归属 / 可选钩子）
 ├── FileSearch.*              # 文件搜集
 ├── asf/                      # ASF/WMA/AMR 共享实现；看 asf/AGENTS.md
 ├── hls/                      # HLS 清单直通（VOD / LIVE / EVENT / ICY，原生 URL 层，不传自定义 pb）
@@ -32,7 +33,7 @@ sdk/extractor/
 | 网络源 / URL 接入 | `HttpSource.*`, `UrlSource.*`, `hls/` | 分派在 `sdk/MusicPlayList.cpp::_addMusic()`；契约见 `doc/network-audio-source-spec.md` |
 | 扩展名或 magic 识别 | `ExtractorFactory.cpp`、`FormatMagic.{h,cpp}` | `normalizeExtractorExtension()`；魔数规则只在 `FormatMagic.cpp` 的表里（工厂回退与各提取器 `sniff()` 共用） |
 | FFmpeg demux 读取面 | `AvformatPacketReader.{h,cpp}`；`ape/`、`asf/`、`m4a/`、`mkv/` 的 `*PacketReader.*` | 64 KB AVIO、自定义 read/seek、`open_input`/`streamInfo`/`seekTo`/逐包读取只在基类；子类只留读取器钩子 |
-| FFmpeg demux 格式初始化 | `ape/`、`asf/`、`m4a/`、`mkv/` 的 `*Extractor.cpp`（`initWithFFmpegDemux`） | 只读扫描、时长归属与 spec 拼装在提取器侧 |
+| FFmpeg demux 格式初始化 | `AvformatInitProbe.{h,cpp}`；`ape/`、`asf/`、`m4a/`、`mkv/` 的 `initWithFFmpegDemux` | 只读扫描、时长归属与 spec 映射只在探测模块；格式例外写 `AvformatInitHooks` 钩子 |
 | 内嵌文本歌词收集与收尾 | `ExtractorHelper.hpp`（`lyricsCollector()` / `finishLyrics()`），`LyricsTag.*` | 各格式 init 只投候选；最终文本、默认 `getLyrics()` 与拒绝日志统一收口 |
 | extractor 回归 | `../test/unit/test_extractor.cpp`, `../test/TestSdkSuite.cpp` | 单测 + 媒体冒烟 |
 
@@ -44,6 +45,7 @@ sdk/extractor/
 - 非 AVIO 主路径（`hls/` 与 aac/aiff/mp3/wav 的原生 demux）必须 override `getDataSource()`；否则取消信号注不进去，`nextPacket()==false` 会被误当 EOS。
 - 本目录内部继续用 `sdk_utils::status_t`，并按既有 `LOGI/LOGW/LOGE` 路径记录失败原因。
 - 走 FFmpeg demux 的格式读取器继承 `AvformatPacketReader`，只覆写读取器钩子（`collectLyrics`；M4A 另有 `onOpened` / `deliverCurrentPacket` 做 ADTS 包装）；不要复制 AVIO / open / seek / 逐包扫描骨架，新增流字段只改 `AvformatStreamInfo`。
+- 四种 avformat 格式的 init 只读扫描统一走 `avformat_init::probe<Reader>`（`AvformatInitProbe.{h,cpp}`）：时长归属、关 demux、0 包判错、歌词候选投递与 spec/extradata 映射只在探测模块；格式例外只写 `AvformatInitHooks` 钩子（APE 补 spec / 块对齐 / 码率，ASF 时长告警），不要在提取器重写扫描循环。流事实→spec 的换算（`applyStreamFields` / `copyExtradata`）与 `hls/` 共用。
 - 内嵌文本歌词统一收尾：格式提取器只在 init 末尾调 `finishLyrics(m_dataSource)`，收集阶段把候选投进基类 `lyricsCollector()`；不要在派生类再放 `m_lyrics` / override `getLyrics()`，也不要自己打 `lyrics rejected` 日志（该日志只在 `ExtractorHelper.cpp`；ASF 手写回退路径不调收尾，保持空串）。
 
 ## ANTI-PATTERNS

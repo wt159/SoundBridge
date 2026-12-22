@@ -1,8 +1,8 @@
 #include "APEExtractor.h"
+#include "AvformatInitProbe.h"
 #include "ByteUtils.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <climits>
 #include <cstring>
@@ -68,6 +68,53 @@ static bool parseApeHeader(DataSourceBase *source, int &sampleRate, int &channel
     }
     return (bitsPerSample > 0 && channels > 0 && sampleRate > 0);
 }
+
+namespace {
+
+// APE 的探测钩子：ffmpeg 对部分 ape 给不出完整 spec / 块对齐时退回手写 APE 头解析；
+// 码率缺失时按容器声明时长与文件大小估算（必须在 demux 关闭前取声明时长）。
+class ApeProbeHooks : public AvformatInitHooks {
+public:
+    bool repairSpec(DataSourceBase *source, AudioSpec &spec) const override
+    {
+        int parsedSampleRate    = spec.sampleRate;
+        int parsedChannels      = spec.numChannel;
+        int parsedBitsPerSample = spec.bitsPerSample;
+        if (parseApeHeader(source, parsedSampleRate, parsedChannels, parsedBitsPerSample)) {
+            spec.sampleRate    = parsedSampleRate;
+            spec.numChannel    = parsedChannels;
+            spec.bitsPerSample = parsedBitsPerSample;
+            LOGI("parseApeHeader ok: sr=%d ch=%d bps=%d", spec.sampleRate, spec.numChannel,
+                 spec.bitsPerSample);
+            return true;
+        }
+        LOGW("parseApeHeader failed or incomplete, sr=%d ch=%d bps=%d", spec.sampleRate,
+             spec.numChannel, spec.bitsPerSample);
+        return false;
+    }
+
+    int fallbackBlockAlign(const AudioSpec &spec) const override
+    {
+        if (spec.numChannel > 0 && spec.bitsPerSample > 0) {
+            return spec.numChannel * (spec.bitsPerSample / 8);
+        }
+        return 0;
+    }
+
+    int fallbackBitRate(int64_t declaredUs, int64_t fileSize) const override
+    {
+        if (declaredUs <= 0 || fileSize <= 0) {
+            return 0;
+        }
+        const double seconds = static_cast<double>(declaredUs) / AV_TIME_BASE;
+        if (seconds <= 0.0) {
+            return 0;
+        }
+        return static_cast<int>((fileSize * 8.0) / seconds);
+    }
+};
+
+} // namespace
 
 bool APEExtractor::sniff(DataSourceBase *source)
 {
@@ -150,109 +197,22 @@ int64_t APEExtractor::packetBytePosition() const
 
 status_t APEExtractor::initWithFFmpegDemux()
 {
-    off64_t fileSize = 0;
-    m_dataSource->getSize(&fileSize);
-    if (fileSize <= 0) {
-        LOGW("initWithFFmpegDemux invalid file size");
-        return NO_INIT;
+    // init 期的 demux 只服务这一次只读扫描（ADR 0003：只留 O(1) 摘要）。
+    // 实测（ffmpeg 4.4.4）：ape 的 pkt->duration 恒为 0，标称时长总是落到容器声明值兜底。
+    ApeProbeHooks hooks;
+    AvformatInitResult result;
+    const status_t status
+        = avformat_init::probe<APEPacketReader>(m_dataSource, &hooks, &lyricsCollector(), result);
+    if (status != OK) {
+        return status;
     }
-    m_fileSize = fileSize;
-
-    // init 期的 demux 只服务这一次**只读扫描**，结束时整个关掉（ADR 0003：只留 O(1) 摘要）。
-    APEPacketReader scanner(m_dataSource, fileSize);
-    if (!scanner.open()) {
-        LOGW("initWithFFmpegDemux demux open failed");
-        return NO_INIT;
-    }
-
-    AvformatStreamInfo info;
-    if (!scanner.streamInfo(info)) {
-        LOGW("initWithFFmpegDemux invalid audio stream");
-        return NO_INIT;
-    }
-
-    m_audioCodecID         = static_cast<AudioCodecID>(info.codecId);
-    m_audioSpec.sampleRate = info.sampleRate;
-    m_audioSpec.numChannel = info.channels;
-    m_audioSpec.bitsPerSample
-        = info.bitsPerCodedSample > 0 ? info.bitsPerCodedSample : info.bitsPerRawSample;
-    // spec 兜底与迁移前一致：ffmpeg 对部分 ape 给不出完整 spec 时退回手写 APE 头解析，
-    // 这条只补 sampleRate / channels / bits，不参与时长来源。
-    if (m_audioSpec.bitsPerSample == 0 || m_audioSpec.sampleRate == 0
-        || m_audioSpec.numChannel == 0) {
-        int parsedSampleRate    = m_audioSpec.sampleRate;
-        int parsedChannels      = m_audioSpec.numChannel;
-        int parsedBitsPerSample = m_audioSpec.bitsPerSample;
-        if (parseApeHeader(m_dataSource, parsedSampleRate, parsedChannels, parsedBitsPerSample)) {
-            m_audioSpec.sampleRate    = parsedSampleRate;
-            m_audioSpec.numChannel    = parsedChannels;
-            m_audioSpec.bitsPerSample = parsedBitsPerSample;
-            LOGI("parseApeHeader ok: sr=%d ch=%d bps=%d", m_audioSpec.sampleRate,
-                 m_audioSpec.numChannel, m_audioSpec.bitsPerSample);
-        } else {
-            LOGW("parseApeHeader failed or incomplete, sr=%d ch=%d bps=%d", m_audioSpec.sampleRate,
-                 m_audioSpec.numChannel, m_audioSpec.bitsPerSample);
-        }
-    }
-    m_audioSpec.bytesPerSample
-        = m_audioSpec.bitsPerSample > 0 ? (m_audioSpec.bitsPerSample + 7) / 8 : 0;
-    m_audioSpec.format = getAudioFormatByBitPreSample(m_audioSpec.bitsPerSample);
-    m_bitRate          = info.bitRate;
-    m_blockAlign       = info.blockAlign;
-    if (m_blockAlign == 0 && m_audioSpec.numChannel > 0 && m_audioSpec.bitsPerSample > 0) {
-        m_blockAlign = m_audioSpec.numChannel * (m_audioSpec.bitsPerSample / 8);
-    }
-    if (!info.extradata.empty()) {
-        m_codecExtraData = std::make_shared<AudioBuffer>(info.extradata.size());
-        memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
-    }
-
-    // 内嵌歌词（#656 / #657 / 执行票 #659）：demux 关闭前从字典取原始值，投进歌词收集口。
-    scanner.collectLyrics(lyricsCollector());
-
-    // 只读扫描：逐包走完整份文件，只为按**包时间轴**累加标称时长，逐包丢掉负载。
-    // 时长归属（#15 / #39）：逐包 duration 累加优先，容器声明只兜底。
-    // 实测（ffmpeg 4.4.4）：ape 解复用器给的 pkt->duration **恒为 0**，拿不到独立于
-    // 声明字段的时间轴，因此实际总是落到 declaredDurationUs() 兜底——与迁移前口径
-    // 完全一致，不改数值。累加逻辑保留：换成会填 duration 的解复用器时自动前移。
-    int64_t totalPktDuration = 0;
-    AudioBuffer::AudioBufferPtr packet;
-    while (scanner.nextPacket(packet)) {
-        ++m_audioPacketCount;
-        if (scanner.lastPacketDuration() > 0) {
-            totalPktDuration += scanner.lastPacketDuration();
-        }
-        packet.reset();
-    }
-    const uint64_t measuredMs = (totalPktDuration > 0 && info.timeBaseMs > 0)
-        ? static_cast<uint64_t>(totalPktDuration * info.timeBaseMs + 0.5)
-        : 0;
-    const int64_t declaredUs = scanner.declaredDurationUs();
-
-    // bitRate 兜底与迁移前一致（容器声明时长 + 文件大小估算），必须在 demux 关闭前取值。
-    if (m_bitRate == 0 && declaredUs > 0 && fileSize > 0) {
-        const double seconds = static_cast<double>(declaredUs) / AV_TIME_BASE;
-        if (seconds > 0.0) {
-            m_bitRate = static_cast<int>((fileSize * 8.0) / seconds);
-        }
-    }
-
-    // demux 到此为止：播放期会按需重开一个（规格 4.3 所有权清单）。
-    scanner.close();
-
-    if (measuredMs > 0) {
-        m_audioSpec.durationMs = measuredMs;
-    } else if (declaredUs > 0) {
-        m_audioSpec.durationMs = static_cast<uint64_t>(declaredUs / 1000);
-    }
-
-    if (m_audioPacketCount == 0) {
-        LOGW("initWithFFmpegDemux no audio payload found");
-        return NO_INIT;
-    }
-
-    LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
-         m_audioPacketCount);
+    m_fileSize         = result.fileSize;
+    m_audioCodecID     = result.codecId;
+    m_audioSpec        = result.spec;
+    m_bitRate          = result.bitRate;
+    m_blockAlign       = result.blockAlign;
+    m_codecExtraData   = result.codecExtraData;
+    m_audioPacketCount = result.packetCount;
     finishLyrics(m_dataSource);
     normalizeAudioSpec(m_audioSpec);
     return OK;
