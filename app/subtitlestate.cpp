@@ -8,8 +8,7 @@ SubtitleState::SubtitleState()
 
 void SubtitleState::beginSwitch()
 {
-    m_pinnedActive = false;
-    m_pinnedText.clear();
+    clearPinned();
     /* 已上屏的 SWITCHING 保留（仍在切歌中）：新命令只重启窗口计时，不改状态。 */
     if (m_guard != Guard::Visible) {
         m_guard = Guard::Waiting;
@@ -39,8 +38,7 @@ void SubtitleState::renderFrame(bool noCurrentTrack, const QString &status)
 void SubtitleState::error(const QString &status)
 {
     /* 错误优先（#289 / §5.2 注记 2）：清常驻提示并撤回守卫，错误文案随状态上屏。 */
-    m_pinnedActive = false;
-    m_pinnedText.clear();
+    clearPinned();
     m_guard  = Guard::None;
     m_status = status;
 }

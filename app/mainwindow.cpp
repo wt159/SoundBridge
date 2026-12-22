@@ -549,7 +549,7 @@ void MainWindow::setupRightLayout()
 
     /* Set label text */
     mLabel[0]->setText("SoundBridge");
-    mNowPlayingSubtitle->setText(mSubtitle.text());
+    syncSubtitleLabel();
     mNowPlayingTitle->setText("—");
     mLabel[2]->setText("00:00");
     mLabel[3]->setText("00:00");
@@ -1793,7 +1793,8 @@ void MainWindow::handlePlayerError(int codeValue, const QString &detail, int tra
                                    const QString &path, const QString &traceId,
                                    bool autoSkipEnabled)
 {
-    /* 错误优先（#289 / §5.2 注记 2）：撤回「切换中」、清常驻提示，错误文案上屏。 */
+    /* 错误优先（#289 / §5.2 注记 2）：清常驻提示、撤回守卫并停掉 150 ms 计时器，错误文案上屏。 */
+    mSwitchGuardTimer->stop();
     mSubtitle.error(m_commands->viewState().subtitle);
     syncSubtitleLabel();
 
