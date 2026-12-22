@@ -140,7 +140,6 @@ private:
     std::atomic<MusicPlayerState> m_state;
     MusicPropertiesPtr m_curMusicProperties;
     std::mutex m_curMusicMutex;
-    std::list<MusicIndex> m_musicListIndex;
     std::string m_traceId;
     std::atomic<uint64_t> m_traceSeq;
     std::atomic<bool> m_autoSkipOnError;
@@ -1210,7 +1209,9 @@ void MusicPlayer::Impl::updateMusicList(std::vector<MusicPropertiesPtr> &list)
         return;
     }
     LOG_INFO(LOG_TAG, "updateMusicList list size:%d", list.size());
-    m_musicListIndex.clear();
+    // 发布点整批构建的曲目列表快照（GLOSSARY「发布点」）：只在本次回调里成形，
+    // 交给监听方作为唯一一份有序条目表，不在播放器侧另留一份成员副本。
+    std::list<MusicIndex> snapshot;
     for (auto &property : list) {
         MusicIndex index;
         index.index      = property->index;
@@ -1227,9 +1228,9 @@ void MusicPlayer::Impl::updateMusicList(std::vector<MusicPropertiesPtr> &list)
            网络源内嵌歌词恒空串（规格 §8.12 注记），此处按同一来源标记纵深门控。 */
         index.lyrics     = property->fileProperties.urlSource ? std::string()
                                                               : property->lyrics;
-        m_musicListIndex.push_back(index);
+        snapshot.push_back(index);
     }
-    m_listener->onMusicPlayerMusicListChanged(m_musicListIndex);
+    m_listener->onMusicPlayerMusicListChanged(std::move(snapshot));
 }
 
 void MusicPlayer::Impl::onPlaybackOpenFailed(ErrorCode code, const std::string &detail, int index,

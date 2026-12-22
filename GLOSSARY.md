@@ -84,6 +84,16 @@ _Avoid_: 「重试」「错误处理」——同一曲不会重试，错误码�
 自动跳过不能发生时（关闭、预算耗尽、无落点或等待期重开失败）播放器落到的对外状态，只有两种：解码错误落**已暂停**（停在坏处、保留位置），播放列表错误落**已停止**。取值是既有 `MusicPlayerState` 值，`m_pendingSkipTerminal` 只是异步任务把它带到 `onPendingSwitchSettled(Failed, AutoSkip)` 的寄存位。
 _Avoid_: 「错误状态」——`MusicPlayerState` 没有错误态，错误只由 `onError` 上报
 
+## 曲目列表快照
+
+**发布点**：
+SDK 串行线程同步发出列表事件（`onPlaylistChanged` / `onTrackChanged`）的那一刻；此时列表结构稳定、探测期字段已是终值。快照只在这里整批替换，两次发布之间查询始终只读同一份，不轮询、不回读条目。
+_Avoid_: 「刷新时机」「同步点」——前者暗示定时拉取，后者是线程同步原语
+
+**曲目列表快照**：
+发布点一次性整批写入的唯一有序条目结构（每条含 index / name / id / durationMs / directory / lyrics）。`trackDuration` / `trackDirectory` / `trackLyrics`、`currentTrackName` 与 `onPlaylistChanged` 的 `TrackInfo` 列表都从这一份派生；它不按查询重建，也不是按字段拆开的四张 index 映射表。
+_Avoid_: 「列表缓存」「索引表」——缓存暗示可旧可新，索引表暗示多张表拼装
+
 ## 坏输入
 
 四类坏法 + 一条结论。完整规格在 `doc/bad-input-spec.md`。

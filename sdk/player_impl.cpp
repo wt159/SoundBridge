@@ -1,8 +1,10 @@
 #include "LogApi.h"
 #include "MusicPlayer.h"
 #include "soundbridge/player.h"
-#include <map>
+#include <algorithm>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 namespace soundbridge {
 
@@ -36,9 +38,7 @@ public:
     {
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_currentIndex     = index;
-            auto iter          = m_trackNames.find(index);
-            m_currentTrackName = (iter != m_trackNames.end()) ? iter->second : std::string();
+            m_currentIndex = index;
         }
         if (m_callbacks) {
             m_callbacks->onTrackChanged(index);
@@ -69,9 +69,12 @@ public:
 
     void onMusicPlayerMusicListChanged(std::list<sdk::MusicIndex> list) override
     {
+        // 发布点唯一快照（GLOSSARY「曲目列表快照」）：按列表顺序整批写入一份条目表，
+        // TrackInfo 列表与各按条查询都从这份表派生，不再拆成四张按 index 的镜像表。
+        std::vector<sdk::MusicIndex> snapshot(list.begin(), list.end());
         std::list<TrackInfo> tracks;
         if (m_callbacks) {
-            for (const auto &item : list) {
+            for (const auto &item : snapshot) {
                 TrackInfo info;
                 info.index = item.index;
                 info.name  = item.name;
@@ -81,21 +84,7 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_trackNames.clear();
-            m_durations.clear();
-            m_directories.clear();
-            m_lyrics.clear();
-            for (const auto &item : list) {
-                m_trackNames[item.index] = item.name;
-                /* 与 m_trackNames 同批写入：快照只在发布点更新，之后只读（契约 §4.3）。 */
-                m_durations[item.index]  = item.durationMs;
-                /* 目录快照同批（契约 §4.4）。 */
-                m_directories[item.index] = item.directory;
-                /* 内嵌歌词快照同批（契约 §4.6）：空串 = 无歌词 / 空白 / 被拒。 */
-                m_lyrics[item.index]      = item.lyrics;
-            }
-            auto iter          = m_trackNames.find(m_currentIndex);
-            m_currentTrackName = (iter != m_trackNames.end()) ? iter->second : std::string();
+            m_tracks = std::move(snapshot);
         }
         if (m_callbacks) {
             m_callbacks->onPlaylistChanged(tracks);
@@ -125,7 +114,8 @@ public:
     std::string currentTrackName() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        return m_currentTrackName;
+        const sdk::MusicIndex *item = findTrackLocked(m_currentIndex);
+        return (item != nullptr) ? item->name : std::string();
     }
 
     /* 契约 §4.3：只读发布点快照，不入队、不碰队列线程 ⇒ 可从回调内调用。
@@ -133,15 +123,15 @@ public:
     uint64_t trackDuration(int index) const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto iter = m_durations.find(index);
-        return (iter != m_durations.end()) ? iter->second : 0;
+        const sdk::MusicIndex *item = findTrackLocked(index);
+        return (item != nullptr) ? item->durationMs : 0;
     }
 
     std::string trackDirectory(int index) const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto iter = m_directories.find(index);
-        return (iter != m_directories.end()) ? iter->second : std::string();
+        const sdk::MusicIndex *item = findTrackLocked(index);
+        return (item != nullptr) ? item->directory : std::string();
     }
 
     /* 契约 §4.6：只读发布点快照，不入队、不碰队列线程 ⇒ 可从回调内调用。
@@ -149,18 +139,25 @@ public:
     std::string trackLyrics(int index) const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto iter = m_lyrics.find(index);
-        return (iter != m_lyrics.end()) ? iter->second : std::string();
+        const sdk::MusicIndex *item = findTrackLocked(index);
+        return (item != nullptr) ? item->lyrics : std::string();
     }
 
 private:
+    /* 快照按 index 升序且与列表位置同序（MusicPlayList 入列 / 删除压缩 / 重排都按位置
+       重编号）；返回的表项指针只在持 m_mutex 时有效。 */
+    const sdk::MusicIndex *findTrackLocked(int index) const
+    {
+        auto iter = std::lower_bound(m_tracks.begin(), m_tracks.end(), index,
+                                     [](const sdk::MusicIndex &item, int value) {
+                                         return item.index < value;
+                                     });
+        return (iter != m_tracks.end() && iter->index == index) ? &(*iter) : nullptr;
+    }
+
     PlayerCallbacks *m_callbacks;
     mutable std::mutex m_mutex;
-    std::map<int, std::string> m_trackNames;
-    std::map<int, uint64_t> m_durations;
-    std::map<int, std::string> m_directories;
-    std::map<int, std::string> m_lyrics;
-    std::string m_currentTrackName;
+    std::vector<sdk::MusicIndex> m_tracks;
     uint64_t m_duration = 0;
     uint64_t m_position = 0;
     int m_currentIndex  = -1;

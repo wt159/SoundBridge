@@ -268,6 +268,8 @@ void clearPlaylist();
 - **快照时效**：调用方必须以 `onPlaylistChanged` 为准判断快照是否过期，列表变化后旧下标无意义。
 - **相对化归调用方**：把绝对目录剥成「相对曲库根」是**呈现层**职责（基准只有它有）。剥根失败（根外瞬态条目）时呈现层回落绝对目录，属可见降级；本契约不规定该策略。
 
+> **注（2026-12-21，内部重构，无对外行为变化）**：发布点快照的载体由 `PlayerCallbacksAdapter` 内四张按 index 的镜像表（`m_trackNames` / `m_durations` / `m_directories` / `m_lyrics`）收拢为一份有序条目表（`MusicIndex` 快照，见 `GLOSSARY.md`「曲目列表快照」）；本条与 §4.3 / §4.6 的按条查询、`currentTrackName` 及 `onPlaylistChanged` 的 `TrackInfo` 列表均由这一份派生，发布点、同批写入、越界默认值与回调内可调用口径一字不变；上文所写四张表名是当时实现，已不存在。
+
 ### 4.5 列表重排与整序命令（2026-12-13，地图 [#535](https://github.com/wt159/SoundBridge/issues/535) / 裁决 [#538](https://github.com/wt159/SoundBridge/issues/538) / [#539](https://github.com/wt159/SoundBridge/issues/539)）
 
 本节新增**两条命令**（`sdk/include/soundbridge/player.h`），同属 §4.1 的列表编辑命令族；ADR [0018](../docs/adr/0018-playlist-edit-contract.md) 原文不动，文末追加注记。
@@ -329,6 +331,8 @@ std::string trackLyrics(int index) const;   // 列表第 index 条的内嵌文�
 **ABI**：`SOUNDBRIDGE_ABI_VERSION` **保持 2**；`sdk/version.cpp` 的公开成员签名断言新增 `trackLyrics`（`PlayerStringIntConst`），断言条数 28 → 29。
 
 > **注（2026-12-20，执行票 [#660](https://github.com/wt159/SoundBridge/issues/660)，内嵌文本歌词 P2）**：上表「空串边界」里的「P1 五格式」按 P2 扩为 P1 五格式 + ogg / mkv / mka / opus / aiff / aif / wav 的读出（键表、回退、忽略规则与拒绝口径见 `doc/app-ui-spec.md` §8.12 P2 注记）；共享 `MKVExtractor` 的 `.w64` / `.au` / `.nsp` / `.amr` 与网络源仍为空串。P2 不新增查询、不加字段、不改发布点（仍在 `onPlaylistChanged` 与 `m_trackNames` 同批刷新 `m_lyrics`）；签名、`SOUNDBRIDGE_ABI_VERSION`（2）与其余边界一字不变。
+
+> **注（2026-12-21，同 §4.4 重构注）**：`m_trackNames` / `m_durations` / `m_directories` / `m_lyrics` 四张镜像表已收拢为单一 `MusicIndex` 快照，`m_lyrics` 不再单独存在；歌词仍与其它字段同批发布、只读快照，签名、边界与 §4.6 契约不变。
 
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
