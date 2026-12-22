@@ -17,6 +17,7 @@
 #include "FakeCommandPort.hpp"
 #include "listrow.h"
 #include "lyrics.h"
+#include "lyricssession.h"
 #include "lyricsview.h"
 #include "mainwindow.h"
 #include "runtimeshape.h"
@@ -441,6 +442,7 @@ private slots:
     void lyr9_tooltip_follows_elided_line();
     /* LYR 区：内嵌歌词第二来源（规格 §8.12 注记 / §9.7.2，地图 #655 / 执行票 #659）。 */
     void lyr12_embedded_lyrics_sources_and_priority();
+    void lyr13_lyrics_session_pure_priority_bom_reload();
 
     /* 形态区：运行期形态（便携 / 安装）的 app 侧前提（地图 #390 / 执行票 #406）。
        不是新的 UI 判据，落的是 `PKG-M7` 的自动化半边：安装态不扫进程工作目录。 */
@@ -4786,6 +4788,108 @@ void AppUiTests::lyr12_embedded_lyrics_sources_and_priority()
         QVERIFY2(!text.contains(QString::fromUtf8("内嵌")), qPrintable(text));
         QVERIFY2(!text.contains(QString::fromUtf8("来源")), qPrintable(text));
     }
+}
+
+// `lyr12` 的模型半边：`LyricsSession` 纯加载逻辑——优先级、BOM 剥离、打开失败回退、
+// 重载判定与三态结果，不建窗口、不跑完整渲染链；文件读取走假 seam。
+void AppUiTests::lyr13_lyrics_session_pure_priority_bom_reload()
+{
+    const QString dir = makeLyricsDir("lyrics_session");
+    /* 真实盘上只需让 `locateLrcFile()` 能定位到 `.lrc`；内容由假 seam 提供。 */
+    writeTextFile(dir + "/withlrc.wav", "RIFF");
+    writeTextFile(dir + "/withlrc.lrc", "placeholder");
+    writeTextFile(dir + "/broken.wav", "RIFF");
+    writeTextFile(dir + "/broken.lrc", "placeholder");
+    writeTextFile(dir + "/blank.wav", "RIFF");
+    writeTextFile(dir + "/blank.lrc", "placeholder");
+    writeTextFile(dir + "/embedonly.wav", "RIFF");
+    writeTextFile(dir + "/none.wav", "RIFF");
+
+    QStringList reads;
+    LyricsSession session([&](const QString &path, QString *content) -> bool {
+        reads.append(path);
+        if (path.endsWith("broken.lrc")) {
+            return false;
+        }
+        if (path.endsWith("blank.lrc")) {
+            *content = "[ti:OnlyMeta]\n[ar:Artist]\n";
+            return true;
+        }
+        if (path.endsWith("withlrc.lrc")) {
+            *content = QString(QChar(0xFEFF)) + "[00:01.00]FILE WINS\n[00:03.00]second file line\n";
+            return true;
+        }
+        return false;
+    });
+
+    /* ① `.lrc` 优先（内嵌整段忽略）+ 剥 UTF-8 BOM：首行时间标签不丢。 */
+    LyricsLoad load = session.update(dir + "/withlrc.wav", "[00:01.00]EMBEDDED LOSES");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Lines));
+    QCOMPARE(load.lyrics.lines.size(), 2);
+    QCOMPARE(load.lyrics.lines.at(0).text, QString("FILE WINS"));
+    QCOMPARE(load.lyrics.lines.at(0).timeMs, qint64(1000));
+    QCOMPARE(load.lyrics.lines.at(1).text, QString("second file line"));
+    QCOMPARE(load.locatedPath, dir + "/withlrc.lrc");
+    QCOMPARE(load.sourcePath, dir + "/withlrc.lrc");
+    QCOMPARE(load.openFailed, false);
+    QCOMPARE(reads.size(), 1);
+
+    /* ② 身份键与内嵌原文都没变：不重载、不再读文件。 */
+    load = session.update(dir + "/withlrc.wav", "[00:01.00]EMBEDDED LOSES");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Unchanged));
+    QVERIFY(load.lyrics.isEmpty());
+    QCOMPARE(reads.size(), 1);
+
+    /* ③ 同目录无 `.lrc`：内嵌兜底，来源路径为空、不调 reader。 */
+    load = session.update(dir + "/embedonly.wav", "[00:02.00]embedded line");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Lines));
+    QCOMPARE(load.lyrics.lines.size(), 1);
+    QCOMPARE(load.lyrics.lines.at(0).text, QString("embedded line"));
+    QCOMPARE(load.sourcePath, QString());
+    QCOMPARE(load.locatedPath, QString());
+    QCOMPARE(reads.size(), 1);
+
+    /* ④ `.lrc` 打开失败：记 openFailed 并回退内嵌（纯文本档逐行保留）。 */
+    load = session.update(dir + "/broken.wav", "plain embedded\ntext");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Lines));
+    QCOMPARE(load.openFailed, true);
+    QCOMPARE(load.locatedPath, dir + "/broken.lrc");
+    QCOMPARE(load.sourcePath, QString());
+    QCOMPARE(load.lyrics.lines.size(), 2);
+    QCOMPARE(load.lyrics.lines.at(0).text, QString("plain embedded"));
+    QCOMPARE(load.lyrics.lines.at(1).text, QString("text"));
+    QCOMPARE(load.lyrics.timed, false);
+
+    /* ⑤ `.lrc` 零可读行（仅元数据）：回退内嵌，时间标签照常生效。 */
+    load = session.update(dir + "/blank.wav", "[00:01.50]fallback timed");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Lines));
+    QCOMPARE(load.openFailed, false);
+    QCOMPARE(load.sourcePath, QString());
+    QVERIFY(load.lyrics.timed);
+    QCOMPARE(load.lyrics.lines.size(), 1);
+    QCOMPARE(load.lyrics.lines.at(0).text, QString("fallback timed"));
+    QCOMPARE(load.lyrics.lines.at(0).timeMs, qint64(1500));
+
+    /* ⑥ 两源皆无：NoLyrics，定位路径如实带出（供窗口日志）。 */
+    load = session.update(dir + "/none.wav", QString());
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::NoLyrics));
+    QVERIFY(load.lyrics.isEmpty());
+    QCOMPARE(load.locatedPath, QString());
+
+    /* ⑦ 同一身份键、内嵌原文变化：任一变化即重载。 */
+    load = session.update(dir + "/none.wav", "first embedded");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Lines));
+    QCOMPARE(load.lyrics.lines.at(0).text, QString("first embedded"));
+    load = session.update(dir + "/none.wav", "second embedded");
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Lines));
+    QCOMPARE(load.lyrics.lines.at(0).text, QString("second embedded"));
+
+    /* ⑧ 无当前曲目：Empty（沉默口径，不碰文件）。 */
+    const int readsBefore         = reads.size();
+    load = session.update(QString(), QString());
+    QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Empty));
+    QVERIFY(load.lyrics.isEmpty());
+    QCOMPARE(reads.size(), readsBefore);
 }
 
 void AppUiTests::shape1_install_state_skips_default_probe()

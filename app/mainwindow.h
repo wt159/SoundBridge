@@ -2,6 +2,7 @@
 #include "playercontroller.h"
 #include "playlistview.h"
 #include "popuppanel.h"
+#include "lyricssession.h"
 #include "subtitlestate.h"
 #include "soundbridge/sdk.h"
 #include <QCheckBox>
@@ -125,13 +126,11 @@ private:
     QLabel *mNowPlayingSubtitle;
     QCheckBox *mAutoSkipCheck;
 
-    /* 歌词区（§8.12）：占原封面位，三态自绘。`mLyricsTrackId` 是已加载歌词对应的
-       身份键（空 = 未加载 / 无曲目），切歌判定与收藏共用同一条 `TrackInfo::id`。 */
+    /* 歌词区（§8.12）：占原封面位，三态自绘。加载会话持有已加载身份键与内嵌原文
+       （两者任一变化即重载：`.lrc` 优先、内嵌兜底、不合并），并输出三态结果；
+       窗口只把结果交给视图，不自己缓存身份键或读文件。 */
     LyricsView *mLyricsView = nullptr;
-    QString mLyricsTrackId;
-    /* 当前已加载歌词对应的内嵌原文快照（来自 `PlayerViewState::embeddedLyrics`）。
-       身份键或内嵌原文任一变化即重载：`.lrc` 优先、内嵌兜底、不合并。 */
-    QString mLyricsEmbedded;
+    LyricsSession mLyricsSession;
 
     /* 浮层（ADR 0015）。mListMask 已删除。 */
     VolumePopup *mVolumePopup;
