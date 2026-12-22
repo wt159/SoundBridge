@@ -332,7 +332,6 @@ status_t WAVExtractor::init()
 
     off64_t offset       = 12;
     size_t remainingSize = totalSize;
-    lyrics_tag::Collector lyricsCollector;
     while (remainingSize >= 8) {
         uint8_t chunkHeader[8];
         if (m_dataSource->readAt(offset, chunkHeader, 8) < 8) {
@@ -367,19 +366,13 @@ status_t WAVExtractor::init()
                         tailRemaining -= 1;
                     }
                 }
-                scanWavLyricsAfterData(m_dataSource, tailOffset, tailRemaining, lyricsCollector);
-                m_lyrics = lyricsCollector.text();
-                if (m_lyrics.empty() && lyricsCollector.rejected()) {
-                    LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
-                         lyrics_tag::sourcePath(m_dataSource).c_str(),
-                         lyrics_tag::reasonName(lyricsCollector.rejectReason()),
-                         lyricsCollector.rejectBytes());
-                }
+                scanWavLyricsAfterData(m_dataSource, tailOffset, tailRemaining, lyricsCollector());
+                finishLyrics(m_dataSource);
                 return dataStatus;
             }
         } else if (isId3ChunkId(chunkHeader)) {
             // data 之前的 `id3 `/`ID3 `：读法不变（未知 chunk 原本也只是按 chunkSize 跳过）。
-            lyrics_tag::collectUsltFromId3Chunk(m_dataSource, offset, chunkSize, lyricsCollector);
+            lyrics_tag::collectUsltFromId3Chunk(m_dataSource, offset, chunkSize, lyricsCollector());
         }
         offset += chunkSize;
     }

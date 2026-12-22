@@ -32,9 +32,6 @@ public:
     virtual int getBitRate() { return m_bitRate; }
     virtual int getBlockAlign() { return m_blockAlign; }
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
-    // 探测期解析并归一化后的内嵌歌词原文（#660 P2：Matroska Tags / OpusTags；无则空串，
-    // 见 ExtractorHelper::getLyrics）。
-    virtual std::string getLyrics() const override { return m_lyrics; }
 
     // —— 包工厂的单包面（#63 / ADR 0003）——
     // 总数事先未知（kUnknownPacketCount = 读到为止）：边界按 offset 现场重算，
@@ -75,6 +72,4 @@ private:
     size_t m_nextPacketIndex;
     // 本段包序列的起点（顺序重放 seek 之后为 0：mkv 只有这一档）。
     int64_t m_sequenceOffset;
-    // 探测期解析并归一化后的内嵌歌词原文（无则空串，见 ExtractorHelper::getLyrics）。
-    std::string m_lyrics;
 };

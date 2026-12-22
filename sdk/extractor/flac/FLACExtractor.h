@@ -226,7 +226,6 @@ public:
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
     virtual off64_t getDataSize() { return m_dataSize; }
     virtual off64_t getAudioDataOffset() { return m_audioDataOffset; }
-    virtual std::string getLyrics() const override { return m_lyrics; }
 
     // —— 包工厂的单包面（#60 / ADR 0003）——
     // FLAC 没有 ffmpeg demux：init 期只留 O(1) 定长摘要（spec / 时长 / 数据起点 / 数据长度），
@@ -264,6 +263,4 @@ private:
     size_t m_nextPacketIndex;
     // 当前包序列的起点：新任务为 0，native seek 之后为目标偏移
     int64_t m_sequenceOffset;
-    // 探测期解析并归一化后的内嵌歌词原文（无则空串，见 ExtractorHelper::getLyrics）。
-    std::string m_lyrics;
 };

@@ -377,7 +377,6 @@ status_t OGGExtractor::init()
     // VorbisComment，复用 FLAC 的同一份 KEY=value 解析（先 LYRICS 后 UNSYNCEDLYRICS）。
     // 无 comment packet / 无歌词键 / 仅空白静默；comment 结构畸形才在最终为空时记一条日志。
     if (m_audioCodecID == AUDIO_CODEC_ID_VORBIS) {
-        lyrics_tag::Collector lyricsCollector;
         std::vector<PacketSpan> spans;
         uint64_t packetBytes = 0;
         const PacketScanResult scan
@@ -385,26 +384,20 @@ status_t OGGExtractor::init()
         lyrics_tag::Normalized malformed;
         malformed.reason = lyrics_tag::Reason::Malformed;
         if (scan == PacketScanResult::Malformed) {
-            lyricsCollector.considerNormalized(malformed, 0);
+            lyricsCollector().considerNormalized(malformed, 0);
         } else if (scan == PacketScanResult::Found) {
             const PacketCommentView fullView(m_dataSource, spans, 0);
             char prefix[7];
             if (packetBytes < sizeof(prefix) || fullView.size() < sizeof(prefix)
                 || !fullView.read(0, prefix, sizeof(prefix))
                 || memcmp(prefix, "\x03vorbis", sizeof(prefix)) != 0) {
-                lyricsCollector.considerNormalized(malformed, 0);
+                lyricsCollector().considerNormalized(malformed, 0);
             } else {
                 const PacketCommentView commentView(m_dataSource, spans, sizeof(prefix));
-                lyrics_tag::parseVorbisComment(commentView, lyricsCollector);
+                lyrics_tag::parseVorbisComment(commentView, lyricsCollector());
             }
         }
-        m_lyrics = lyricsCollector.text();
-        if (m_lyrics.empty() && lyricsCollector.rejected()) {
-            LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
-                 lyrics_tag::sourcePath(m_dataSource).c_str(),
-                 lyrics_tag::reasonName(lyricsCollector.rejectReason()),
-                 lyricsCollector.rejectBytes());
-        }
+        finishLyrics(m_dataSource);
     }
 
     normalizeAudioSpec(m_spec);

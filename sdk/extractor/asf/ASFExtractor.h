@@ -226,7 +226,6 @@ public:
     virtual int getBitRate() { return m_bitRate; }
     virtual int getBlockAlign() { return m_blockAlign; }
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
-    virtual std::string getLyrics() const override { return m_lyrics; }
     virtual ~ASFExtractor();
 
     // 包工厂的单包面（#64 / ADR 0003）：总数事先未知，边界按 offset 现场重算，
@@ -290,7 +289,4 @@ private:
     size_t m_nextPacketIndex;
     // 本段包序列的起点（顺序重放 seek 之后为 0）。
     int64_t m_sequenceOffset;
-    // 探测期解析并归一化后的内嵌歌词原文（无则空串）。手写回退路径不解析歌词 ⇒ 空串；
-    // 只有 avformat 主路径填值（#656 §1，见 ExtractorHelper::getLyrics）。
-    std::string m_lyrics;
 };

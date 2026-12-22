@@ -130,10 +130,9 @@ status_t MKVExtractor::initWithFFmpegDemux()
         memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
     }
 
-    // 内嵌歌词（#660 P2）：demux 关闭前从容器 Tags / OpusTags 取原始值（容器门控与键优先级
-    // 在 MKVPacketReader::collectLyrics）。失败只丢歌词，不影响 spec / 时长 / 探测成败。
-    lyrics_tag::Collector lyricsCollector;
-    scanner.collectLyrics(lyricsCollector);
+    // 内嵌歌词（#660 P2）：demux 关闭前从容器 Tags / OpusTags 取原始值投进歌词收集口
+    // （容器门控与键优先级在 MKVPacketReader::collectLyrics）。失败只丢歌词，不影响探测。
+    scanner.collectLyrics(lyricsCollector());
 
     // 只读扫描：逐块走完整份文件，只为按**包时间轴**累加标称时长，逐块丢掉负载。
     // 时长归属（#15）：以「逐包时长累加」为准，容器声明值只作兜底。Matroska 的
@@ -172,13 +171,7 @@ status_t MKVExtractor::initWithFFmpegDemux()
 
     LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
          m_audioPacketCount);
-    m_lyrics = lyricsCollector.text();
-    if (m_lyrics.empty() && lyricsCollector.rejected()) {
-        LOGW("lyrics rejected path=%s reason=%s bytes=%zu",
-             lyrics_tag::sourcePath(m_dataSource).c_str(),
-             lyrics_tag::reasonName(lyricsCollector.rejectReason()),
-             lyricsCollector.rejectBytes());
-    }
+    finishLyrics(m_dataSource);
     normalizeAudioSpec(m_audioSpec);
     return OK;
 }

@@ -26,7 +26,6 @@ public:
     virtual int getBitRate() { return m_bitRate; }
     virtual int getBlockAlign() { return m_blockAlign; }
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
-    virtual std::string getLyrics() const override { return m_lyrics; }
 
     // 包工厂的单包面（#64 / ADR 0003）：总数事先未知，边界按 offset 现场重算，
     // 任何「先把整份文件数一遍再建表」的做法都会把常驻内存按包数放大。
@@ -66,6 +65,4 @@ private:
     size_t m_nextPacketIndex;
     // 本段包序列的起点（顺序重放 seek 之后为 0）。
     int64_t m_sequenceOffset;
-    // 探测期解析并归一化后的内嵌歌词原文（无则空串，见 ExtractorHelper::getLyrics）。
-    std::string m_lyrics;
 };
