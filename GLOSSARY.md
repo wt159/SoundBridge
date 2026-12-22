@@ -253,6 +253,14 @@ _Avoid_: 播放列表（不带「面板」时专指曲目集合）、播放队�
 锚定在触发按钮旁、点外部或按 Esc 即消失的临时容器，本仓库统一用 `Qt::Popup` 自绘，不产生独立的窗口装饰与任务栏条目。它不是对话框，也不是菜单。
 _Avoid_: 弹窗、对话框、菜单
 
+**浮层定位**：
+`app/popuppanel.{h,cpp}` 的纯算式 `placeNearAnchor(anchorRect, area, size, gap)`（高度适配同见 `fitPopupHeight`）：输入锚点全局矩形、屏幕可用区域、浮层尺寸与间隙，输出左上角与是否翻转到下方；不碰 `QWidget` / `QScreen`。`PopupPanel::popup()` 只解析一次屏幕与锚点，按它算尺寸与位置。
+_Avoid_: 「弹窗位置」「坐标缓存」——它是一次性纯计算，不是状态
+
+**初始焦点钩子**：
+`PopupPanel::initialFocusWidget()`：子类只回答打开后哪个控件拿焦点（音量给滑杆、面板给列表、添加菜单给首项、URL 浮层给输入框），底座在 `show()` 之后统一设置；缺省返回空即浮层自身。子类不再重写 `popup()`，也不在 `showEvent` 里写焦点。
+_Avoid_: 「自动聚焦」——焦点只由底座写一次，不是控件各自抢
+
 **占位控件**：
 已出现在界面上、但功能尚未实现的控件。判定是三条同时成立：`enabled == false`、`toolTip == "Not implemented"`、不可 `checkable`。转正时先改规格的锚点表与登记表，再改代码。
 _Avoid_: 禁用按钮、空壳按钮、假按钮

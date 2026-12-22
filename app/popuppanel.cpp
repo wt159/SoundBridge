@@ -25,6 +25,44 @@ constexpr int kAnchorGap = 8;
 constexpr int kMinPanelHeight = 120;
 }
 
+PopupPlacement placeNearAnchor(const QRect &anchorGlobal, const QRect &availableArea,
+                               const QSize &panelSize, int gap)
+{
+    int x = anchorGlobal.x() + (anchorGlobal.width() - panelSize.width()) / 2;
+    int y = anchorGlobal.y() - panelSize.height() - gap;
+    bool flippedBelow = false;
+    if (y < availableArea.top()) {
+        // 上方放不下就翻到按钮下方（规格 §8.7）。
+        y = anchorGlobal.y() + anchorGlobal.height() + gap;
+        flippedBelow = true;
+    }
+
+    if (x + panelSize.width() > availableArea.right()) {
+        x = availableArea.right() - panelSize.width();
+    }
+    if (x < availableArea.left()) {
+        x = availableArea.left();
+    }
+    if (y + panelSize.height() > availableArea.bottom()) {
+        y = availableArea.bottom() - panelSize.height();
+    }
+    if (y < availableArea.top()) {
+        y = availableArea.top();
+    }
+    PopupPlacement placement = {QPoint(x, y), flippedBelow};
+    return placement;
+}
+
+int fitPopupHeight(const QRect &anchorGlobal, const QRect &availableArea, int preferredHeight,
+                   int minHeight, int gap)
+{
+    const int above  = anchorGlobal.y() - availableArea.top() - gap;
+    const int below  = availableArea.bottom() - (anchorGlobal.y() + anchorGlobal.height()) - gap;
+    const int usable = qMax(qMax(above, below), 0);
+    const int floorSize = qMin(minHeight, preferredHeight);
+    return qMin(preferredHeight, qMax(usable, floorSize));
+}
+
 PopupPanel::PopupPanel(const QString &panelObjectName, QWidget *anchor)
     : QWidget(anchor != nullptr ? anchor->window() : nullptr, Qt::Popup)
     , m_anchor(anchor)
@@ -52,59 +90,27 @@ QWidget *PopupPanel::anchor() const
 
 void PopupPanel::popup()
 {
-    if (m_anchor == nullptr) {
-        show();
-        return;
+    if (m_anchor != nullptr) {
+        QScreen *screen = m_anchor->screen();
+        const QRect area
+            = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
+        const QRect anchorGlobal(m_anchor->mapToGlobal(QPoint(0, 0)), m_anchor->size());
+
+        const int height = fitPopupHeight(anchorGlobal, area, m_preferredHeight, kMinPanelHeight,
+                                          kAnchorGap);
+        resize(m_preferredWidth, height);
+        move(placeNearAnchor(anchorGlobal, area, size(), kAnchorGap).topLeft);
     }
-
-    QScreen *screen = m_anchor->screen();
-    const QRect area
-        = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
-    const QPoint anchorTopLeft = m_anchor->mapToGlobal(QPoint(0, 0));
-    const int above = anchorTopLeft.y() - area.top() - kAnchorGap;
-    const int below = area.bottom() - (anchorTopLeft.y() + m_anchor->height()) - kAnchorGap;
-    const int usable    = qMax(qMax(above, below), 0);
-    const int floorSize = qMin(kMinPanelHeight, m_preferredHeight);
-    const int height    = qMin(m_preferredHeight, qMax(usable, floorSize));
-
-    resize(m_preferredWidth, height);
-    positionNearAnchor();
     show();
     raise();
-    setFocus(Qt::PopupFocusReason);
+    // 初始焦点只在这里写一次：子类的 showEvent 先跑，随后被这里统一接管（规格 §8.7）。
+    QWidget *focus = initialFocusWidget();
+    (focus != nullptr ? focus : this)->setFocus(Qt::PopupFocusReason);
 }
 
-void PopupPanel::positionNearAnchor()
+QWidget *PopupPanel::initialFocusWidget() const
 {
-    if (m_anchor == nullptr) {
-        return;
-    }
-
-    QScreen *screen = m_anchor->screen();
-    const QRect area
-        = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
-    const QPoint anchorTopLeft = m_anchor->mapToGlobal(QPoint(0, 0));
-
-    int x = anchorTopLeft.x() + (m_anchor->width() - width()) / 2;
-    int y = anchorTopLeft.y() - height() - kAnchorGap;
-    if (y < area.top()) {
-        // 上方放不下就翻到按钮下方（规格 §8.7）。
-        y = anchorTopLeft.y() + m_anchor->height() + kAnchorGap;
-    }
-
-    if (x + width() > area.right()) {
-        x = area.right() - width();
-    }
-    if (x < area.left()) {
-        x = area.left();
-    }
-    if (y + height() > area.bottom()) {
-        y = area.bottom() - height();
-    }
-    if (y < area.top()) {
-        y = area.top();
-    }
-    move(x, y);
+    return nullptr;
 }
 
 void PopupPanel::keyPressEvent(QKeyEvent *event)
@@ -173,13 +179,10 @@ void VolumePopup::muteButtonToggled(bool checked)
     emit mutedChanged(checked);
 }
 
-void VolumePopup::showEvent(QShowEvent *event)
+QWidget *VolumePopup::initialFocusWidget() const
 {
-    PopupPanel::showEvent(event);
     // 打开时把焦点交给滑杆：Esc 之外，键盘左右键也能直接调音量（规格 §8.7）。
-    if (m_slider != nullptr) {
-        m_slider->setFocus(Qt::PopupFocusReason);
-    }
+    return m_slider;
 }
 
 void VolumePopup::syncFromState(int volume, bool muted)
@@ -435,13 +438,10 @@ void PlaylistPopup::updateConfirmText()
     m_confirmText->setText(QString("Clear all %1 tracks?").arg(m_list->count()));
 }
 
-void PlaylistPopup::showEvent(QShowEvent *event)
+QWidget *PlaylistPopup::initialFocusWidget() const
 {
-    PopupPanel::showEvent(event);
     // 焦点进列表，方向键可直接换行（规格 §8.7）；Esc 由 QListWidget 上抛给底座。
-    if (m_list != nullptr) {
-        m_list->setFocus(Qt::PopupFocusReason);
-    }
+    return m_list;
 }
 
 void PlaylistPopup::setTracks(const QVector<PlaylistRow> &rows, const QString &musicRoot,
@@ -535,13 +535,10 @@ void AddPopup::openUrlClicked()
     emit openUrlRequested();
 }
 
-void AddPopup::showEvent(QShowEvent *event)
+QWidget *AddPopup::initialFocusWidget() const
 {
-    PopupPanel::showEvent(event);
     /* 焦点落在第一项：Tab/回车即可走完三项，Esc 由底座处理（§8.7）。 */
-    if (m_openFiles != nullptr) {
-        m_openFiles->setFocus(Qt::PopupFocusReason);
-    }
+    return m_openFiles;
 }
 
 void PlaylistPopup::updateCurrentIndex(int index)
@@ -610,13 +607,10 @@ QString UrlPopup::url() const
     return m_edit != nullptr ? m_edit->text().trimmed() : QString();
 }
 
-void UrlPopup::popup()
+QWidget *UrlPopup::initialFocusWidget() const
 {
-    PopupPanel::popup();
-    /* 底座在 show() 之后把焦点收回面板自身；输入框必须拿回来，否则打开即无法键入。 */
-    if (m_edit != nullptr) {
-        m_edit->setFocus(Qt::PopupFocusReason);
-    }
+    // 输入框必须拿到初始焦点，否则打开即无法键入（§8.11）。
+    return m_edit;
 }
 
 void UrlPopup::showEvent(QShowEvent *event)
