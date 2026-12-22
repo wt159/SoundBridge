@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "playercontroller.h"
+#include "playlistview.h"
 #include "popuppanel.h"
 #include "soundbridge/sdk.h"
 #include <QCheckBox>
@@ -83,38 +84,15 @@ private:
        按可用处理，宁可沉默也不要误报档 2。只在 scanLibraryRoot() 内刷新；
        渲染帧据此定档，不再做第二处 I/O（#442/#448 的快照口径）。 */
     bool mRootState = true;
-    QStringList mRenderedPlaylist;
-    /* 上次渲染的目录快照：`playlist` 只带名称，换根后可能出现「同名不同目录」的
-       列表——只比名称会漏掉重建，tooltip 的第三行会停在旧值（契约 §4.4 / §3.1 注记）。 */
-    QStringList mRenderedDirectories;
-    int mRenderedTrackIndex = -1;
-    /* 列表编辑命令之后的选中落点（§8.9）：第一次全量重建把 currentRow 放到
-       min(删掉的行号, n-1)，用后清零；其余刷新仍取播放行。
-       `mPendingSelectCount` 是删除后的预期条数，只有「恰好少一条」的重建才消费锚点。 */
-    int mPendingSelectRow   = -1;
-    int mPendingSelectCount = -1;
-    /* 排序态（§8.16）：三态循环 `SORT → SORT ASC → SORT DESC → SORT ASC …`，
-       没有第四态（回不到 `SORT`：扫描序在会话内已不存在）。只表达**已下发的整序**，
-       不持久化。 */
-    enum class SortState { None, Ascending, Descending };
-    SortState mSortState     = SortState::None;
+    /* 列表投影（过滤 / 行数据 / 可见行 ↔ 全局下标 / 一次性编辑锚点 / 排序态）：
+       纯模型，两套坐标与锚点生命周期都在这里，不再挂在 MainWindow 字段上。 */
+    PlaylistView mPlaylistView;
     QPushButton *mSortButton = nullptr;
-
-    /* 面板落点（§8.9 / §8.14，**全局下标**）：重排与面板内删除共用。只用一次、
-       对重排**不设条数守卫**（重排条数不变，「恰好少一条」的守卫在那里恒真）。
-       只喂面板——面板 row 恒等于全局下标，主列表光标不跟着跳。 */
-    int mPendingPanelRow = -1;
-
     /* Music list. */
     QListWidget *mListWidget;
     /* 搜索框（§8.15）：左栏 `mNowPlayingTitle` 与列表之间，恒可见、恒可用。
        与排序按钮同一行（§8.16），行内不起容器控件。 */
     QLineEdit *mSearchEdit = nullptr;
-    /* 过滤态的**唯一**行号映射（§3.8.1）：`mVisibleGlobals[row] = globalIndex`，
-       `mGlobalRows[globalIndex] = row`（不命中为 -1）。两者同批由 `rebuildRows` 写入，
-       禁止任何调用点自算。 */
-    QVector<int> mVisibleGlobals;
-    QVector<int> mGlobalRows;
 
     /* 空列表的状态标识（§8.13）：叠在 `mListWidget->viewport()` 中央的一行短句。
        档位快照 `mEmptyHintTier`：-1 = 尚未定档、0 = 沉默、1 = 未配置根、2 = 目录不可用。
@@ -223,14 +201,10 @@ protected:
     void updateEmptyHint();
 
     /* 列表过滤（§8.15 / §3.8）：查询只做**视图投影**，绝不改写 SDK 顺序，也不留副本。
-       - `computeVisibleGlobals`：按 `name` 子串、大小写不敏感匹配；空/纯空白查询 = 全量。
-       - `rebuildRows`：唯一重建入口，写 `mVisibleGlobals` / `mGlobalRows` 与两处快照。
-       - `rowToGlobal` / `globalToRow`：全仓**唯一**一对映射，非法参数返回 -1。
+       - `mPlaylistView` 保管过滤后的映射、行数据与一次性编辑锚点。
+       - `rebuildRows`：唯一重建入口，从模型取行数据并重写列表控件。
        - `applyFilter`：键入 / 清空 / 重建后重投都走它。 */
-    QVector<int> computeVisibleGlobals(const QStringList &playlist, const QString &query) const;
     void rebuildRows(const PlayerViewState &viewState);
-    int rowToGlobal(int row) const;
-    int globalToRow(int global) const;
     bool isFilterActive() const;
     void applyFilter();
     /* 播放标记与选中只在**命中集**上写（§3.2 / §3.8.1）：`globalToRow` 返回 -1 时
@@ -239,8 +213,7 @@ protected:
     /* 过滤态的显式切歌（§3.8.3）：在命中集内推进一步。返回 true = 已处理
        （含「边界处零命令」），false = 未过滤，调用方走 SDK 的整序推进。 */
     bool stepWithinHits(int delta);
-    /* 整序（§8.16）：按 `name` 的 `toCaseFolded()` 码点序稳定排序，降序在比较器层取反；
-       计算留在 app，只把「现有下标的排列」交给 SDK。 */
+    /* 整序（§8.16）：排列计算与排序态归 `mPlaylistView`，这里只更新按钮文案。 */
     void updateSortButton();
     /* 清空 + 重扫的链式第一步（§8.10）：列表非空时等空帧，空列表直接扫。 */
     void restartLibraryScan(const QString &root);
