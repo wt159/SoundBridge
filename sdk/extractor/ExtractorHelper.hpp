@@ -5,6 +5,7 @@
 #include "ByteUtils.h"
 #include "DataSource.hpp"
 #include "ErrorUtils.h"
+#include "LyricsTag.hpp"
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -204,13 +205,13 @@ public:
     virtual off64_t getDataSize() { return 0; }
     virtual off64_t getAudioDataOffset() { return 0; }
 
-    // 内嵌文本歌词原文（#655 / #656 / #657 / 执行票 #659 / #660）：探测期（init）解析并统一
-    // 归一后的合法 UTF-8 原文（无前导 BOM、无 NUL、≤ 64 KiB、≤ 2048 行）；无标签 / 空白 /
-    // 被拒一律空串。9 个提取器类 override：P1 五格式（mp3 / flac / m4a / ape / asf·wma，
-    // 其中 asf 仅 avformat 主路径；手写回退路径空串）+ P2（aiff·aif / wav / ogg，以及
-    // 共享 MKVExtractor 的 mkv·mka·opus）。共享 MKVExtractor 的 w64 / au / nsp / amr、
-    // ASF 手写回退路径与网络源一律基类空串。
-    virtual std::string getLyrics() const { return std::string(); }
+    // 内嵌文本歌词原文（#655 / #656 / #657 / 执行票 #659 / #660）：探测期（init）由各格式
+    // 把容器 adapter 读出的候选投进歌词收集口，末尾经 finishLyrics() 统一归一收口；无标签 /
+    // 空白 / 被拒一律空串。9 个提取器不再各自 override：P1 五格式（mp3 / flac / m4a / ape /
+    // asf·wma，其中 asf 仅 avformat 主路径；手写回退路径空串）+ P2（aiff·aif / wav / ogg，
+    // 以及共享 MKVExtractor 的 mkv·mka·opus）。共享 MKVExtractor 的 w64 / au / nsp / amr、
+    // ASF 手写回退路径与网络源一律空串。
+    virtual std::string getLyrics() const { return m_lyrics; }
 
     // 观测点（规格第 5 节 / 票面 #56）：提取器 init 的只读扫描耗时，单位微秒。
     // 由 ExtractorFactory 在构造后回填（构造就是 init），解码器在 start() 时抄进 StreamMetrics。
@@ -263,6 +264,16 @@ public:
 protected:
     ExtractorHelper() { }
 
+    // 本次探测（构造即 init）的歌词收集口：各格式只把容器 adapter 读出的候选投进来
+    // （`lyrics_tag::collectUslt` / `parseVorbisComment` / `considerUtf8Value` 等），
+    // 不另存歌词成员、不各自写拒绝日志。只允许 init 期在当前线程使用。
+    lyrics_tag::Collector &lyricsCollector() { return m_lyricsCollector; }
+
+    // 歌词收尾：把收集口的结果落成最终内嵌歌词原文（m_lyrics）；最终为空且曾拒绝时
+    // 按统一规则发至多一条 LOGW（path / reason / bytes，不打印正文）。无标签 / 仅空白 /
+    // 成功静默。实现集中在 ExtractorHelper.cpp；各格式在 init 末尾调用一次。
+    void finishLyrics(DataSourceBase *source);
+
     static size_t bufferBytes(const AudioBuffer::AudioBufferPtr &buffer)
     {
         return buffer ? buffer->size() : 0;
@@ -299,6 +310,9 @@ private:
     AudioBuffer::AudioBufferPtr m_joinedMetaBuf;
     // init 只读扫描耗时（观测点，见上）。
     uint64_t m_initScanMicros = 0;
+    // 歌词收集口与收尾后的最终文本（getLyrics() 的返回源）；每次探测各自一份。
+    lyrics_tag::Collector m_lyricsCollector;
+    std::string m_lyrics;
 };
 
 // 单包迭代游标（expand 阶段，#57 / ADR 0003）。包是层间唯一单元，

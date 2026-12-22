@@ -30,6 +30,7 @@ sdk/extractor/
 | 网络源 / URL 接入 | `HttpSource.*`, `UrlSource.*`, `hls/` | 分派在 `sdk/MusicPlayList.cpp::_addMusic()`；契约见 `doc/network-audio-source-spec.md` |
 | 扩展名或 magic 识别 | `ExtractorFactory.cpp` | `normalizeExtension()` / `sniffExtensionByMagic()` |
 | FFmpeg demux 初始化 | `asf/`, `ape/`, `m4a/`, `mkv/` 等 | 多数复杂格式在这里 |
+| 内嵌文本歌词收集与收尾 | `ExtractorHelper.hpp`（`lyricsCollector()` / `finishLyrics()`），`LyricsTag.*` | 各格式 init 只投候选；最终文本、默认 `getLyrics()` 与拒绝日志统一收口 |
 | extractor 回归 | `../test/unit/test_extractor.cpp`, `../test/TestSdkSuite.cpp` | 单测 + 媒体冒烟 |
 
 ## CONVENTIONS
@@ -38,6 +39,7 @@ sdk/extractor/
 - 复杂容器优先在本目录消化格式差异，不要把 FFmpeg 细节泄漏到上层 player/app。
 - 非 AVIO 主路径（`hls/` 与 aac/aiff/mp3/wav 的原生 demux）必须 override `getDataSource()`；否则取消信号注不进去，`nextPacket()==false` 会被误当 EOS。
 - 本目录内部继续用 `sdk_utils::status_t`，并按既有 `LOGI/LOGW/LOGE` 路径记录失败原因。
+- 内嵌文本歌词统一收尾：格式提取器只在 init 末尾调 `finishLyrics(m_dataSource)`，收集阶段把候选投进基类 `lyricsCollector()`；不要在派生类再放 `m_lyrics` / override `getLyrics()`，也不要自己打 `lyrics rejected` 日志（该日志只在 `ExtractorHelper.cpp`；ASF 手写回退路径不调收尾，保持空串）。
 
 ## ANTI-PATTERNS
 - 不要在 `avformat_close_input()` 之后再读 `fmt->duration` 等字段。
