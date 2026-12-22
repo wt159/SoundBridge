@@ -1,5 +1,6 @@
 #include "MP3Extractor.h"
 #include "ByteUtils.h"
+#include "FormatMagic.h"
 #include "ID3.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
@@ -12,14 +13,7 @@
 using namespace sdk_utils;
 bool MP3Extractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[3] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    if (memcmp(buf, "ID3", 3) == 0) {
-        return true;
-    }
-    return (buf[0] == 0xFF && (buf[1] & 0xE0) == 0xE0);
+    return format_magic::matchesMagic(source, ".mp3");
 }
 
 // 帧头码表搬到 MP3FrameReader.cpp：init 期的 Resync 与播放期的包工厂共用

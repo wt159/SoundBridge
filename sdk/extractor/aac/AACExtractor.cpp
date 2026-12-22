@@ -1,4 +1,5 @@
 ﻿#include "AACExtractor.h"
+#include "FormatMagic.h"
 #include "LogWrapper.h"
 #include <cstring>
 
@@ -6,37 +7,9 @@
 
 using namespace sdk_utils;
 
-// ID3v2 前缀长度：0 = 无前缀；声明合法时返回 10 + tagSize；声明超出整份文件时
-// 只认 10 字节头（与 mp3 的 clamp 规则一致，规格 10.#19）。size 是整份文件可用
-// 字节数，data 只需前 10 字节有效。init / sniff / countAdtsFrames 共用这一份逻辑。
-static size_t id3PrefixSize(const uint8_t *data, size_t size)
-{
-    if (data == nullptr || size < 10 || memcmp(data, "ID3", 3) != 0) {
-        return 0;
-    }
-    const size_t tagSize = ((data[6] & 0x7f) << 21) | ((data[7] & 0x7f) << 14)
-        | ((data[8] & 0x7f) << 7) | (data[9] & 0x7f);
-    const size_t prefix = tagSize + 10;
-    return (prefix > size) ? 10 : prefix;
-}
-
 bool AACExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t probe[10] = { 0 };
-    off64_t fileSize  = 0;
-    off64_t offset    = 0;
-    if (source != nullptr && source->getSize(&fileSize) == OK && fileSize >= 10
-        && source->readAt(0, probe, 10) == 10) {
-        offset = static_cast<off64_t>(id3PrefixSize(probe, static_cast<size_t>(fileSize)));
-    }
-    uint8_t buf[4] = { 0 };
-    if (!readHeader(source, offset, buf, sizeof(buf))) {
-        return false;
-    }
-    if (memcmp(buf, "ADIF", 4) == 0) {
-        return true;
-    }
-    return (buf[0] == 0xFF && (buf[1] & 0xF0) == 0xF0);
+    return format_magic::matchesMagic(source, ".aac");
 }
 
 // Returns the sample rate based on the sampling frequency index
@@ -80,7 +53,7 @@ status_t AACExtractor::init()
     m_dataSource->getSize(&fileSize);
     uint8_t probe[10] = { 0 };
     const off64_t prefix = (m_dataSource->readAt(0, probe, 10) == 10)
-        ? static_cast<off64_t>(id3PrefixSize(probe, static_cast<size_t>(fileSize)))
+        ? static_cast<off64_t>(format_magic::id3PrefixSize(probe, static_cast<size_t>(fileSize)))
         : 0;
 
     // Check file format: ADIF or ADTS

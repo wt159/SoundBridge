@@ -6,7 +6,8 @@
 ## STRUCTURE
 ```text
 sdk/extractor/
-├── ExtractorFactory.*        # 注册表、扩展名规范化、magic sniff
+├── ExtractorFactory.*        # 注册表、扩展名规范化、按扩展名/magic/sniffer 选择
+├── FormatMagic.*             # 扩展名 ↔ 魔数的唯一规则表（sniffExtensionByMagic / matchesMagic / id3PrefixSize）
 ├── DataSource.hpp            # 数据源抽象（含取消信号接缝 setAbortFlag/abortRequested）
 ├── FileSource.*              # 本地文件数据源
 ├── HttpSource.*              # 网络静态点播数据源（自写 BSD socket HTTP/1.1 Range）
@@ -29,7 +30,7 @@ sdk/extractor/
 | 新增格式支持 | `ExtractorFactory.cpp` + 新格式子目录 | 先注册，再补 sniff/creator |
 | 统一数据源语义 | `DataSource.hpp`, `FileSource.*` | `readAt/getSize/getUri` 约束与取消接缝都在这里 |
 | 网络源 / URL 接入 | `HttpSource.*`, `UrlSource.*`, `hls/` | 分派在 `sdk/MusicPlayList.cpp::_addMusic()`；契约见 `doc/network-audio-source-spec.md` |
-| 扩展名或 magic 识别 | `ExtractorFactory.cpp` | `normalizeExtension()` / `sniffExtensionByMagic()` |
+| 扩展名或 magic 识别 | `ExtractorFactory.cpp`、`FormatMagic.{h,cpp}` | `normalizeExtractorExtension()`；魔数规则只在 `FormatMagic.cpp` 的表里（工厂回退与各提取器 `sniff()` 共用） |
 | FFmpeg demux 读取面 | `AvformatPacketReader.{h,cpp}`；`ape/`、`asf/`、`m4a/`、`mkv/` 的 `*PacketReader.*` | 64 KB AVIO、自定义 read/seek、`open_input`/`streamInfo`/`seekTo`/逐包读取只在基类；子类只留读取器钩子 |
 | FFmpeg demux 格式初始化 | `ape/`、`asf/`、`m4a/`、`mkv/` 的 `*Extractor.cpp`（`initWithFFmpegDemux`） | 只读扫描、时长归属与 spec 拼装在提取器侧 |
 | 内嵌文本歌词收集与收尾 | `ExtractorHelper.hpp`（`lyricsCollector()` / `finishLyrics()`），`LyricsTag.*` | 各格式 init 只投候选；最终文本、默认 `getLyrics()` 与拒绝日志统一收口 |
@@ -37,6 +38,7 @@ sdk/extractor/
 
 ## CONVENTIONS
 - 新 extractor 必须保持工厂入口一致：构造函数接 `DataSourceBase *`，并暴露 `initCheck()`；能 sniff 的格式优先补 sniff。
+- 魔数字节 / 偏移 / 掩码只在 `FormatMagic.cpp` 的规则表定义一处：提取器的静态 `sniff()` 委托 `format_magic::matchesMagic(source, ".ext")`，工厂的魔数回退委托 `format_magic::sniffExtensionByMagic(source)`；新增/修改魔数不要在各提取器里再手写判定。
 - `ExtractorFactory` 先看扩展名，再按 magic，再遍历 sniffer；改顺序会影响兼容性与日志判断。
 - 复杂容器优先在本目录消化格式差异，不要把 FFmpeg 细节泄漏到上层 player/app。
 - 非 AVIO 主路径（`hls/` 与 aac/aiff/mp3/wav 的原生 demux）必须 override `getDataSource()`；否则取消信号注不进去，`nextPacket()==false` 会被误当 EOS。

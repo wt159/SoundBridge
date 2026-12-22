@@ -1,6 +1,7 @@
 #include "APEExtractor.h"
 #include "ByteUtils.h"
 #include "ErrorUtils.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <climits>
@@ -70,11 +71,7 @@ static bool parseApeHeader(DataSourceBase *source, int &sampleRate, int &channel
 
 bool APEExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[4] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    return memcmp(buf, "MAC ", 4) == 0;
+    return format_magic::matchesMagic(source, ".ape");
 }
 
 APEExtractor::APEExtractor(DataSourceBase *source)

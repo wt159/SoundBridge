@@ -1,5 +1,5 @@
 ﻿#include "ExtractorFactory.h"
-#include "FileSource.h"
+#include "FormatMagic.h"
 #include "LogWrapper.h"
 #include "aac/AACExtractor.h"
 #include "aiff/AIFFExtractor.h"
@@ -24,73 +24,6 @@
 // 类内初始化的 static const 成员在被 odr-used（例如断言里按引用捕获）时需要类外定义。
 const size_t ExtractorHelper::kUnknownPacketCount;
 
-namespace {
-
-bool matchAscii(const uint8_t *buf, size_t offset, const char *text)
-{
-    for (size_t i = 0; text[i] != '\0'; ++i) {
-        if (buf[offset + i] != static_cast<uint8_t>(text[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::string sniffExtensionByMagic(DataSourceBase *source)
-{
-    uint8_t buf[16] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return std::string();
-    }
-
-    if (matchAscii(buf, 0, "RIFF") && matchAscii(buf, 8, "WAVE")) {
-        return ".wav";
-    }
-    if (matchAscii(buf, 0, "FORM") && (matchAscii(buf, 8, "AIFF") || matchAscii(buf, 8, "AIFC"))) {
-        return ".aiff";
-    }
-    if (matchAscii(buf, 0, "fLaC")) {
-        return ".flac";
-    }
-    if (matchAscii(buf, 0, "OggS")) {
-        return ".ogg";
-    }
-    if (matchAscii(buf, 0, "ID3")) {
-        return ".mp3";
-    }
-    if (matchAscii(buf, 0, "MAC ")) {
-        return ".ape";
-    }
-    // MKV/WEBM EBML header
-    if (buf[0] == 0x1A && buf[1] == 0x45 && buf[2] == 0xDF && buf[3] == 0xA3) {
-        return ".mkv";
-    }
-    if (buf[0] == 0xFF && (buf[1] & 0xF0) == 0xF0) {
-        return ".aac"; // ADTS
-    }
-    // ASF/WMA magic GUID
-    const uint8_t asfGuid[16] = { 0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11,
-                                  0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C };
-    bool asfMatch             = true;
-    for (int i = 0; i < 16; ++i) {
-        if (buf[i] != asfGuid[i]) {
-            asfMatch = false;
-            break;
-        }
-    }
-    if (asfMatch) {
-        return ".asf";
-    }
-    if (matchAscii(buf, 4, "ftyp")) {
-        return ".m4a"; // treat mp4 container as m4a
-    }
-    if (matchAscii(buf, 0, "#!AMR")) {
-        return ".amr";
-    }
-    return std::string();
-}
-
-} // namespace
 namespace {
 struct ExtractorEntry {
     ExtractorFactory::ExtractorCreator creator;
@@ -223,7 +156,7 @@ ExtractorHelper *ExtractorFactory::createExtractor(DataSourceBase *source,
             LOGW("createExtractor rejected: %s", normalized.c_str());
             return nullptr;
         }
-        const std::string sniffed = sniffExtensionByMagic(source);
+        const std::string sniffed = format_magic::sniffExtensionByMagic(source);
         if (!sniffed.empty() && sniffed != normalized) {
             ExtractorEntry sniffedEntry;
             if (lookupEntry(sniffed, &sniffedEntry)) {
@@ -244,7 +177,7 @@ ExtractorHelper *ExtractorFactory::createExtractor(DataSourceBase *source,
         return nullptr;
     }
 
-    const std::string sniffed = sniffExtensionByMagic(source);
+    const std::string sniffed = format_magic::sniffExtensionByMagic(source);
     if (!sniffed.empty()) {
         ExtractorEntry sniffedEntry;
         if (lookupEntry(sniffed, &sniffedEntry)) {

@@ -66,6 +66,10 @@ _Avoid_: 「解复用器」——那指 FFmpeg 自己的 demuxer 对象；也不
 格式子类在**avformat 包读取器**上覆写的差异点，只有两类：从打开后的 demux 句柄收集内嵌歌词候选（APE 字典单键、ASF 键族按小写键排序、M4A 直读 `moov/udta/meta/ilst/©lyr` 并回退字典、MKV 的 Matroska / Ogg-Opus 容器门控），以及 M4A 的 ADTS 头还原（打开后按 extradata 判定，交付包时在 AAC 帧前补 7 字节头）。打开 / 关闭 / seek / 逐包读取不在子类里重写。
 _Avoid_: 「策略」「插件」——它们只是受保护的虚函数覆盖点，不注册、不配置、不按格式枚举分派
 
+**魔数规则表**：
+`sdk/extractor/FormatMagic.{h,cpp}` 里扩展名与头部魔数的唯一对应表（`format_magic::`，一行一个规范扩展名 + 判定）。工厂的魔数回退（`sniffExtensionByMagic()`，按表序返回首个命中的规范扩展名）与各提取器的 `sniff()`（`matchesMagic()`，只回答本扩展名是否命中）都查这一张表，魔数字节、偏移与掩码不再在提取器里各写一份；AAC 的 ID3v2 前缀偏移也由 `format_magic::id3PrefixSize()` 提供。MP3 与 AAC 的帧同步判定按 layer 位互斥（MPEG 音频 layer 非 00，ADTS layer 固定 00）。
+_Avoid_: 「魔数嗅探器」「扩展名映射表」——前者指提取器可自定义注册的 `sniff()` 钩子（如测试替身），后者容易与注册表（扩展名 → 提取器）混淆
+
 ## 解码器内部
 
 `AudioStreamDecoder` 内部收成三个私有单元：播放任务泵、PCM 输出阶段，以及两者与 codec 之间的码流适配器接缝。它们都不是公开 interface。

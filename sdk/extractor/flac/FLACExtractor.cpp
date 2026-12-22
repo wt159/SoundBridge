@@ -1,4 +1,5 @@
 ﻿#include "FLACExtractor.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <cstring>
@@ -8,11 +9,7 @@
 using namespace sdk_utils;
 bool FLACExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[4] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    return memcmp(buf, "fLaC", 4) == 0;
+    return format_magic::matchesMagic(source, ".flac");
 }
 
 FLACExtractor::FLACExtractor(DataSourceBase *source)

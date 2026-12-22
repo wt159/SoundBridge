@@ -1,5 +1,6 @@
 #include "MKVExtractor.h"
 #include "ErrorUtils.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <cstring>
@@ -10,12 +11,7 @@ using namespace sdk_utils;
 
 bool MKVExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[4] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    // EBML header: 1A 45 DF A3
-    return buf[0] == 0x1A && buf[1] == 0x45 && buf[2] == 0xDF && buf[3] == 0xA3;
+    return format_magic::matchesMagic(source, ".mkv");
 }
 
 MKVExtractor::MKVExtractor(DataSourceBase *source)
