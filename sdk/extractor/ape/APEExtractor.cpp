@@ -168,7 +168,7 @@ status_t APEExtractor::initWithFFmpegDemux()
         return NO_INIT;
     }
 
-    APEStreamInfo info;
+    AvformatStreamInfo info;
     if (!scanner.streamInfo(info)) {
         LOGW("initWithFFmpegDemux invalid audio stream");
         return NO_INIT;

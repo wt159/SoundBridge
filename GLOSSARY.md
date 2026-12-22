@@ -54,6 +54,18 @@ _Avoid_: 「歌词缓存」「歌词解析器」——缓存暗示可旧可新�
 探测结束时的唯一收口（`ExtractorHelper::finishLyrics()`）：把歌词收集口里的结果落成最终内嵌歌词原文，供基类默认 `getLyrics()` 只读返回；最终为空且曾拒绝时在这里按统一格式发至多一条 `LOGW`（`path=` / `reason=` / `bytes=`，不打印正文）。无标签 / 仅空白 / 成功静默。
 _Avoid_: 「歌词解析」「歌词汇总」——前者是读取与归一，后者暗示合并多来源
 
+## 提取器内部
+
+四种走 FFmpeg demux 的格式（`.ape`、`.asf`/`.wma`、`.m4a`，以及共享 `MKVExtractor` 的其余扩展名）的读取面共用同一个深模块，各格式只留自己的钩子。
+
+**avformat 包读取器**：
+`AvformatPacketReader`：上述四种格式共用的解复用读取面。它独占 64 KB AVIO 缓冲与防溢出的自定义 read/seek、`avformat_open_input` + `interrupt_callback` + `find_stream_info`、音频流定长事实（`AvformatStreamInfo`）、关掉重开的 `seekTo`、`position`、容器声明时长、逐包拉取与包边界 `boundaryMicros` 记账。`APEPacketReader` / `ASFPacketReader` / `M4APacketReader` / `MKVPacketReader` 只是它的薄子类。
+_Avoid_: 「解复用器」——那指 FFmpeg 自己的 demuxer 对象；也不同于**提取器**：读取器只交出包与流事实，时长归属与包序列接口仍归提取器
+
+**读取器钩子**：
+格式子类在**avformat 包读取器**上覆写的差异点，只有两类：从打开后的 demux 句柄收集内嵌歌词候选（APE 字典单键、ASF 键族按小写键排序、M4A 直读 `moov/udta/meta/ilst/©lyr` 并回退字典、MKV 的 Matroska / Ogg-Opus 容器门控），以及 M4A 的 ADTS 头还原（打开后按 extradata 判定，交付包时在 AAC 帧前补 7 字节头）。打开 / 关闭 / seek / 逐包读取不在子类里重写。
+_Avoid_: 「策略」「插件」——它们只是受保护的虚函数覆盖点，不注册、不配置、不按格式枚举分派
+
 ## 解码器内部
 
 `AudioStreamDecoder` 内部收成三个私有单元：播放任务泵、PCM 输出阶段，以及两者与 codec 之间的码流适配器接缝。它们都不是公开 interface。
