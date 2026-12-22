@@ -1,12 +1,8 @@
 #pragma once
 
-#include "NonCopyable.hpp"
+#include "ExecutorShell.h"
 #include <chrono>
-#include <condition_variable>
 #include <functional>
-#include <memory>
-#include <mutex>
-#include <thread>
 
 namespace sdk {
 
@@ -19,13 +15,13 @@ namespace sdk {
 //
 // 与 `SwitchOpenExecutor` 的差别（ADR 0021 决策 4）：本执行器**不**做有界等待，
 // 作业自己负责把结果回投控制队列；队列深度为 1，新作业替换尚未开始的旧作业
-//（后者胜），正在执行的旧作业由调用方通过请求的 cancelled 位作废。
+// （后者胜），正在执行的旧作业由调用方通过请求的 cancelled 位作废。
 //
-// 退场（ADR 0021 决策 7，把 ADR 0020 决策 5 的让步扩展到两类 IO 线程）：shutdown
-// 最多等 graceMs，仍未返回就 detach。滞留线程只持有本文件的共享状态与请求对象，
-// 不引用 MusicPlayList / MusicPlayer；结果经弱引用投递，目标已析构则丢弃。
-// **不允许**为了「无线程泄漏」改成无限 join——退出会被 SMB 60 s / NFS 无限重试顶住。
-class ScanExecutor : NonCopyable {
+// 线程起停与退场（最多等 graceMs，超时 detach，ADR 0021 决策 7）由共用的执行器
+// 外壳承担；滞留线程只持有本文件的共享状态与请求对象，不引用 MusicPlayList /
+// MusicPlayer；结果经弱引用投递，目标已析构则丢弃。**不允许**为了「无线程泄漏」
+// 改成无限 join——退出会被 SMB 60 s / NFS 无限重试顶住。
+class ScanExecutor : public ExecutorShell {
 public:
     using Job = std::function<void()>;
 
@@ -41,19 +37,10 @@ public:
 
 private:
     // 必须由 shared_ptr 持有：detach 之后的线程仍要访问它。
-    struct Shared {
-        std::mutex mutex;
-        std::condition_variable wake;
-        std::condition_variable idle;
+    struct Shared : State {
         Job pending;
         bool hasPending = false;
-        bool stopping   = false;
-        bool exited     = false;
     };
-
-    std::shared_ptr<Shared> m_shared;
-    std::thread m_thread;
-    bool m_shutdown = false;
 };
 
 } // namespace sdk
