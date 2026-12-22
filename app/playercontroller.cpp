@@ -1,4 +1,5 @@
 #include "playercontroller.h"
+#include "viewstate.h"
 
 #include "listrow.h"
 
@@ -328,12 +329,7 @@ void PlayerController::publishViewState()
     m_viewState.playbackMode      = static_cast<int>(m_playbackMode);
     m_viewState.autoSkipOnError   = m_autoSkipOnError;
     m_viewState.currentTrackIndex = m_currentTrackIndex;
-    m_viewState.formattedDuration = formatTime(m_viewState.durationMs);
-    m_viewState.formattedPosition = formatTime(m_viewState.positionMs);
-    if (m_currentTrackIndex >= 0 && m_currentTrackIndex < m_viewState.playlist.size()) {
-        m_viewState.title = m_viewState.playlist.at(m_currentTrackIndex);
-    } else {
-        m_viewState.title = "—";
-    }
+    /* 派生规则与测试注入共用唯一实现（`viewstate.{h,cpp}`）。 */
+    deriveViewState(m_viewState);
     emit viewStateChanged(m_viewState);
 }
