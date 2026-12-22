@@ -549,7 +549,7 @@ void MainWindow::setupRightLayout()
 
     /* Set label text */
     mLabel[0]->setText("SoundBridge");
-    mNowPlayingSubtitle->setText("NOW PLAYING");
+    mNowPlayingSubtitle->setText(mSubtitle.text());
     mNowPlayingTitle->setText("—");
     mLabel[2]->setText("00:00");
     mLabel[3]->setText("00:00");
@@ -802,7 +802,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::btn_play_clicked()
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     m_commands->playPause();
 }
 
@@ -973,7 +973,7 @@ void MainWindow::panelTrackActivated(int index)
 
 void MainWindow::panelTrackRemoveRequested(int index)
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     /* 面板 row 恒等于全局下标（面板不参与过滤，§8.15）⇒ 这里不做行号映射。 */
     if (index < 0 || index >= m_commands->trackCount()) {
         return;
@@ -985,13 +985,13 @@ void MainWindow::panelTrackRemoveRequested(int index)
 
 void MainWindow::panelClearPlaylistRequested()
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     m_commands->clearPlaylist();
 }
 
 void MainWindow::requestRemoveTrack(int row)
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     /* 行号来自某次渲染的快照：先过唯一映射（§3.8.1），命令执行时刻列表可能已经变短，
        越界直接丢弃，也不记锚点——否则锚点会劫持之后某次重扫的 currentRow。 */
     const int global = mPlaylistView.rowToGlobal(row);
@@ -1012,7 +1012,7 @@ void MainWindow::requestRemoveTrack(int row)
    越界与 from == to 直接丢弃，不记落点——与删除同一条纪律：锚点只由真正下发的命令产生。 */
 void MainWindow::panelTrackMoveRequested(int from, int to)
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     if (from < 0 || to < 0 || from == to || from >= m_commands->trackCount()
         || to >= m_commands->trackCount()) {
         return;
@@ -1027,24 +1027,23 @@ void MainWindow::panelTrackMoveRequested(int from, int to)
    被新命令取代 = 重启计时（已上屏的 SWITCHING 保留——仍在切歌中）。 */
 void MainWindow::beginSwitchGuard()
 {
-    clearFilesIgnoredNotice();
-    mSwitchFromIndex = m_commands->currentTrackIndex();
+    mSubtitle.beginSwitch();
     mSwitchGuardTimer->start();
+    syncSubtitleLabel();
 }
 
 void MainWindow::clearSwitchGuard()
 {
     mSwitchGuardTimer->stop();
-    mSwitchingActive = false;
+    mSubtitle.switchSettled();
+    syncSubtitleLabel();
 }
 
 void MainWindow::switchGuardTimeout()
 {
-    /* 等待期 PlayerState 保持原值（SDK 契约，ADR 0020）：不会出现状态回调帮我们
-       收尾，只能靠本计时器上屏。直接改 label——后续渲染帧由 mSwitchingActive
-       叠加保持同一文案。 */
-    mSwitchingActive = true;
-    mNowPlayingSubtitle->setText(QStringLiteral("SWITCHING"));
+    /* 超窗作为事件喂给模型：之后由模型按优先级决定唯一文案，渲染帧不会覆盖它。 */
+    mSubtitle.switchTimedOut();
+    syncSubtitleLabel();
 }
 
 void MainWindow::playerTrackSwitchSettled()
@@ -1361,18 +1360,25 @@ void MainWindow::restartLibraryScan(const QString &root)
     m_commands->clearPlaylist();
 }
 
-void MainWindow::clearFilesIgnoredNotice()
+void MainWindow::clearPinnedNotice()
 {
-    mFilesIgnoredActive = false;
-    mFilesIgnoredText.clear();
+    mSubtitle.clearPinned();
+    syncSubtitleLabel();
 }
 
 void MainWindow::showPinnedNotice(const QString &text)
 {
-    /* 常驻覆盖：写字段 + 立即上屏，后续渲染帧按优先级继续显示它（§5.2 注记 2）。 */
-    mFilesIgnoredText   = text;
-    mFilesIgnoredActive = true;
-    mNowPlayingSubtitle->setText(text);
+    /* 常驻覆盖（§5.2 注记 2）：交给模型管理寿命，输出变化才写 label。 */
+    mSubtitle.showPinned(text);
+    syncSubtitleLabel();
+}
+
+void MainWindow::syncSubtitleLabel()
+{
+    const QString text = mSubtitle.text();
+    if (mNowPlayingSubtitle->text() != text) {
+        mNowPlayingSubtitle->setText(text);
+    }
 }
 
 void MainWindow::btn_add_clicked()
@@ -1388,7 +1394,7 @@ void MainWindow::btn_add_clicked()
 
 void MainWindow::requestOpenFiles()
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     QStringList paths;
     if (mSelectFiles) {
         paths = mSelectFiles();
@@ -1407,7 +1413,7 @@ void MainWindow::requestOpenFiles()
 
 void MainWindow::requestSetLibraryFolder()
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     QString directory;
     if (mSelectDirectory) {
         directory = mSelectDirectory();
@@ -1428,7 +1434,7 @@ void MainWindow::requestSetLibraryFolder()
 
 void MainWindow::requestRescanLibrary()
 {
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     if (mMusicDirectory.isEmpty()) {
         LogPrintf(LogLevel::Warning, kTag, "rescan without library root");
         return;
@@ -1449,7 +1455,7 @@ void MainWindow::submitOpenUrl(const QString &url)
         return;
     }
     /* 非空提交是显式用户命令：常驻档到此为止（§5.2 注记 2 的寿命规则）。 */
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
     switch (classifyHttpUrl(url)) {
     case UrlVerdict::NotHttp:
         showPinnedNotice(QStringLiteral("ONLY HTTP:// URLS ARE SUPPORTED"));
@@ -1481,7 +1487,7 @@ void MainWindow::dropEvent(QDropEvent *event)
         return;
     }
     /* 拖入是显式用户命令：旧常驻档（剔除汇总 / URL 预检拒绝）到此为止（§5.2 注记 2）。 */
-    clearFilesIgnoredNotice();
+    clearPinnedNotice();
 
     QStringList files;
     QStringList directories;
@@ -1579,11 +1585,12 @@ void MainWindow::applyViewStateChrome(const PlayerViewState &viewState, PlayerSt
         mAutoSkipCheck->blockSignals(false);
     }
 
-    /* 切歌等待的撤回判定（#289）：列表清空 / 无当前曲目（清空不产生 TC）。
-       TC 反映走 trackSwitchSettled 信号（同曲重播也撤回，帧推断做不到）。 */
-    if ((mSwitchGuardTimer->isActive() || mSwitchingActive)
-        && (viewState.playlist.isEmpty() || viewState.currentTrackIndex < 0)) {
-        clearSwitchGuard();
+    /* 渲染帧交给模型：空列表 / 无当前曲目撤回守卫（清空不产生 TC，TC 反映走
+       trackSwitchSettled）；随后由模型按优先级输出唯一文案。 */
+    mSubtitle.renderFrame(viewState.playlist.isEmpty() || viewState.currentTrackIndex < 0,
+                          viewState.subtitle);
+    if (!mSubtitle.guardActive()) {
+        mSwitchGuardTimer->stop();
     }
     /* 换根/重扫的链式第二步（§8.10）：清空的空帧到达后才提交扫描（ADR 0021 决策 6）。 */
     if (!mPendingLibraryScan.isEmpty() && viewState.playlist.isEmpty()) {
@@ -1591,14 +1598,8 @@ void MainWindow::applyViewStateChrome(const PlayerViewState &viewState, PlayerSt
         mPendingLibraryScan.clear();
         scanLibraryRoot(root);
     }
-    /* subtitle 上屏：切换中优先于已到达的状态文案。错误到达时 handlePlayerError
-       先撤回守卫，本处自然回落到错误文案（错误优先于一切已到达的结果）。 */
-    /* 剔除汇总档（§5.2 注记 2）优先于状态文案、低于 SWITCHING；保留到下一次显式
-       用户命令或新错误——否则随后到达的渲染帧会立刻把它覆盖掉（§9.3 步骤 25）。 */
-    mNowPlayingSubtitle->setText(mSwitchingActive
-                                     ? QStringLiteral("SWITCHING")
-                                     : (mFilesIgnoredActive ? mFilesIgnoredText
-                                                            : viewState.subtitle));
+    /* subtitle 上屏：模型输出（SWITCHING > 常驻提示 > 状态 / 错误文案）变化时才写 label。 */
+    syncSubtitleLabel();
 
     /* 收藏态（§8.4）：键来自 TrackInfo::id；切曲瞬间允许一帧残留，下一次渲染校正。 */
     mCurrentTrackId.clear();
@@ -1812,13 +1813,9 @@ void MainWindow::handlePlayerError(int codeValue, const QString &detail, int tra
                                    const QString &path, const QString &traceId,
                                    bool autoSkipEnabled)
 {
-    /* 错误优先（#289）：撤回「切换中」，错误文案覆盖等待期文案。 */
-    clearFilesIgnoredNotice();
-    const bool wasSwitching = mSwitchingActive;
-    clearSwitchGuard();
-    if (wasSwitching) {
-        mNowPlayingSubtitle->setText(m_commands->viewState().subtitle);
-    }
+    /* 错误优先（#289 / §5.2 注记 2）：撤回「切换中」、清常驻提示，错误文案上屏。 */
+    mSubtitle.error(m_commands->viewState().subtitle);
+    syncSubtitleLabel();
 
     const QString message = buildErrorMessageBoxText(codeValue, detail, trackIndex, path, traceId);
     const QString title   = "Playback Error";

@@ -1888,6 +1888,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注（2026-12-22，内部重构，无对外行为变化）**：SDK 只读面新增 `soundbridge::TrackRecord` 与 `Player::trackRecord(int)` / `Player::trackRecords()`（契约见 [`player-state-contract.md`](player-state-contract.md) §4.7，非虚只读、发布点快照，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`TrackInfo` / `PlayerCallbacks` 一字未动）；`PlayerController::onPlaylistChanged` 由逐首回查 `trackDuration` / `trackDirectory` 与列表尾回查 `trackLyrics` 改为一次 `trackRecords()` 遍历组装视图，`PlayerViewState` 字段、可见结果、判据 / 锚点 / ctest 目标数均不变。
 
+**注（2026-12-22，内部重构，无对外行为变化）**：subtitle 文案状态收拢到纯状态 `app/subtitlestate.{h,cpp}` 的 `SubtitleState`——事件（开始切歌 / 超窗 / 切换落地 / 渲染帧 / 错误 / 常驻提示 / 清除）输入、输出此刻唯一应显示的文案，优先级 `SWITCHING` > 常驻提示 > 状态 / 错误文案；`MainWindow` 删除 `mSwitchingActive` / `mSwitchFromIndex`（只写不读）/ `mFilesIgnoredText` / `mFilesIgnoredActive` 四个字段与三处直写 `mNowPlayingSubtitle`，只在模型输出变化时写 label。150 ms `QTimer` 与超窗事件仍留窗口，模型的迟滞 / 撤回 / 优先级可无时钟断言（`AppUiTests` 增 `s13_subtitle_state_pure_events_and_priority`，不新增判据条目）。判据 `UI-S9` / `UI-S10` 与既有行为不变（命令提交清常驻提示并重启迟滞、超窗上屏 `SWITCHING`、TC / 空帧撤回、错误清常驻提示并撤回守卫且错误文案立即上屏）；常驻提示在显式命令到达时即刻让位（与 §5.2 注记 2 一致，不再残留到下一帧）。`PlayerViewState` / `PlayerCommandPort`（22）/ `AppUiPorts`（四字段）/ `SOUNDBRIDGE_ABI_VERSION` 2 / 锚点 39 / ctest 15 目标均不变。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。
