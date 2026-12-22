@@ -20,6 +20,7 @@
 #include "lyricsview.h"
 #include "mainwindow.h"
 #include "runtimeshape.h"
+#include "subtitlestate.h"
 #include "TestProcess.hpp"
 
 #include "ExtractorFactory.h"
@@ -309,6 +310,7 @@ private slots:
     void s10_switching_subtitle_cleared_by_empty_and_error();
     void s11_position_frames_only_advance_position();
     void s12_position_frames_keep_duration_snapshot();
+    void s13_subtitle_state_pure_events_and_priority();
 
     // ---- L 区（列表，含半自动 UI-L6 / UI-L12）----
     void l1_list_rows_match_injected_playlist();
@@ -721,6 +723,86 @@ void AppUiTests::s10_switching_subtitle_cleared_by_empty_and_error()
     fake.emitError(static_cast<int>(soundbridge::ErrorCode::FileOpenFailed), "open failed", 0,
                    "a.wav", "trace-x", true);
     QCOMPARE(subtitle->text(), QString("FILE CANNOT BE OPENED - SKIPPED"));
+}
+
+// UI-S9 / S10 的模型半边：`SubtitleState` 纯状态无时钟断言——迟滞、超窗、撤回、
+// 优先级（SWITCHING > 常驻提示 > 状态文案）与错误 / 清除的寿命规则。
+void AppUiTests::s13_subtitle_state_pure_events_and_priority()
+{
+    SubtitleState s;
+    QCOMPARE(s.text(), QString("NOW PLAYING")); /* 首帧渲染前的界面初值 */
+    QCOMPARE(s.guardActive(), false);
+
+    /* 渲染帧：状态文案上屏。 */
+    s.renderFrame(false, "IDLE");
+    QCOMPARE(s.text(), QString("IDLE"));
+    s.renderFrame(false, "NOW PLAYING");
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+
+    /* 切歌命令：等待期（150 ms 迟滞内）保持状态文案，守卫活跃；渲染帧不抢跑。 */
+    s.beginSwitch();
+    QCOMPARE(s.guardActive(), true);
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+    s.renderFrame(false, "NOW PLAYING");
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+
+    /* 超窗：SWITCHING 上屏；新命令重启等待不改已上屏文案。 */
+    s.switchTimedOut();
+    QCOMPARE(s.text(), QString("SWITCHING"));
+    s.beginSwitch();
+    QCOMPARE(s.guardActive(), true);
+    QCOMPARE(s.text(), QString("SWITCHING"));
+    s.switchTimedOut();
+    QCOMPARE(s.text(), QString("SWITCHING"));
+
+    /* TC 落地：撤回守卫，回落最近状态文案。 */
+    s.switchSettled();
+    QCOMPARE(s.guardActive(), false);
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+
+    /* 常驻提示：高于状态文案、随渲染帧保留；显式清除后回落到状态文案。 */
+    s.showPinned("ONLY HTTP:// URLS ARE SUPPORTED");
+    QCOMPARE(s.text(), QString("ONLY HTTP:// URLS ARE SUPPORTED"));
+    s.renderFrame(false, "NOW PLAYING");
+    QCOMPARE(s.text(), QString("ONLY HTTP:// URLS ARE SUPPORTED"));
+    s.clearPinned();
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+
+    /* 优先级：SWITCHING > 常驻提示——切歌命令清旧提示；切换中上新提示仍不盖 SWITCHING。 */
+    s.showPinned("1 FILES IGNORED - UNSUPPORTED FORMAT");
+    s.beginSwitch();
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+    s.switchTimedOut();
+    QCOMPARE(s.text(), QString("SWITCHING"));
+    s.showPinned("DASH IS NOT SUPPORTED");
+    QCOMPARE(s.text(), QString("SWITCHING"));
+    s.switchSettled();
+    QCOMPARE(s.text(), QString("DASH IS NOT SUPPORTED"));
+    s.clearPinned();
+    QCOMPARE(s.text(), QString("NOW PLAYING"));
+
+    /* 空列表 / 无当前曲目的渲染帧：等待期与已上屏都撤回守卫，回落本帧状态文案。 */
+    s.beginSwitch();
+    s.renderFrame(true, "IDLE");
+    QCOMPARE(s.guardActive(), false);
+    QCOMPARE(s.text(), QString("IDLE"));
+    s.beginSwitch();
+    s.switchTimedOut();
+    s.renderFrame(true, "IDLE");
+    QCOMPARE(s.guardActive(), false);
+    QCOMPARE(s.text(), QString("IDLE"));
+
+    /* 错误到达：清常驻提示、撤回守卫，错误文案立即上屏（错误优先）。 */
+    s.renderFrame(false, "NOW PLAYING");
+    s.showPinned("DASH IS NOT SUPPORTED");
+    s.beginSwitch();
+    s.switchTimedOut();
+    s.error("FILE CANNOT BE OPENED - SKIPPED");
+    QCOMPARE(s.guardActive(), false);
+    QCOMPARE(s.text(), QString("FILE CANNOT BE OPENED - SKIPPED"));
+    s.showPinned("DASH IS NOT SUPPORTED");
+    s.error("FORMAT NOT SUPPORTED");
+    QCOMPARE(s.text(), QString("FORMAT NOT SUPPORTED"));
 }
 
 // UI-S11（#439）：位置帧只推行位置。裁决#439 裁定「保持单帧」依赖的不变量是

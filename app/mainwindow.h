@@ -2,6 +2,7 @@
 #include "playercontroller.h"
 #include "playlistview.h"
 #include "popuppanel.h"
+#include "subtitlestate.h"
 #include "soundbridge/sdk.h"
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -145,24 +146,19 @@ private:
     /* 音量写盘去抖（规格 §6.1）。 */
     QTimer *mVolumeSaveTimer;
 
-    /* 切歌等待的「切换中」呈现（地图 #285 / #289）：切歌命令提交起计时，
-       超过 150 ms 未收到换曲结果才上屏 `SWITCHING`；撤回三条路——
-       `trackSwitchSettled` 信号（TC 反映，含同曲重播）、错误信号（错误优先）、
-       渲染帧发现列表清空。等待期 `PlayerState` 保持原值（SDK 契约），
-       本计时纯 UI 层，不引入 SDK 事件。 */
+    /* 切歌等待守卫（地图 #285 / #289）：纯状态在 SubtitleState，计时器留窗口
+       （150 ms 迟滞，命令提交起计时，超窗作为事件喂给模型）。等待期
+       `PlayerState` 保持原值（SDK 契约），本计时纯 UI 层，不引入 SDK 事件。 */
     QTimer *mSwitchGuardTimer = nullptr;
-    bool mSwitchingActive     = false;
-    int mSwitchFromIndex      = -1;
+    /* subtitle 唯一文案来源（§2.7 / §5.2 注记 2）：切歌守卫、常驻提示与状态文案
+       的优先级只在模型里定义；窗口只在输出变化时写 label。 */
+    SubtitleState mSubtitle;
 
     /* 选择器注入（§8.10 测试接缝）：为空函数 ⇒ 生产路径弹 QFileDialog。 */
     std::function<QStringList()> mSelectFiles;
     std::function<QString()> mSelectDirectory;
     /* 换根/重扫的链式第二步（§8.10）：非空 = 等列表空帧后要提交的根。 */
     QString mPendingLibraryScan;
-    /* 常驻 subtitle 覆盖（§5.2 注记 2）：剔除汇总档与 §8.11 两条 URL 预检拒绝共用，
-       保留到下一次非空提交/拖入等显式用户命令或新错误。 */
-    QString mFilesIgnoredText;
-    bool mFilesIgnoredActive = false;
     /* 曲库根是否由用户确认过（§6.1）：只有为真时 closeEvent 才兜底写键。 */
     bool mMusicRootFromUser = false;
 
@@ -219,9 +215,11 @@ protected:
     void restartLibraryScan(const QString &root);
     /* 曲库根三级解析（§8.10）：注入 > `library/music_root` > 默认探测。 */
     QString resolveMusicRoot(const QString &injected) const;
-    void clearFilesIgnoredNotice();
     /* 常驻 subtitle 覆盖（剔除汇总档与 URL 预检拒绝共用一套，§5.2 注记 2 / §8.11）。 */
+    void clearPinnedNotice();
     void showPinnedNotice(const QString &text);
+    /* 把模型的此刻文案写进 label——仅当与现有文本不同才 setText。 */
+    void syncSubtitleLabel();
 
     /* Initialize media player. */
     void mediaPlayerInit(PlayerCommandPort *injectedPort);

@@ -30,6 +30,8 @@ set(APP_CORE_SOURCES
     playlistview.h
     popuppanel.cpp
     popuppanel.h
+    subtitlestate.cpp
+    subtitlestate.h
     res.qrc
     # 运行期形态（便携 / 安装）判定：main.cpp 与 MainWindow 共用同一份判定，
     # UI 测试宿主也链这份实现（doc/distribution-spec.md §4.1）。
