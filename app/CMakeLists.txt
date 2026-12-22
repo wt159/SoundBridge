@@ -26,6 +26,8 @@ set(APP_CORE_SOURCES
     playercontroller.cpp
     playercontroller.h
     playerport.h
+    playlistview.cpp
+    playlistview.h
     popuppanel.cpp
     popuppanel.h
     res.qrc
