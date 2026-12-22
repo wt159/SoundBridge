@@ -1,15 +1,39 @@
 #include "AudioDecodeProcess.h"
-#include "FLACDecode.h"
+#include "CodecAdapter.h"
+#include "ExtractorHelper.hpp"
 #include "LogWrapper.h"
-#include "VorbisDecode.h"
+#include <cstring>
+#include <memory>
 
 #define LOG_TAG "AudioDecodeProcess"
 
 using namespace sdk_utils;
 
+namespace {
+
+// 包记账观察者：量测仪器只关心「总共从包工厂拉了多少包」，
+// 分配字节记账属于播放链的峰值观测，这里不记。
+class PacketCountObserver : public DecodeSupplyObserver {
+public:
+    PacketCountObserver()
+        : m_pulled(0)
+    {
+    }
+
+    void onPacketAcquired(size_t bytes) override { (void)bytes; }
+    void onPacketReleased(size_t bytes) override { (void)bytes; }
+    void onPacketPulled(size_t totalPulled) override { m_pulled = totalPulled; }
+
+    size_t pulled() const { return m_pulled; }
+
+private:
+    size_t m_pulled;
+};
+
+} // namespace
+
 AudioDecodeProcess::AudioDecodeProcess(ExtractorHelper *extractor)
     : m_extractor(extractor)
-    , m_decode(nullptr)
     , m_decSize(0)
     , m_payloadPacketCount(0)
 {
@@ -25,20 +49,37 @@ AudioDecodeProcess::AudioDecodeProcess(ExtractorHelper *extractor)
 
 AudioDecodeProcess::~AudioDecodeProcess() { }
 
-void AudioDecodeProcess::onAudioDecodeCallback(AudioDecodeSpec &out)
+void AudioDecodeProcess::appendPlanarChunk(const SourcePcmChunk &chunk)
 {
-    size_t size = out.spec.samples * out.spec.numChannel * out.spec.bytesPerSample;
+    const AudioSpec &spec = chunk.spec;
+    const size_t samples = static_cast<size_t>(spec.samples);
+    const int channels = spec.numChannel;
+    const size_t bytesPerSample = static_cast<size_t>(spec.bytesPerSample);
+    const size_t size = samples * static_cast<size_t>(channels) * bytesPerSample;
     AudioBuffer::AudioBufferPtr buf = std::make_shared<AudioBuffer>(size);
-    off64_t offset                  = 0;
-    for (size_t i = 0; i < out.spec.samples; i++) {
-        for (int ch = 0; ch < out.spec.numChannel; ch++) {
-            buf->setData(offset, out.spec.bytesPerSample,
-                         (char *)out.lineData[ch] + out.spec.bytesPerSample * i);
-            offset += out.spec.bytesPerSample;
+    off64_t offset = 0;
+    for (size_t i = 0; i < samples; ++i) {
+        for (int ch = 0; ch < channels; ++ch) {
+            if (chunk.lineData != nullptr && chunk.lineData[ch] != nullptr
+                && bytesPerSample > 0) {
+                std::memcpy(buf->data() + offset, chunk.lineData[ch] + bytesPerSample * i,
+                            bytesPerSample);
+            }
+            offset += static_cast<off64_t>(bytesPerSample);
         }
     }
-    m_spec     = out.spec;
-    m_decSize += offset;
+    m_spec = spec;
+    m_decSize += static_cast<size_t>(offset);
+    m_decBufVec.push_back(buf);
+}
+
+void AudioDecodeProcess::appendInterleavedChunk(const SourcePcmChunk &chunk)
+{
+    AudioBuffer::AudioBufferPtr buf = std::make_shared<AudioBuffer>(chunk.size);
+    if (chunk.size > 0 && chunk.data != nullptr) {
+        std::memcpy(buf->data(), chunk.data, chunk.size);
+    }
+    m_decSize += chunk.size;
     m_decBufVec.push_back(buf);
 }
 
@@ -75,142 +116,69 @@ void AudioDecodeProcess::finalizeDecodeBuffer()
 
 status_t AudioDecodeProcess::init()
 {
-    if (m_codecID == AUDIO_CODEC_ID_NONE) {
-        // 原始 PCM 不需要解码。包工厂有包就逐包拼出整段（#61：wav / aiff 的 init
-        // 不再持有整首 payload，整块视图也就没有来源），没有包才退回测试专用的整块视图。
-        // 仪器拼整段是它的职责；生产链不这么做（规格第 3 节 / ADR 0003）。
-        if (m_extractor->packetCount() != 0) {
-            PacketCursor cursor(m_extractor);
-            AudioBuffer::AudioBufferPtr packet;
-            while (cursor.nextPacket(packet)) {
-                m_decBufVec.push_back(packet);
-                ++m_payloadPacketCount;
-            }
-            if (m_decBufVec.empty()) {
-                LOGE("packet supply yielded no payload");
-                return INVALID_OPERATION;
-            }
-            mergeDecodeBuffer(m_decBuf, m_decBufVec);
-            m_decBufVec.clear();
-            m_decSize = m_decBuf->size();
-            return NO_ERROR;
-        }
-
-        AudioBuffer::AudioBufferPtr extPtr = m_extractor->getMetaData();
-        if (extPtr == nullptr) {
-            LOGE("getMetaData failed");
-            return INVALID_OPERATION;
-        }
-        LOG_INFO(LOG_TAG, "extractor buffer size(): %ld", extPtr->size());
-        LOG_ERROR(LOG_TAG, "m_codecID is AUDIO_CODEC_ID_NONE, not need decode");
-        m_decBuf  = extPtr;
-        m_decSize = m_decBuf->size();
-    } else if (m_codecID == AUDIO_CODEC_ID_FLAC) {
-        FLACDecode flacDecode(this);
-        DataSourceBase *dataSource = m_extractor->getDataSource();
-        if (dataSource != nullptr) {
-            // 与流式路径一致：从文件起点喂，libFLAC 需要 STREAMINFO 才能做整段 MD5 校验。
-            if (!flacDecode.initFromDataSource(dataSource, 0, m_extractor->getDataSize())) {
-                LOG_ERROR(LOG_TAG, "initFromDataSource failed");
-                return INVALID_OPERATION;
-            }
-            while (true) {
-                int ret = flacDecode.processOne();
-                if (ret == 0) {
-                    break;
-                }
-                if (ret < 0) {
-                    LOG_ERROR(LOG_TAG, "decode failed");
-                    return INVALID_OPERATION;
-                }
-            }
-        } else {
-            AudioBuffer::AudioBufferPtr extPtr = m_extractor->getMetaData();
-            if (extPtr == nullptr) {
-                LOGE("getMetaData failed");
-                return INVALID_OPERATION;
-            }
-            LOG_INFO(LOG_TAG, "extractor buffer size(): %ld", extPtr->size());
-            int ret = flacDecode.decode(extPtr);
-            if (ret < 0) {
-                LOG_ERROR(LOG_TAG, "decode failed");
-                return INVALID_OPERATION;
-            }
-        }
-        finalizeDecodeBuffer();
-    } else if (m_codecID == AUDIO_CODEC_ID_VORBIS) {
-        VorbisDecode vorbisDecode(this);
-        DataSourceBase *dataSource = m_extractor->getDataSource();
-        if (dataSource != nullptr) {
-            if (!vorbisDecode.initVFFromSource(dataSource, m_extractor->getDataSize())) {
-                LOG_ERROR(LOG_TAG, "initVFFromSource failed");
-                return INVALID_OPERATION;
-            }
-            while (true) {
-                int ret = vorbisDecode.decodeOne();
-                if (ret == 0) {
-                    break;
-                }
-                if (ret < 0) {
-                    LOG_ERROR(LOG_TAG, "decode failed");
-                    return INVALID_OPERATION;
-                }
-            }
-        } else {
-            AudioBuffer::AudioBufferPtr extPtr = m_extractor->getMetaData();
-            if (extPtr == nullptr) {
-                LOGE("getMetaData failed");
-                return INVALID_OPERATION;
-            }
-            LOG_INFO(LOG_TAG, "extractor buffer size(): %ld", extPtr->size());
-            int ret = vorbisDecode.decode(extPtr);
-            if (ret < 0) {
-                LOG_ERROR(LOG_TAG, "decode failed");
-                return INVALID_OPERATION;
-            }
-        }
-        finalizeDecodeBuffer();
-    } else {
-        AudioCodecConfig config;
-        config.sampleRate    = m_spec.sampleRate;
-        config.channels      = m_spec.numChannel;
-        config.bitsPerSample = m_spec.bitsPerSample;
-        config.bitRate       = m_extractor->getBitRate();
-        config.blockAlign    = m_extractor->getBlockAlign();
-        config.extraData     = m_extractor->getCodecExtraData();
-        m_decode             = std::make_shared<AudioDecode>(m_codecID, this, config);
-        if (m_decode == nullptr || m_decode->initCheck() != OK) {
-            LOG_ERROR(LOG_TAG, "new AudioDecode failed or initCheck failed, %p", m_decode.get());
-            return INVALID_OPERATION;
-        }
-        std::vector<AudioBuffer::AudioBufferPtr> packetizedMetaData;
-        // contract（#66）：仪器与生产链同构，只走包工厂逐包拼出整段负载。
-        // 包边界在播放期按 offset 现场重算的格式不持有常驻 payload（ADR 0003，
-        // #60 flac 起、#63 mkv），「量测走播放路径」要求仪器也不建表、不拼旧整块。
-        PacketCursor cursor(m_extractor);
-        AudioBuffer::AudioBufferPtr packet;
-        while (cursor.nextPacket(packet)) {
-            packetizedMetaData.push_back(packet);
-        }
-        m_payloadPacketCount = packetizedMetaData.size();
-        int ret              = 0;
-        if (!packetizedMetaData.empty()) {
-            ret = m_decode->decodePackets(packetizedMetaData);
-        } else {
-            AudioBuffer::AudioBufferPtr extPtr = m_extractor->getMetaData();
-            if (extPtr == nullptr) {
-                LOGE("getMetaData failed");
-                return INVALID_OPERATION;
-            }
-            LOG_INFO(LOG_TAG, "extractor buffer size(): %ld", extPtr->size());
-            ret = m_decode->decode(extPtr->data(), extPtr->size());
-        }
-        if (ret < 0) {
-            LOG_ERROR(LOG_TAG, "decode failed");
-            return INVALID_OPERATION;
-        }
-
-        finalizeDecodeBuffer();
+    // 与播放任务泵同一条解码接缝（GLOSSARY「码流适配器」）：按 codec 与供给形态选适配器，
+    // 逐块拉取源格式 PCM 块直到 EOS；FFmpeg 适配器在 EOS 处需要补一次 flush() 取完延迟帧。
+    const AudioSpec sourceSpec = m_spec;
+    PacketCountObserver observer;
+    std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+        m_codecID, m_extractor, &observer, sourceSpec, nullptr);
+    if (!adapter) {
+        LOG_ERROR(LOG_TAG, "no codec adapter for codec %#x", m_codecID);
+        return INVALID_OPERATION;
     }
+    if (!adapter->open()) {
+        LOG_ERROR(LOG_TAG, "%s", adapter->initErrorDetail());
+        return INVALID_OPERATION;
+    }
+
+    bool flushIssued = false;
+    for (;;) {
+        SourcePcmChunk chunk;
+        const CodecAdapter::Status status = adapter->nextChunk(chunk);
+        if (status == CodecAdapter::Status::Chunk) {
+            if (chunk.layout == SourcePcmChunk::Layout::Planar) {
+                appendPlanarChunk(chunk);
+            } else {
+                appendInterleavedChunk(chunk);
+            }
+            adapter->releaseChunk();
+            continue;
+        }
+        if (status == CodecAdapter::Status::Continue
+            || status == CodecAdapter::Status::HoleSkipped) {
+            adapter->releaseChunk();
+            continue;
+        }
+        if (status == CodecAdapter::Status::Error) {
+            adapter->releaseChunk();
+            LOG_ERROR(LOG_TAG, "%s", adapter->decodeErrorDetail());
+            return INVALID_OPERATION;
+        }
+        // EndOfStream：需要冲刷的适配器（FFmpeg）先刷一次，把编解码器延迟帧取完。
+        if (adapter->needsFlush() && !flushIssued) {
+            flushIssued = true;
+            if (!adapter->flush()) {
+                LOG_ERROR(LOG_TAG, "decode flush failed");
+                return INVALID_OPERATION;
+            }
+            continue;
+        }
+        break;
+    }
+    m_payloadPacketCount = observer.pulled();
+
+    if (m_codecID == AUDIO_CODEC_ID_NONE) {
+        // 原始 PCM：包负载就是 interleaved PCM，spec 沿用提取器声明（不按字节重算时长）。
+        if (m_decBufVec.empty()) {
+            LOGE("packet supply yielded no payload");
+            return INVALID_OPERATION;
+        }
+        mergeDecodeBuffer(m_decBuf, m_decBufVec);
+        m_decBufVec.clear();
+        m_decSize = m_decBuf->size();
+        return NO_ERROR;
+    }
+
+    finalizeDecodeBuffer();
     return NO_ERROR;
 }

@@ -210,9 +210,10 @@ static std::vector<AudioBuffer::AudioBufferPtr> copyPacketizedMeta(const Extract
     return extractor.getPacketizedMetaData();
 }
 
-// 与 AudioDecodeProcess::init() 同构：从包工厂逐包取齐，拼成一段连续负载。
-// getMetaData() 的整块视图退出生产链后（#66 contract / ADR 0003），一致性用例用它
-// 拿到与全量解码等价的整段 payload，再按原语义一次性 decode.decode(data, size)。
+// 测试侧从包工厂逐包取齐，拼成一段连续负载：给一次性 decode.decode(data, size) 提供输入，
+// 用来与量测仪器（AudioDecodeProcess，经码流适配器逐块拉取）做一致性对比。
+// getMetaData() 的整块视图退出生产链后（#66 contract / ADR 0003），一致性用例靠它
+// 拿到与全量解码等价的整段 payload。
 static AudioBuffer::AudioBufferPtr concatenatePacketPayload(ExtractorHelper *extractor)
 {
     std::vector<AudioBuffer::AudioBufferPtr> packets;
