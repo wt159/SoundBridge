@@ -334,6 +334,34 @@ std::string trackLyrics(int index) const;   // 列表第 index 条的内嵌文�
 
 > **注（2026-12-21，同 §4.4 重构注）**：`m_trackNames` / `m_durations` / `m_directories` / `m_lyrics` 四张镜像表已收拢为单一 `MusicIndex` 快照，`m_lyrics` 不再单独存在；歌词仍与其它字段同批发布、只读快照，签名、边界与 §4.6 契约不变。
 
+### 4.7 整条曲目记录读取（2026-12-22，读取面收拢）
+
+本节新增**两条查询**（`sdk/include/soundbridge/player.h`），与 §4.3 / §4.4 / §4.6 同属只读快照读取面，不新增命令、不改回调载荷：
+
+```cpp
+struct TrackRecord {
+    int index;
+    std::string name;
+    std::string id;
+    uint64_t durationMs;
+    std::string directory;
+    std::string lyrics;
+};
+TrackRecord Player::trackRecord(int index) const;
+std::vector<TrackRecord> Player::trackRecords() const;
+```
+
+| 维度 | 裁定 |
+|---|---|
+| 签名与 ABI | 两条均为**非虚** `const` 成员，与 `trackDuration` / `trackDirectory` / `trackLyrics` 同型；`SOUNDBRIDGE_ABI_VERSION` **保持 2**（`Player` 无虚成员、析构非虚、仅 `std::unique_ptr<Impl>` 一个数据成员）；`TrackInfo` / `PlayerCallbacks` **一字未动**，`PlayerCommandPort`（22）与 `AppUiPorts`（四字段）不动。**不新建 ADR**（沿用 §4.3 / §4.4 / §4.6 与 ADR 0018 先例：纯增量只读读取面，无新取舍面） |
+| 来源 | 只读 `onPlaylistChanged` 发布点建的同一份 `MusicIndex` 快照（见 `GLOSSARY.md`「曲目列表快照」「曲目记录」）；**禁止**按 index 活读 `m_musicListProperties` |
+| 字段口径 | `index` / `name` / `id` 同 `TrackInfo`；`durationMs` 同 §4.3；`directory` 同 §4.4（URL / 无路径为空串）；`lyrics` 同 §4.6（原文，越界 / 未知 / 无标签 / 被拒为空串） |
+| 越界与空表 | `trackRecord(index)` 越界返回默认记录（`index == -1`、空串、`durationMs == 0`）；`trackRecords()` 返回按列表顺序（index 升序）的全部记录，尚未发布或列表为空返回空表 |
+| 既有单字段查询 | `trackDuration` / `trackDirectory` / `trackLyrics` / `currentTrackName` 保留原签名与原边界，仍是同一快照上的薄委托，不从公开面移除 |
+| 回调内可调用 | 同 §4.3：纯读取、不入队、不碰 `WorkQueue`，可从任意回调（含 `onPlaylistChanged`）内调用 |
+| 旧下标失效 | 列表变化后旧下标立即指向新位置；调用方以 `onPlaylistChanged` 为准重取 |
+| 调用方消费 | `PlayerController::onPlaylistChanged` 改为一次 `trackRecords()` 遍历构建视图（名称 / 身份键 / 时长 / 目录 / 当前曲内嵌歌词），不再逐首回查单字段，也不依赖 `onTrackChanged` 先于 `onPlaylistChanged` 的时序 |
+
 ## 5. 查询与事件的真相源（对应「单一真相源：查询与事件的一致性」）
 
 - **唯一权威**是内部 `MusicPlayerState`（状态）与消费端累计值 `segmentBaseBytes + m_readPos`（位置），标称时长由提取器 init 期给出。对外 `state()` / `duration()` / `position()` 是它们的实时投影；`onStateChanged` 等事件是**变更通知**，允许滞后于查询但不得丢失（停机期除外）。

@@ -37,17 +37,18 @@ struct PlayerViewState {
     qulonglong durationMs = 0;
     qulonglong positionMs = 0;
     QStringList playlist;
-    /* 当前曲的内嵌歌词原文（#655 / #658）：来自 `Player::trackLyrics(currentIndex)`
-       在发布点（`onTrackChanged` / `onPlaylistChanged`）取值的快照，合法 UTF-8；
-       空串 = 无内嵌歌词 / 空白 / 被拒。只放当前曲一个字段，不含全列表歌词数组；
-       位置帧不重取（`UI-S12` 同口径）。优先级（`.lrc` 优先、内嵌兜底）在
+    /* 当前曲的内嵌歌词原文（#655 / #658）：来自发布点快照（列表帧随
+       `Player::trackRecords()` 同表取，换曲帧取 `Player::trackLyrics(index)`），
+       合法 UTF-8；空串 = 无内嵌歌词 / 空白 / 被拒。只放当前曲一个字段，不含全列表
+       歌词数组；位置帧不重取（`UI-S12` 同口径）。优先级（`.lrc` 优先、内嵌兜底）在
        `MainWindow::updateLyrics` 决定，本状态不携带来源标记。 */
     QString embeddedLyrics;
-    /* 与 playlist 同序的行内时长（毫秒），来自 SDK 的发布点快照（§3.1 注记 / 契约 §4.3）。
-       只在 onPlaylistChanged 一次性填充；位置帧不写不读（`UI-S12`）。缺项按 0 = 未知。 */
+    /* 与 playlist 同序的行内时长（毫秒），来自 SDK 的发布点快照（§3.1 注记 / 契约 §4.3
+       / §4.7）。只在 onPlaylistChanged 一次性填充；位置帧不写不读（`UI-S12`）。
+       缺项按 0 = 未知。 */
     QVector<qulonglong> playlistDurationsMs;
     /* 与 playlist 同序的目录（SDK 归一化的绝对目录，含末尾 '/'），来自
-       Player::trackDirectory()（§3.1 注记 / 契约 §4.4）。同样只在 onPlaylistChanged
+       Player::trackRecords()（§3.1 注记 / 契约 §4.4 / §4.7）。同样只在 onPlaylistChanged
        填充；URL 来源与越界为空串。相对化（剥曲库根）在呈现层做。 */
     QStringList playlistDirectories;
     // 与 playlist 同序的派生身份键（ADR 0014），来自 TrackInfo::id，可为空串。

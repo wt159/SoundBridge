@@ -279,30 +279,33 @@ void PlayerController::onPositionChanged(uint64_t positionMs)
 
 void PlayerController::onPlaylistChanged(const std::list<soundbridge::TrackInfo> &tracks)
 {
-    QStringList names;
-    QStringList ids;
-    QStringList directories;
-    QVector<qulonglong> durations;
-    names.reserve(static_cast<int>(tracks.size()));
-    ids.reserve(static_cast<int>(tracks.size()));
-    directories.reserve(static_cast<int>(tracks.size()));
-    durations.reserve(static_cast<int>(tracks.size()));
-    for (const auto &track : tracks) {
-        names.push_back(QString::fromUtf8(track.name.c_str()));
-        ids.push_back(QString::fromUtf8(track.id.c_str()));
-        /* 发布点快照（契约 §4.3）：只在此处取值，位置帧不重取（`UI-S12`）。 */
-        durations.push_back(static_cast<qulonglong>(m_player->trackDuration(track.index)));
-        /* 目录快照同批（契约 §4.4）：URL 来源与越界为空串，相对化归呈现层。 */
-        directories.push_back(QString::fromUtf8(m_player->trackDirectory(track.index).c_str()));
+    Q_UNUSED(tracks);
+    /* 列表帧从发布点快照一次取齐整表（契约 §4.7）：名称 / 身份键 / 时长 / 目录 /
+       内嵌歌词同批出自同一份快照，不再逐首回查 trackDuration / trackDirectory，
+       也不在列表尾单独回查当前曲歌词。 */
+    const std::vector<soundbridge::TrackRecord> records = m_player->trackRecords();
+    const int count                                     = static_cast<int>(records.size());
+    m_viewState.playlist.clear();
+    m_viewState.trackIds.clear();
+    m_viewState.playlistDurationsMs.clear();
+    m_viewState.playlistDirectories.clear();
+    m_viewState.playlist.reserve(count);
+    m_viewState.trackIds.reserve(count);
+    m_viewState.playlistDurationsMs.reserve(count);
+    m_viewState.playlistDirectories.reserve(count);
+    QString embeddedLyrics;
+    for (const auto &record : records) {
+        m_viewState.playlist.push_back(QString::fromUtf8(record.name.c_str()));
+        m_viewState.trackIds.push_back(QString::fromUtf8(record.id.c_str()));
+        m_viewState.playlistDurationsMs.push_back(static_cast<qulonglong>(record.durationMs));
+        m_viewState.playlistDirectories.push_back(QString::fromUtf8(record.directory.c_str()));
+        if (record.index == m_currentTrackIndex) {
+            embeddedLyrics = QString::fromUtf8(record.lyrics.c_str());
+        }
     }
-    m_viewState.playlist            = names;
-    m_viewState.trackIds            = ids;
-    m_viewState.playlistDurationsMs = durations;
-    m_viewState.playlistDirectories = directories;
-    // 列表帧到达时按当前曲下标重取内嵌歌词（契约 §4.6）：首曲的 onTrackChanged 先于
-    // onPlaylistChanged 时前者取不到快照，这里与标题同帧补齐。
-    m_viewState.embeddedLyrics
-        = QString::fromUtf8(m_player->trackLyrics(m_currentTrackIndex).c_str());
+    /* 当前曲的内嵌歌词与列表同表取用：即使首曲的 onTrackChanged 先于列表帧到达，
+       这里也按已记录的当前下标从同一批记录补齐，不再依赖另一条查询通道。 */
+    m_viewState.embeddedLyrics = embeddedLyrics;
     publishViewState();
 }
 

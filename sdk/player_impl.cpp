@@ -143,7 +143,39 @@ public:
         return (item != nullptr) ? item->lyrics : std::string();
     }
 
+    /* 契约 §4.7：整条记录一次取齐；越界返回默认记录。只读同一份发布点快照。 */
+    TrackRecord trackRecord(int index) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const sdk::MusicIndex *item = findTrackLocked(index);
+        return (item != nullptr) ? toRecord(*item) : TrackRecord();
+    }
+
+    /* 契约 §4.7：整表一次读取；按快照已有的列表顺序（index 升序）返回。 */
+    std::vector<TrackRecord> trackRecords() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::vector<TrackRecord> records;
+        records.reserve(m_tracks.size());
+        for (const auto &item : m_tracks) {
+            records.push_back(toRecord(item));
+        }
+        return records;
+    }
+
 private:
+    static TrackRecord toRecord(const sdk::MusicIndex &item)
+    {
+        TrackRecord record;
+        record.index      = item.index;
+        record.name       = item.name;
+        record.id         = item.id;
+        record.durationMs = item.durationMs;
+        record.directory  = item.directory;
+        record.lyrics     = item.lyrics;
+        return record;
+    }
+
     /* 快照按 index 升序且与列表位置同序（MusicPlayList 入列 / 删除压缩 / 重排都按位置
        重编号）；返回的表项指针只在持 m_mutex 时有效。 */
     const sdk::MusicIndex *findTrackLocked(int index) const
@@ -230,6 +262,10 @@ public:
     std::string trackDirectory(int index) const { return m_adapter.trackDirectory(index); }
 
     std::string trackLyrics(int index) const { return m_adapter.trackLyrics(index); }
+
+    TrackRecord trackRecord(int index) const { return m_adapter.trackRecord(index); }
+
+    std::vector<TrackRecord> trackRecords() const { return m_adapter.trackRecords(); }
 
     std::string currentTrackName() const { return m_adapter.currentTrackName(); }
 
@@ -394,6 +430,16 @@ std::string Player::trackDirectory(int index) const
 std::string Player::trackLyrics(int index) const
 {
     return m_impl->trackLyrics(index);
+}
+
+TrackRecord Player::trackRecord(int index) const
+{
+    return m_impl->trackRecord(index);
+}
+
+std::vector<TrackRecord> Player::trackRecords() const
+{
+    return m_impl->trackRecords();
 }
 
 std::string Player::currentTrackName() const
