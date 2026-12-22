@@ -4,6 +4,7 @@
 #include "LogWrapper.h"
 #include <cstring>
 #include <memory>
+#include <string>
 
 #define LOG_TAG "AudioDecodeProcess"
 
@@ -28,6 +29,49 @@ public:
 
 private:
     size_t m_pulled;
+};
+
+// 量测仪器的适配器协议宿主：没有 LIVE 重连 / 取消 / 背压语义，
+// 只承接 EOS 协议里的冲刷失败出口。
+class ProcessHost : public CodecAdapterHost {
+public:
+    ProcessHost()
+        : m_failed(false)
+        , m_error()
+    {
+    }
+
+    bool failed() const { return m_failed; }
+    const std::string &error() const { return m_error; }
+
+    bool livePassthrough() const override { return false; }
+    uint64_t durationMs() const override { return 0; }
+    void enterSeeking() override { }
+    void beginOutputSeek(uint64_t targetMs, bool replay) override
+    {
+        (void)targetMs;
+        (void)replay;
+    }
+    void clearAbort() override { }
+    void markDecoding() override { }
+    EofDiagnosis diagnoseEof(CodecAdapter &adapter) override
+    {
+        (void)adapter;
+        return EofDiagnosis::NotHandled;
+    }
+    bool stopRequested() const override { return false; }
+    bool abortRequested() const override { return false; }
+    bool seekPending() const override { return false; }
+    void finishAtEndOfStream(bool md5Mismatch) override { (void)md5Mismatch; }
+    void reportError(const char *detail) override
+    {
+        m_failed = true;
+        m_error  = (detail != nullptr) ? detail : "";
+    }
+
+private:
+    bool m_failed;
+    std::string m_error;
 };
 
 } // namespace
@@ -131,7 +175,7 @@ status_t AudioDecodeProcess::init()
         return INVALID_OPERATION;
     }
 
-    bool flushIssued = false;
+    ProcessHost host;
     for (;;) {
         SourcePcmChunk chunk;
         const CodecAdapter::Status status = adapter->nextChunk(chunk);
@@ -154,14 +198,13 @@ status_t AudioDecodeProcess::init()
             LOG_ERROR(LOG_TAG, "%s", adapter->decodeErrorDetail());
             return INVALID_OPERATION;
         }
-        // EndOfStream：需要冲刷的适配器（FFmpeg）先刷一次，把编解码器延迟帧取完。
-        if (adapter->needsFlush() && !flushIssued) {
-            flushIssued = true;
-            if (!adapter->flush()) {
-                LOG_ERROR(LOG_TAG, "decode flush failed");
-                return INVALID_OPERATION;
-            }
+        // EndOfStream：适配器协议决定是否先冲刷并回到主循环（FFmpeg 补一次 flush）。
+        if (adapter->endOfStream(host) == CodecAdapter::LoopAction::Continue) {
             continue;
+        }
+        if (host.failed()) {
+            LOG_ERROR(LOG_TAG, "%s", host.error().c_str());
+            return INVALID_OPERATION;
         }
         break;
     }
