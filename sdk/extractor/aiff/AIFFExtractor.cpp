@@ -1,5 +1,6 @@
 #include "AIFFExtractor.h"
 #include "ErrorUtils.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <algorithm>
@@ -11,14 +12,7 @@ using namespace sdk_utils;
 using namespace AIFF;
 bool AIFFExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[12] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    if (memcmp(buf, "FORM", 4) != 0) {
-        return false;
-    }
-    return (memcmp(buf + 8, "AIFF", 4) == 0) || (memcmp(buf + 8, "AIFC", 4) == 0);
+    return format_magic::matchesMagic(source, ".aiff");
 }
 
 AIFFExtractor::AIFFExtractor(DataSourceBase *source)

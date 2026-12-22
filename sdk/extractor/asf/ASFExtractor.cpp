@@ -1,5 +1,6 @@
 #include "ASFExtractor.h"
 #include "ErrorUtils.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <climits>
@@ -17,18 +18,7 @@ using namespace sdk_utils;
 using namespace ASF;
 bool ASFExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[16] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    const uint8_t asfGuid[16] = { 0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11,
-                                  0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C };
-    for (int i = 0; i < 16; ++i) {
-        if (buf[i] != asfGuid[i]) {
-            return false;
-        }
-    }
-    return true;
+    return format_magic::matchesMagic(source, ".asf");
 }
 
 constexpr GUID guidHeader = {

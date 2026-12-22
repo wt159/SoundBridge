@@ -1,5 +1,6 @@
 #include "OGGExtractor.h"
 #include "ByteUtils.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include "type_name.hpp"
@@ -271,11 +272,7 @@ PacketScanResult collectSecondPacket(DataSourceBase *source, off64_t fileSize,
 
 bool OGGExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[4] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    return memcmp(buf, "OggS", 4) == 0;
+    return format_magic::matchesMagic(source, ".ogg");
 }
 
 OGGExtractor::OGGExtractor(DataSourceBase *source)

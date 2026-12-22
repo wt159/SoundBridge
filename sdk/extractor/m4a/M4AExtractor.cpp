@@ -1,5 +1,6 @@
 #include "M4AExtractor.h"
 #include "ErrorUtils.h"
+#include "FormatMagic.h"
 #include "LyricsTag.hpp"
 #include "LogWrapper.h"
 #include <cstring>
@@ -10,11 +11,7 @@ using namespace sdk_utils;
 
 bool M4AExtractor::sniff(DataSourceBase *source)
 {
-    uint8_t buf[12] = { 0 };
-    if (!readHeader(source, buf, sizeof(buf))) {
-        return false;
-    }
-    return memcmp(buf + 4, "ftyp", 4) == 0;
+    return format_magic::matchesMagic(source, ".m4a");
 }
 
 M4AExtractor::M4AExtractor(DataSourceBase *source)
