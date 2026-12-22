@@ -10,6 +10,7 @@
 #include "WorkQueue.hpp"
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <list>
 #include <mutex>
 #include <sstream>
@@ -18,6 +19,68 @@
 namespace sdk {
 
 #define LOG_TAG "MusicPlayer"
+
+namespace {
+
+// 当前播放会话：唯一持有当前曲目（加锁）并回答「当前曲目 / 属于它的任务 / uid 是否当前」。
+// 取代散落在 Impl 里的环境锁拷贝与各处手写的 task->trackUid == cur->uid 判据。
+class CurrentPlayback {
+public:
+    CurrentPlayback()
+        : m_mutex()
+        , m_track()
+    {
+    }
+
+    // 取当前曲目快照；无当前曲目返回空指针。
+    MusicPropertiesPtr track() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_track;
+    }
+
+    // 发布点写入当前曲目（空指针等价清空）。
+    void publish(const MusicPropertiesPtr &track)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_track = track;
+    }
+
+    void clear() { publish(MusicPropertiesPtr()); }
+
+    // 当前曲目 uid；无当前曲目返回 0（uid 从 1 起分配）。
+    uint64_t currentUid() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_track != nullptr ? m_track->uid : 0;
+    }
+
+    // 任务是否属于当前曲目：只比 uid（index 会被压缩重排就地改掉）。
+    bool ownsTask(const PlaybackTaskPtr &task) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_track != nullptr && task != nullptr && task->trackUid == m_track->uid;
+    }
+
+    // 取属于当前曲目的任务；不属于或为空时返回空。
+    PlaybackTaskPtr ownedTask(const PlaybackTaskPtr &task) const
+    {
+        return ownsTask(task) ? task : PlaybackTaskPtr();
+    }
+
+    // uid 是否仍是当前曲目。
+    bool isCurrentTrack(uint64_t uid) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_track != nullptr && m_track->uid == uid;
+    }
+
+private:
+    mutable std::mutex m_mutex;
+    MusicPropertiesPtr m_track;
+};
+
+} // namespace
 
 class MusicPlayer::Impl : public MusicPlayListCallback {
 public:
@@ -73,7 +136,7 @@ protected:
     void _moveTrack(int from, int to);
     void _setPlaylistOrder(const std::vector<int> &order);
     // 列表变空（或无落点可补）后的终态：停消费线程、丢任务、关设备、清当前曲目、
-    // 落 Stopped。不能复用 _stop()——后者要求 m_curMusicProperties 非空。
+    // 落 Stopped。不能复用 _stop()——后者要求当前曲目非空。
     void _stopAfterPlaylistEmptied();
 
 protected:
@@ -125,9 +188,12 @@ private:
     // guardUid 由入口在错误发生时确定：解码取触发错误的是哪首（cur->uid），
     // 列表取当时当前曲目（0 = 无当前曲目）；异步推进前用它校验曲目未被换掉。
     void recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip, uint64_t guardUid);
-    void handleDecodeError(const MusicPropertiesPtr &cur);
-    // 当前曲目是否仍是 uid 指定的那一条。给「延迟前进」的排队 lambda 做前提校验用（#264 §4）。
-    bool currentTrackIs(uint64_t uid);
+    void handleDecodeError();
+    // 用户切歌（_next / _previous / _setCurrentIndex）共用的段切换入口：记 trace、
+    // 落门闩、校验当前曲目、调用列表层同步切换，等待期保持门闩到 settlement。
+    void performSegmentSwitch(const char *reason, const std::function<bool()> &switchAction);
+    // 编辑命令（删除 / 重排 / 整序）后当前曲目没换但下标被就地改写 ⇒ 补发一次 TC。
+    void notifyCurrentIndexIfShifted(const MusicPropertiesPtr &cur, int indexBefore);
 
 private:
     std::shared_ptr<IAudioDevice> m_audioDev;
@@ -138,8 +204,7 @@ private:
     AudioSpec m_devSpec;
     MusicPlayerListener *m_listener;
     std::atomic<MusicPlayerState> m_state;
-    MusicPropertiesPtr m_curMusicProperties;
-    std::mutex m_curMusicMutex;
+    CurrentPlayback m_currentPlayback;
     std::string m_traceId;
     std::atomic<uint64_t> m_traceSeq;
     std::atomic<bool> m_autoSkipOnError;
@@ -458,7 +523,7 @@ StreamMetrics MusicPlayer::Impl::metricsForTest() const
     if (m_musicList == nullptr) {
         return StreamMetrics {};
     }
-    PlaybackTaskPtr task = m_musicList->currentTask();
+    PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
     if (task == nullptr || task->decoder == nullptr) {
         return StreamMetrics {};
     }
@@ -500,13 +565,9 @@ void MusicPlayer::Impl::_play()
         // 让在途旧任务失效，且重播同曲（不经过 putMusicPlayListCurBuf）不被上一轮 floor 钳住。
         bumpPositionSession();
     }
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     if (cur == nullptr) {
-        LOG_ERROR(LOG_TAG, "m_curMusicProperties is nullptr");
+        LOG_ERROR(LOG_TAG, "current track is nullptr");
         if (m_listener != nullptr) {
             m_listener->onMusicPlayerError(ErrorCode::PlayerNoCurrent, "no current track", -1, "",
                                            m_traceId);
@@ -540,7 +601,7 @@ void MusicPlayer::Impl::_play()
     if (prefill == sdk_utils::PrefillResult::Aborted && gateTask != nullptr
         && gateTask->decoder != nullptr && gateTask->decoder->state() == StreamDecoderState::ERROR) {
         // 等待期解码线程已进 ERROR：设备不必起，交给既有失败分支（§2.3）。
-        handleDecodeError(cur);
+        handleDecodeError();
         return;
     }
     if (m_audioDev->start() != 0) {
@@ -559,13 +620,9 @@ void MusicPlayer::Impl::_play()
 void MusicPlayer::Impl::_pause()
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     if (cur == nullptr) {
-        LOG_ERROR(LOG_TAG, "m_curMusicProperties is nullptr");
+        LOG_ERROR(LOG_TAG, "current track is nullptr");
         return;
     }
     stopConsumerThread();
@@ -576,13 +633,9 @@ void MusicPlayer::Impl::_pause()
 void MusicPlayer::Impl::_stop()
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     if (cur == nullptr) {
-        LOG_ERROR(LOG_TAG, "m_curMusicProperties is nullptr");
+        LOG_ERROR(LOG_TAG, "current track is nullptr");
         return;
     }
     stopConsumerThread();
@@ -607,11 +660,7 @@ void MusicPlayer::Impl::_releaseAudio()
 void MusicPlayer::Impl::_setPosition(uint64_t pos)
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     PlaybackTaskPtr task = m_musicList->currentTask();
     if (cur == nullptr || task == nullptr || task->decoder == nullptr) {
         // 停止 / 切歌窗口里没有可 seek 的任务：显式丢弃这一次 seek（规格 4.1 seek 行），
@@ -619,7 +668,7 @@ void MusicPlayer::Impl::_setPosition(uint64_t pos)
         LOG_INFO(LOG_TAG, "seek dropped: no playback task");
         return;
     }
-    if (task->trackUid != cur->uid) {
+    if (!m_currentPlayback.ownsTask(task)) {
         LOG_INFO(LOG_TAG, "seek dropped: task belongs to another track");
         return;
     }
@@ -645,18 +694,32 @@ void MusicPlayer::Impl::_setPosition(uint64_t pos)
 void MusicPlayer::Impl::_next()
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
-    beginSegmentSwitch("next");
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
-    if (cur == nullptr) {
-        LOG_ERROR(LOG_TAG, "m_curMusicProperties is nullptr");
+    performSegmentSwitch("next", [this]() { return m_musicList->nextSync(); });
+}
+
+void MusicPlayer::Impl::_previous()
+{
+    LOG_INFO(LOG_TAG, "%s", __func__);
+    performSegmentSwitch("previous", [this]() { return m_musicList->previousSync(); });
+}
+
+void MusicPlayer::Impl::_setCurrentIndex(int index)
+{
+    LOG_INFO(LOG_TAG, "%s", __func__);
+    performSegmentSwitch("setIndex",
+                         [this, index]() { return m_musicList->setCurrentIndexSync(index); });
+}
+
+void MusicPlayer::Impl::performSegmentSwitch(const char *reason,
+                                             const std::function<bool()> &switchAction)
+{
+    beginSegmentSwitch(reason);
+    if (m_currentPlayback.track() == nullptr) {
+        LOG_ERROR(LOG_TAG, "current track is nullptr");
         m_switching.store(false);
         return;
     }
-    const bool accepted = m_musicList->nextSync();
+    const bool accepted = switchAction();
     if (accepted && m_musicList->switchPending()) {
         // ADR 0020 决策 2：等待期门闩保持 true（旧曲继续出声），净空与收尾由
         // onPendingSwitchSettled 在 commit / 失败 / 作废时补齐。
@@ -665,48 +728,13 @@ void MusicPlayer::Impl::_next()
     endSegmentSwitch(accepted);
 }
 
-void MusicPlayer::Impl::_previous()
+void MusicPlayer::Impl::notifyCurrentIndexIfShifted(const MusicPropertiesPtr &cur, int indexBefore)
 {
-    LOG_INFO(LOG_TAG, "%s", __func__);
-    beginSegmentSwitch("previous");
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
+    // 编辑命令就地改写当前曲目的 index：变了才补发一次 TC——TC 是公开面唯一的
+    // 「当前是谁」载体，索引没变则不得发。
+    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
+        m_listener->onMusicPlayerListCurrentIndexChanged(static_cast<int>(cur->index));
     }
-    if (cur == nullptr) {
-        LOG_ERROR(LOG_TAG, "m_curMusicProperties is nullptr");
-        m_switching.store(false);
-        return;
-    }
-    const bool accepted = m_musicList->previousSync();
-    if (accepted && m_musicList->switchPending()) {
-        // 同 _next：等待期门闩保持 true，收尾延后到 settlement。
-        return;
-    }
-    endSegmentSwitch(accepted);
-}
-
-void MusicPlayer::Impl::_setCurrentIndex(int index)
-{
-    LOG_INFO(LOG_TAG, "%s", __func__);
-    beginSegmentSwitch("setIndex");
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
-    if (cur == nullptr) {
-        LOG_ERROR(LOG_TAG, "m_curMusicProperties is nullptr");
-        m_switching.store(false);
-        return;
-    }
-    const bool accepted = m_musicList->setCurrentIndexSync(index);
-    if (accepted && m_musicList->switchPending()) {
-        // 同 _next：等待期门闩保持 true，收尾延后到 settlement。
-        return;
-    }
-    endSegmentSwitch(accepted);
 }
 
 void MusicPlayer::Impl::_addTrack(const std::string &path)
@@ -718,11 +746,7 @@ void MusicPlayer::Impl::_addTrack(const std::string &path)
 
 void MusicPlayer::Impl::_removeTrack(int index)
 {
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     // index 是就地重写的字段（compaction 会改同一个 shared_ptr 指向的对象），
     // 所以「删前」的值必须在调用列表层之前取。
     const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
@@ -732,11 +756,8 @@ void MusicPlayer::Impl::_removeTrack(int index)
         return;
     }
     if (outcome == PlaylistEditOutcome::RemovedOther) {
-        // R2（契约 §4.1）：当前曲目没换，但它上方的条目被删了 ⇒ index 变了，
-        // 必须补发一次 TC——TC 是公开面唯一的「当前是谁」载体。索引没变则不得发。
-        if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
-            m_listener->onMusicPlayerListCurrentIndexChanged(static_cast<int>(cur->index));
-        }
+        // R2（契约 §4.1）：当前曲目没换，但它上方的条目被删了 ⇒ index 变了，补发 TC。
+        notifyCurrentIndexIfShifted(cur, indexBefore);
         return;
     }
     if (outcome == PlaylistEditOutcome::CurrentCleared) {
@@ -775,11 +796,7 @@ void MusicPlayer::Impl::_clearPlaylist()
 
 void MusicPlayer::Impl::_moveTrack(int from, int to)
 {
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     // compaction 就地重写 index：before 值必须在调用列表层之前取（同 _removeTrack）。
     const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
     if (!m_musicList->moveTrackSync(from, to)) {
@@ -787,35 +804,24 @@ void MusicPlayer::Impl::_moveTrack(int from, int to)
     }
     // R1/R2：PL 已由列表层先发；当前下标因此变化（含移动的正是当前曲目）才补 TC。
     // 不调 _play()、不清设备队列 ⇒ 播放不中断、不重开解码、位置不回零（契约 §4.5）。
-    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
-        m_listener->onMusicPlayerListCurrentIndexChanged(static_cast<int>(cur->index));
-    }
+    notifyCurrentIndexIfShifted(cur, indexBefore);
 }
 
 void MusicPlayer::Impl::_setPlaylistOrder(const std::vector<int> &order)
 {
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
+    MusicPropertiesPtr cur = m_currentPlayback.track();
     const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
     if (!m_musicList->setPlaylistOrderSync(order)) {
         return;
     }
-    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
-        m_listener->onMusicPlayerListCurrentIndexChanged(static_cast<int>(cur->index));
-    }
+    notifyCurrentIndexIfShifted(cur, indexBefore);
 }
 
 void MusicPlayer::Impl::_stopAfterPlaylistEmptied()
 {
     stopConsumerThread();
     _releaseAudio();
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        m_curMusicProperties.reset();
-    }
+    m_currentPlayback.clear();
     // 契约 §3.1：状态序列无相邻重复——原本已是 Stopped 时不补发。
     updatePlayState(MusicPlayerState::StoppedState);
 }
@@ -909,15 +915,9 @@ bool MusicPlayer::Impl::shouldFillSilence()
     if (task->decoder->state() == StreamDecoderState::SEEKING) {
         return true;
     }
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
-    // 任务与「当前曲目」对不上：切歌通知还没走完，读 ring 就会把上一首的 PCM 送出去。
     // 任务与「当前曲目」对不上：切歌通知还没走完，读 ring 就会把上一首的 PCM 送出去。
     // 只比 uid：index 会被 compaction 改掉，比它等于在「删了别的曲目」时误判成切歌。
-    if (cur == nullptr || task->trackUid != cur->uid) {
+    if (!m_currentPlayback.ownsTask(task)) {
         return true;
     }
     return false;
@@ -939,12 +939,7 @@ void MusicPlayer::Impl::consumeAudioData()
         // 观测点（规格第 5 节 / 票面 #56）：静音填充次数记在当前曲目的解码器上。
         // 只记账、不改任何分支；解码器只统计静默窗口内的调用，
         // 所以稳态播放期间这个数恒为 0（判据的口径是「稳态窗口静音填充为零」）。
-        MusicPropertiesPtr cur;
-        {
-            std::lock_guard<std::mutex> lock(m_curMusicMutex);
-            cur = m_curMusicProperties;
-        }
-        PlaybackTaskPtr task = m_musicList->currentTask();
+        PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
         if (task != nullptr && task->decoder != nullptr) {
             task->decoder->noteSilenceFill();
             if (silenceWriteRet < 0) {
@@ -956,12 +951,8 @@ void MusicPlayer::Impl::consumeAudioData()
         return;
     }
 
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
-    PlaybackTaskPtr task = m_musicList->currentTask();
+    MusicPropertiesPtr cur = m_currentPlayback.track();
+    PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
     if (cur == nullptr || task == nullptr || task->ring == nullptr || task->decoder == nullptr) {
         return;
     }
@@ -1029,7 +1020,7 @@ void MusicPlayer::Impl::consumeAudioData()
     if (st == StreamDecoderState::ERROR) {
         // 已解出的 PCM 先播完再上报：报出来的位置必须是用户实际听到的位置（基石 B4）
         if (ring->availableRead() == 0) {
-            handleDecodeError(cur);
+            handleDecodeError();
         }
         return;
     }
@@ -1040,7 +1031,7 @@ void MusicPlayer::Impl::consumeAudioData()
             m_workQueue.asyncRunTask([this, guardUid]() {
                 // 前提校验：排队期间当前曲目可能已被删除 / 被补位替换。那时「前进」
                 // 是多余的（补位已经选过落点），照做会让用户删一首歌却连带跳过下一首。
-                if (!isShuttingDown() && currentTrackIs(guardUid)) {
+                if (!isShuttingDown() && m_currentPlayback.isCurrentTrack(guardUid)) {
                     if (!m_musicList->advanceToNextTrack()) {
                         _stop();
                         m_switching.store(false);
@@ -1057,16 +1048,6 @@ void MusicPlayer::Impl::consumeAudioData()
             });
         }
     }
-}
-
-bool MusicPlayer::Impl::currentTrackIs(uint64_t uid)
-{
-    MusicPropertiesPtr cur;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        cur = m_curMusicProperties;
-    }
-    return cur != nullptr && cur->uid == uid;
 }
 
 bool MusicPlayer::Impl::canAutoSkipError(ErrorCode code) const
@@ -1099,7 +1080,7 @@ void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSki
         }
         // 前提校验（#264 §4）：当前曲目已被删除 / 被补位替换时放弃本次前进，
         // 否则补位已经选过落点还会被再跳一次。
-        if (guardUid != 0 && !currentTrackIs(guardUid)) {
+        if (guardUid != 0 && !m_currentPlayback.isCurrentTrack(guardUid)) {
             m_switching.store(false);
             return;
         }
@@ -1123,11 +1104,11 @@ void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSki
     });
 }
 
-void MusicPlayer::Impl::handleDecodeError(const MusicPropertiesPtr &cur)
+void MusicPlayer::Impl::handleDecodeError()
 {
-    PlaybackTaskPtr task = m_musicList->currentTask();
-    if (cur == nullptr || task == nullptr || task->decoder == nullptr
-        || task->trackUid != cur->uid) {
+    MusicPropertiesPtr cur = m_currentPlayback.track();
+    PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
+    if (cur == nullptr || task == nullptr || task->decoder == nullptr) {
         return;
     }
     if (m_decodeErrorHandled.exchange(true)) {
@@ -1187,10 +1168,7 @@ void MusicPlayer::Impl::putMusicPlayListCurBuf(MusicPropertiesPtr property)
                        property->index, property->fileProperties.fileName.data());
     m_skipFailures.store(0);
     m_decodeErrorHandled.store(false);
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        m_curMusicProperties = property;
-    }
+    m_currentPlayback.publish(property);
     m_switching.store(false);
     if (isShuttingDown()) {
         return;
@@ -1330,13 +1308,7 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
         m_listener->onMusicPlayerError(code, detail, index, path, m_traceId);
     }
     const bool canAutoSkip = canAutoSkipError(code);
-    uint64_t guardUid = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_curMusicMutex);
-        if (m_curMusicProperties != nullptr) {
-            guardUid = m_curMusicProperties->uid;
-        }
-    }
+    const uint64_t guardUid = m_currentPlayback.currentUid();
     recoverFromError(ErrorRecoveryKind::Playlist, canAutoSkip, guardUid);
 }
 
