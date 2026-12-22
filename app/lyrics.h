@@ -4,8 +4,8 @@
 //
 // 解析函数对两源共同生效：同目录 `.lrc` 文件优先，内嵌文本歌词（标签经 SDK
 // `Player::trackLyrics` 归一后的纯文本，见 §8.12 与 #659）兜底、不合并；
-// 来源选择只在 `MainWindow::updateLyrics` 内发生。本节只做「定位 / 解析 /
-// 当前行」，全部为纯函数或只读文件系统访问，不碰 SDK 公开面（ABI 保持 2）。
+// 来源选择只在 `LyricsSession`（`lyricssession.{h,cpp}`）内发生。本节只做
+// 「定位 / 解析 / 当前行」，全部为纯函数或只读文件系统访问，不碰 SDK 公开面（ABI 保持 2）。
 
 #include <QString>
 #include <QVector>

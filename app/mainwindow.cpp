@@ -1723,10 +1723,9 @@ void MainWindow::renderPlayerViewState(PlayerViewState viewState)
     mLabel[2]->setText(viewState.formattedPosition);
 }
 
-/* 歌词跟随（§8.12）。身份键或内嵌原文任一变化才重载：位置帧只推当前行，不重复枚举目录。
-   切歌时的「清空 + 重载」都在本函数内完成，调用点在渲染尾部，故列表标记与歌词
-   同帧更新，不出现「先空白再出词」的中间帧。两源优先级：同目录 `.lrc` 优先，
-   内嵌文本歌词兜底，不合并（§8.12 / #659）。 */
+/* 歌词跟随（§8.12）。加载判定、来源优先级与三态结果全归 `LyricsSession`：
+   身份键或内嵌原文任一变化才重载，位置帧只推当前行。本函数只把结果交给视图并
+   记日志；调用点在渲染尾部，故列表标记与歌词同帧更新，不出现中间空白帧。 */
 void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs,
                               const QString &embeddedLyrics)
 {
@@ -1734,51 +1733,32 @@ void MainWindow::updateLyrics(const QString &trackId, qulonglong positionMs,
         return;
     }
 
-    if (trackId != mLyricsTrackId || embeddedLyrics != mLyricsEmbedded) {
-        mLyricsTrackId = trackId;
-        mLyricsEmbedded = embeddedLyrics;
-        if (trackId.isEmpty()) {
+    const LyricsLoad load = mLyricsSession.update(trackId, embeddedLyrics);
+    if (load.outcome != LyricsOutcome::Unchanged) {
+        if (load.openFailed) {
+            LogPrintf(LogLevel::Warning, kTag, "lyrics open failed path=%s",
+                      load.locatedPath.toUtf8().constData());
+        }
+        switch (load.outcome) {
+        case LyricsOutcome::Empty:
             /* 无当前曲目：沉默口径，不显示占位文案（§8.12 / §2.5）。 */
             mLyricsView->setEmpty();
             return;
-        }
-
-        const QString path = locateLrcFile(trackId);
-        QString content;
-        if (!path.isEmpty()) {
-            QFile file(path);
-            if (file.open(QIODevice::ReadOnly)) {
-                content = QString::fromUtf8(file.readAll());
-                /* 剥 BOM：LRC 编辑器常写 UTF-8 BOM，留着会让首个 `[` 前多一个字符，
-                   第一行时间标签静默失配。 */
-                if (content.startsWith(QChar(0xFEFF))) {
-                    content.remove(0, 1);
-                }
-            } else {
-                LogPrintf(LogLevel::Warning, kTag, "lyrics open failed path=%s",
-                          path.toUtf8().constData());
-            }
-        }
-
-        Lyrics lyrics = parseLrc(content);
-        QString sourcePath = path;
-        if (lyrics.isEmpty() && !embeddedLyrics.isEmpty()) {
-            /* `.lrc` 缺失 / 打开失败 / 零可读行时回退内嵌文本歌词（§8.12 / #659）。
-               内嵌命中时日志 `path=` 记为空，表示来源非文件。 */
-            lyrics = parseLrc(embeddedLyrics);
-            sourcePath.clear();
-        }
-        if (lyrics.isEmpty()) {
+        case LyricsOutcome::NoLyrics:
             /* 两源皆无（定位失败 / 打不开 / 空文件 / 零可读行 / 无内嵌或内嵌零可读行）
                统一落「无歌词」：错误只说这一件事，不弹窗、不区分原因（§8.12）。 */
             mLyricsView->setNoLyrics();
             LogPrintf(LogLevel::Debug, kTag, "lyrics none key=%s path=%s",
-                      trackId.toUtf8().constData(), path.toUtf8().constData());
-        } else {
-            mLyricsView->setLyrics(lyrics);
+                      trackId.toUtf8().constData(), load.locatedPath.toUtf8().constData());
+            break;
+        case LyricsOutcome::Lines:
+            mLyricsView->setLyrics(load.lyrics);
             LogPrintf(LogLevel::Debug, kTag, "lyrics loaded lines=%d timed=%d path=%s",
-                      lyrics.lines.size(), lyrics.timed ? 1 : 0,
-                      sourcePath.toUtf8().constData());
+                      load.lyrics.lines.size(), load.lyrics.timed ? 1 : 0,
+                      load.sourcePath.toUtf8().constData());
+            break;
+        case LyricsOutcome::Unchanged:
+            break;
         }
     }
 

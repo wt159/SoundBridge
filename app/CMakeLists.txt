@@ -19,6 +19,8 @@ set(APP_CORE_SOURCES
     listrow.h
     lyrics.cpp
     lyrics.h
+    lyricssession.cpp
+    lyricssession.h
     lyricsview.cpp
     lyricsview.h
     mainwindow.cpp
