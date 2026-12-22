@@ -6,6 +6,7 @@
 #include "LogWrapper.h"
 #include "MusicPlayList.h"
 #include "PcmGain.hpp"
+#include "PositionSession.h"
 #include "PrefillGate.h"
 #include "WorkQueue.hpp"
 #include <chrono>
@@ -155,7 +156,6 @@ private:
     void updatePlayState(MusicPlayerState state);
     void reportPosition(uint64_t positionMs, uint64_t trackUid, bool resetFloor,
                         uint64_t epoch);
-    void bumpPositionSession();
     std::string newTraceId();
     void bumpTraceId(const char *reason);
     bool shouldAutoSkipOnError() const;
@@ -225,16 +225,9 @@ private:
     std::atomic<bool> m_shuttingDown;
     // 本次播放（一次 _play）里本次曲目的解码失败只上报一次，避免 10ms 消费循环刷屏
     std::atomic<bool> m_decodeErrorHandled;
-    // 契约（规格 §3 / §5 / #88）：同曲会话内 onPositionChanged 单调不回退、换曲归零。
-    // 六个回调都在同一条 WorkQueue 串行线程发出，这里只钳制二次 asyncRunTask
-    // 回投 priority_queue 时同刻乱序带来的旧值；position() 查询口径不变。
-    std::atomic<uint64_t> m_positionFloor;
-    // 位置会话归属（ADR 0018）：按 uid，不按下标——压缩重排后下标代表的是别人。
-    // 0 = 尚无效（uid 从 1 起分配）。
-    std::atomic<uint64_t> m_positionTrackUid;
-    // 会话代际：seek / 换曲 / 从停机重播都会递增，让回投队列里同曲的旧任务整体失效，
-    // 否则 reset 之前已投递、携带较大值的 position 任务会把新会话的基准重新抬高。
-    std::atomic<uint64_t> m_positionEpoch;
+    // 位置会话（规格 §3 / §5 / #88）：归属 uid、单调基准与会话代际收在 PositionSession，
+    // 这里只做通知侧的钳制，不回写 signalProperties.curPositionMs，也不影响 position() 的实时查询。
+    PositionSession m_positionSession;
     // 状态通知去重以「最近真正发出去的事件」为键，而不是 m_state 的初值：
     // 初值 Stopped 从未对外发过，首播失败 / skip 失败时仍必须通知一次。
     bool m_stateNotified;
@@ -267,9 +260,6 @@ MusicPlayer::Impl::Impl(MusicPlayerListener *lister, std::string &logDir)
     , m_switching(false)
     , m_shuttingDown(false)
     , m_decodeErrorHandled(false)
-    , m_positionFloor(0)
-    , m_positionTrackUid(0)
-    , m_positionEpoch(0)
     , m_stateNotified(false)
     , m_lastReportedState(MusicPlayerState::StoppedState)
     , m_pendingPlayIntent(false)
@@ -563,7 +553,7 @@ void MusicPlayer::Impl::_play()
         bumpTraceId("play");
         // 一次 _play 从停机起步 = 新的播放会话：递增代际并归零基准，
         // 让在途旧任务失效，且重播同曲（不经过 putMusicPlayListCurBuf）不被上一轮 floor 钳住。
-        bumpPositionSession();
+        m_positionSession.begin();
     }
     MusicPropertiesPtr cur = m_currentPlayback.track();
     if (cur == nullptr) {
@@ -686,9 +676,9 @@ void MusicPlayer::Impl::_setPosition(uint64_t pos)
         m_audioDev->clearQueue();
     }
     task->decoder->seekToMs(pos);
-    // seek 是合法回退：重置单调基准并立即上报一次（规格 §3 / §7）。
-    bumpPositionSession();
-    reportPosition(pos, cur->uid, true, m_positionEpoch.load());
+    // seek 是合法回退：开新会话（重置单调基准）并立即上报一次（规格 §3 / §7）。
+    const uint64_t epoch = m_positionSession.begin();
+    reportPosition(pos, cur->uid, true, epoch);
 }
 
 void MusicPlayer::Impl::_next()
@@ -996,14 +986,10 @@ void MusicPlayer::Impl::consumeAudioData()
 
         if (!isShuttingDown()) {
             const uint64_t trackUid = cur->uid;
-            const uint64_t epoch    = m_positionEpoch.load();
+            const uint64_t epoch    = m_positionSession.epoch();
             m_workQueue.asyncRunTask([this, curPositionMs, trackUid, epoch]() {
-                // 会话代际已变（seek / 换曲 / 重播）的迟到任务整体丢弃；
-                // 旧曲的迟到任务也不得写进新曲会话。
-                if (!isShuttingDown() && epoch == m_positionEpoch.load()
-                    && trackUid == m_positionTrackUid.load()) {
-                    reportPosition(curPositionMs, trackUid, false, epoch);
-                }
+                // 迟到 / 乱序 / 旧曲的样本由位置会话在 commit 内整体丢弃。
+                reportPosition(curPositionMs, trackUid, false, epoch);
             });
         }
     }
@@ -1175,10 +1161,10 @@ void MusicPlayer::Impl::putMusicPlayListCurBuf(MusicPropertiesPtr property)
     }
     m_listener->onMusicPlayerListCurrentIndexChanged(property->index);
     m_listener->onMusicPlayerDurationChanged(property->signalProperties.durationMs);
-    // 新曲会话：递增代际、重置单调基准，位置从该曲的 curPositionMs（通常 0）重新起算。
-    bumpPositionSession();
-    reportPosition(property->signalProperties.curPositionMs, property->uid, true,
-                   m_positionEpoch.load());
+    // 新曲会话：开新会话（递增代际、重置单调基准），位置从该曲的 curPositionMs
+    // （通常 0）重新起算。
+    const uint64_t epoch = m_positionSession.begin();
+    reportPosition(property->signalProperties.curPositionMs, property->uid, true, epoch);
 }
 
 void MusicPlayer::Impl::updateMusicList(std::vector<MusicPropertiesPtr> &list)
@@ -1312,34 +1298,16 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
     recoverFromError(ErrorRecoveryKind::Playlist, canAutoSkip, guardUid);
 }
 
-void MusicPlayer::Impl::bumpPositionSession()
-{
-    m_positionEpoch.fetch_add(1);
-    m_positionFloor.store(0);
-}
-
 void MusicPlayer::Impl::reportPosition(uint64_t positionMs, uint64_t trackUid, bool resetFloor,
                                        uint64_t epoch)
 {
     if (isShuttingDown() || m_listener == nullptr) {
         return;
     }
-    // 会话代际已变（seek / 换曲 / 重播）的迟到任务整体丢弃，不能让它把新基准抬高。
-    if (epoch != m_positionEpoch.load()) {
+    // 迟到 / 乱序 / 不属于当前会话的样本由位置会话丢弃；只上报被接受的样本。
+    if (!m_positionSession.commit(epoch, trackUid, positionMs, resetFloor)) {
         return;
     }
-    // 回调单线程串行（#76 事实基线），普通 load/store 即可；这里只做通知侧的钳制，
-    // 不回写 signalProperties.curPositionMs，也不影响 position() 的实时查询。
-    if (resetFloor || trackUid != m_positionTrackUid.load()) {
-        m_positionTrackUid.store(trackUid);
-        m_positionFloor.store(positionMs);
-        m_listener->onMusicPlayerPositionChanged(positionMs);
-        return;
-    }
-    if (positionMs < m_positionFloor.load()) {
-        return;
-    }
-    m_positionFloor.store(positionMs);
     m_listener->onMusicPlayerPositionChanged(positionMs);
 }
 
