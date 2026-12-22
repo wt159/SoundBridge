@@ -1,9 +1,7 @@
 #include "MKVExtractor.h"
+#include "AvformatInitProbe.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
-#include "LogWrapper.h"
-#include <cstring>
 
 #define LOG_TAG "MKVExtractor"
 
@@ -90,83 +88,22 @@ int64_t MKVExtractor::packetBytePosition() const
 
 status_t MKVExtractor::initWithFFmpegDemux()
 {
-    off64_t fileSize = 0;
-    m_dataSource->getSize(&fileSize);
-    if (fileSize <= 0) {
-        LOGW("initWithFFmpegDemux invalid file size");
-        return NO_INIT;
+    // init 期的 demux 只服务这一次只读扫描（ADR 0003：只留 O(1) 摘要）。
+    // 标称时长以包时间轴累加为准，Segment/Duration 只兜底：Matroska 封装器写错的字段真实存在
+    // （music-mkv.mkv 把 393216 个采样当毫秒写成 393.216 s，实际只有 24.576 s）。
+    AvformatInitResult result;
+    const status_t status
+        = avformat_init::probe<MKVPacketReader>(m_dataSource, nullptr, &lyricsCollector(), result);
+    if (status != OK) {
+        return status;
     }
-    m_fileSize = fileSize;
-
-    // init 期的 demux 只服务这一次**只读扫描**，结束时整个关掉（ADR 0003：只留 O(1) 摘要）。
-    MKVPacketReader scanner(m_dataSource, fileSize);
-    if (!scanner.open()) {
-        LOGW("initWithFFmpegDemux demux open failed");
-        return NO_INIT;
-    }
-
-    AvformatStreamInfo info;
-    if (!scanner.streamInfo(info)) {
-        LOGW("initWithFFmpegDemux invalid audio stream");
-        return NO_INIT;
-    }
-
-    m_audioCodecID = static_cast<AudioCodecID>(info.codecId);
-    m_audioSpec.sampleRate = info.sampleRate;
-    m_audioSpec.numChannel = info.channels;
-    m_audioSpec.bitsPerSample
-        = info.bitsPerCodedSample > 0 ? info.bitsPerCodedSample : info.bitsPerRawSample;
-    m_audioSpec.bytesPerSample
-        = m_audioSpec.bitsPerSample > 0 ? (m_audioSpec.bitsPerSample + 7) / 8 : 0;
-    m_audioSpec.format = getAudioFormatByBitPreSample(m_audioSpec.bitsPerSample);
-    m_bitRate          = info.bitRate;
-    m_blockAlign       = info.blockAlign;
-    if (!info.extradata.empty()) {
-        m_codecExtraData = std::make_shared<AudioBuffer>(info.extradata.size());
-        memcpy(m_codecExtraData->data(), info.extradata.data(), info.extradata.size());
-    }
-
-    // 内嵌歌词（#660 P2）：demux 关闭前从容器 Tags / OpusTags 取原始值投进歌词收集口
-    // （容器门控与键优先级在 MKVPacketReader::collectLyrics）。失败只丢歌词，不影响探测。
-    scanner.collectLyrics(lyricsCollector());
-
-    // 只读扫描：逐块走完整份文件，只为按**包时间轴**累加标称时长，逐块丢掉负载。
-    // 时长归属（#15）：以「逐包时长累加」为准，容器声明值只作兜底。Matroska 的
-    // Segment/Duration 是封装器写进去的，写法出错的工具真实存在——music-mkv.mkv 就把
-    // 393216 个采样当毫秒写成 393.216 s，实际只有 24.576 s。包时长来自解复用出的时间轴，
-    // 不受该字段污染；累加成本已经付过（本就在读文件）。
-    int64_t totalPktDuration = 0;
-    AudioBuffer::AudioBufferPtr packet;
-    while (scanner.nextPacket(packet)) {
-        ++m_audioPacketCount;
-        if (scanner.lastPacketDuration() > 0) {
-            totalPktDuration += scanner.lastPacketDuration();
-        }
-        packet.reset();
-    }
-    const uint64_t measuredMs = (totalPktDuration > 0 && info.timeBaseMs > 0)
-        ? static_cast<uint64_t>(totalPktDuration * info.timeBaseMs + 0.5)
-        : 0;
-
-    // 容器声明的时长（fmt->duration，单位微秒）只作兜底：它与包时间轴一致时才用得上。
-    const int64_t declaredUs = scanner.declaredDurationUs();
-
-    // demux 到此为止：播放期会按需重开一个（规格 4.3 所有权清单）。
-    scanner.close();
-
-    if (measuredMs > 0) {
-        m_audioSpec.durationMs = measuredMs;
-    } else if (declaredUs > 0) {
-        m_audioSpec.durationMs = static_cast<uint64_t>(declaredUs / 1000);
-    }
-
-    if (m_audioPacketCount == 0) {
-        LOGW("initWithFFmpegDemux no audio payload found");
-        return NO_INIT;
-    }
-
-    LOGI("initWithFFmpegDemux ok, codec=%#x, audioPackets=%zu", m_audioCodecID,
-         m_audioPacketCount);
+    m_fileSize         = result.fileSize;
+    m_audioCodecID     = result.codecId;
+    m_audioSpec        = result.spec;
+    m_bitRate          = result.bitRate;
+    m_blockAlign       = result.blockAlign;
+    m_codecExtraData   = result.codecExtraData;
+    m_audioPacketCount = result.packetCount;
     finishLyrics(m_dataSource);
     normalizeAudioSpec(m_audioSpec);
     return OK;

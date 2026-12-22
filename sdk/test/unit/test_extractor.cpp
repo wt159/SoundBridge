@@ -1007,7 +1007,7 @@ TEST_SUITE("ExtractorRealMedia")
     }
 
     // 通用 avformat 读取器把解复用器给的 codec id **直接 static_cast** 成本项目枚举
-    // （`MKVExtractor::initWithFFmpegDemux`：`m_audioCodecID = static_cast<AudioCodecID>(info.codecId)`），
+    // （`AvformatInitProbe.cpp`：`result.codecId = static_cast<AudioCodecID>(info.codecId)`），
     // 所以 `AUDIO_CODEC_ID_*` 的值不是自由选择，而是与 ffmpeg 的 `AVCodecID` 逐位对齐的跨项目契约。
     // 写错锚点不会编译失败、也不会改变任何运行期行为（没有任何代码拿常量名做比较，
     // 值只经由 cast 来回传递），只会让后来读代码的人对着 0x12100 之类的值做错误推理——
