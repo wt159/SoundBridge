@@ -108,7 +108,7 @@ status_t M4AExtractor::initWithFFmpegDemux()
         return NO_INIT;
     }
 
-    M4AStreamInfo info;
+    AvformatStreamInfo info;
     if (!scanner.streamInfo(info)) {
         LOGW("initWithFFmpegDemux invalid audio stream");
         return NO_INIT;

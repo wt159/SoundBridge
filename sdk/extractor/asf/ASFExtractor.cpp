@@ -222,7 +222,7 @@ status_t ASFExtractor::initWithFFmpegDemux()
         return NO_INIT;
     }
 
-    ASFStreamInfo info;
+    AvformatStreamInfo info;
     if (!scanner.streamInfo(info)) {
         LOGW("initWithFFmpegDemux invalid audio stream");
         return NO_INIT;

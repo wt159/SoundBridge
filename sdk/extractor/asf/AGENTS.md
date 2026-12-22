@@ -37,7 +37,7 @@ ctest --test-dir build -R sdk_decode_tests --output-on-failure
 ```
 
 ## NOTES
-- 手写回退解析**不解析索引类对象**（#585 裁决）：`guidSimpleIndex`（Simple Index Object）、Opaque Data、Index Object 均不消费，原 `parseOpaqueData` / `parseIndexObject` 空壳及声明已删除；播放期 seek 由 ffmpeg demux 的 `avformat_seek_file(..., AVSEEK_FLAG_BYTE)` 承担（`ASFPacketReader.cpp`），不要为了「补全」再加回空壳。
+- 手写回退解析**不解析索引类对象**（#585 裁决）：`guidSimpleIndex`（Simple Index Object）、Opaque Data、Index Object 均不消费，原 `parseOpaqueData` / `parseIndexObject` 空壳及声明已删除；播放期 seek 由 ffmpeg demux 的 `avformat_seek_file(..., AVSEEK_FLAG_BYTE)` 承担（`../AvformatPacketReader.cpp`），不要为了「补全」再加回空壳。
 - `test_extractor.cpp` 明确覆盖 `.asf`、`.wma` 两条路径；改这个目录至少要回看这两组样本，而不是只盯 `.asf`。
 - 这个子目录虽然只有 2 个文件，但实现体量超过 1.2k 行，而且包含完整 GUID/object/data packet 解析；它和普通“单 extractor 目录”不是一个复杂度级别。
 - 其他 FFmpeg-backed 目录（`m4a/`、`ape/`、`mkv/`）暂时仍由父级 `sdk/extractor/AGENTS.md` 承接，因为它们没有像这里这样同时承担多扩展入口 + 双路径解析架构。
