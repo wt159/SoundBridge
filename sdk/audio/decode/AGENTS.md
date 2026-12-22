@@ -11,7 +11,7 @@ sdk/audio/decode/
 ├── AudioStreamDecoder.*   # 流式解码器公开壳（interface 不变），内部转交泵/输出阶段
 ├── PlaybackTaskPump.*     # 播放任务泵：状态机、seek/stop、供给节拍、EOS/重连与错误分类
 ├── PcmOutputStage.*       # PCM 输出阶段：重采样、planar 交错、写 ring、段位置与计量
-├── CodecAdapter.*         # 码流适配器：四格式统一成 nextChunk 的 pull 接缝
+├── CodecAdapter.*         # 码流适配器：四格式统一成 nextChunk 的 pull 接缝与适配器协议
 ├── FLACDecode.*           # FLAC 专用路径
 └── VorbisDecode.*         # Vorbis 专用路径
 ```
@@ -31,10 +31,10 @@ sdk/audio/decode/
 ## CONVENTIONS
 - `AudioDecode` 是 FFmpeg 通用解码层；只有 FLAC/Vorbis 这类已有专用实现时，才走 `FLACDecode` / `VorbisDecode` 分支——分派都在 `createCodecAdapter()`，调用方不直接实例化这三种格式对象。
 - `AudioDecodeProcess` 与 `AudioStreamDecoder` 共用同一组**码流适配器**；前者只负责“整段解完再合并 buffer”（不写 ring、不重采样、不 seek），后者负责“边解边写 ring + 管理状态机”，两者不要混用职责。
-- 量测仪器的 FFmpeg 路径与播放链相同：逐包 `decodePacket()` + EOS `flush()`，不再把包拼成整段交给 `decodePackets()` / parser。
+- 量测仪器的 FFmpeg 路径与播放链相同：逐包 `decodePacket()` + EOS 经适配器协议补一次冲刷，不再把包拼成整段交给 `decodePackets()` / parser。
 - `AudioStreamDecoder` 的 seek 不是同步完成语义；调用 `seekToMs()` 后要通过状态轮询和 ring drain 观察是否回到 `DECODING`/`EOS`。
 - codec 问题排查要先确认 extractor 给出的 `AudioCodecID`、`AudioSpec`、`extraData`、`blockAlign` 是否合理，再看 FFmpeg 报错。
-- 新格式的拉取/定位差异进 `CodecAdapter`（策略位 `needsFlush` / `usesReadDiagnostics` / `liveSeekShortCircuit` / `replayOnSeek` 等）；不要在泵、输出阶段或量测仪器里加 `if (codecId == ...)`。
+- 新格式的格式时序（定位 / EOS 冲刷与读诊断 / 背压）进 `CodecAdapter` 的协议方法（`seek` / `canPull` / `endOfStream`，参数经 `CodecAdapterHost` 回调调用方的原子动作）；不要再在接口上增加布尔策略位，也不要在泵、输出阶段或量测仪器里加 `if (codecId == ...)`。
 - 内部枚举值不要与 `sdk::ErrorCode` 枚举名同名（如 `ResampleFailed` / `ResampleInitFailed`）；`audit_invariants.py` 的「有码但不承诺上报」白名单按词边界全仓扫描 `sdk/`，同名会被当成新增上报点（改用 `ResamplerFailed` / `ResamplerInitFailed`）。
 
 ## ANTI-PATTERNS

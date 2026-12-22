@@ -48,6 +48,58 @@ PlaybackTaskPump::~PlaybackTaskPump()
     stop();
 }
 
+// 适配器协议回调面（GLOSSARY「适配器协议」）：泵只提供原子动作与事实查询，
+// 格式时序留在各适配器内部。
+class PlaybackTaskPump::AdapterHost : public CodecAdapterHost {
+public:
+    explicit AdapterHost(PlaybackTaskPump &pump)
+        : m_pump(pump)
+    {
+    }
+
+    bool livePassthrough() const override { return m_pump.isLivePassthrough(); }
+    uint64_t durationMs() const override { return m_pump.m_output->durationMs(); }
+    void enterSeeking() override
+    {
+        m_pump.m_state.store(StreamDecoderState::SEEKING);
+        std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    }
+    void beginOutputSeek(uint64_t targetMs, bool replay) override
+    {
+        m_pump.m_output->beginSeek(targetMs, replay);
+    }
+    void clearAbort() override { m_pump.m_abortDecode.store(false); }
+    void markDecoding() override { m_pump.m_state.store(StreamDecoderState::DECODING); }
+
+    EofDiagnosis diagnoseEof(CodecAdapter &adapter) override
+    {
+        const EofAction act = m_pump.handleEofDiagnostics(adapter);
+        if (act == EofAction::ContinueLoop) {
+            return EofDiagnosis::ContinueLoop;
+        }
+        if (act == EofAction::Error) {
+            return EofDiagnosis::Stop;
+        }
+        return EofDiagnosis::NotHandled;
+    }
+    bool stopRequested() const override { return m_pump.m_stopRequest.load(); }
+    bool abortRequested() const override { return m_pump.m_abortDecode.load(); }
+    bool seekPending() const override { return m_pump.m_seekRequestMs.load() >= 0; }
+
+    void finishAtEndOfStream(bool md5Mismatch) override
+    {
+        m_pump.m_md5Mismatch = md5Mismatch;
+        m_pump.finishAtEndOfStream();
+    }
+    void reportError(const char *detail) override
+    {
+        m_pump.setError(sdk::ErrorCode::DataCorrupted, detail);
+    }
+
+private:
+    PlaybackTaskPump &m_pump;
+};
+
 size_t PlaybackTaskPump::calculateMinWriteSpace(AudioCodecID codecId)
 {
     switch (codecId) {
@@ -481,8 +533,7 @@ void PlaybackTaskPump::threadFunc()
         return;
     }
 
-    bool flushIssued = false;
-    bool flushOk     = true;
+    AdapterHost host(*this);
 
     for (;;) {
         if (m_stopRequest.load()) {
@@ -491,48 +542,12 @@ void PlaybackTaskPump::threadFunc()
 
         const int64_t seekMs = m_seekRequestMs.exchange(-1);
         if (seekMs >= 0) {
-            // P3 归零例外的实现层短路（#153 D21）：无限流上任何 seek 都静默忽略，
-            // 不进 SEEKING、不改段基准（重放路径的 av_seek_frame 必败会被误变 EOS）。
-            if (adapter->liveSeekShortCircuit() && isLivePassthrough()) {
-                continue;
-            }
-            m_state.store(StreamDecoderState::SEEKING);
-            std::this_thread::sleep_for(std::chrono::milliseconds(12));
+            // 定位协议：LIVE 直通短路、是否重放、取消位与状态时序都归适配器。
             const uint64_t targetMs = static_cast<uint64_t>(seekMs);
-            m_output->beginSeek(targetMs, adapter->replayOnSeek());
-            if (!adapter->clearAbortAfterSeek()) {
-                m_abortDecode.store(false);
+            if (adapter->seek(m_output->sourceSpec(), targetMs, host)
+                == CodecAdapter::LoopAction::Stop) {
+                break;
             }
-
-            const AudioSpec &sourceSpec = m_output->sourceSpec();
-            if (adapter->markDecodingBeforeSeek()) {
-                // FFmpeg 重放档：先置 DECODING，再重建游标/解码器；重建失败是错误出口。
-                m_state.store(StreamDecoderState::DECODING);
-                if (!adapter->seekTo(sourceSpec, targetMs)) {
-                    setError(sdk::ErrorCode::DataCorrupted, adapter->reinitErrorDetail());
-                    break;
-                }
-            } else {
-                const bool ok = adapter->seekTo(sourceSpec, targetMs);
-                if (!ok) {
-                    const uint64_t durationMs = m_output->durationMs();
-                    if (adapter->seekFailureChecksPastEnd() && durationMs > 0
-                        && targetMs > durationMs) {
-                        // 目标超出可解内容：不新增拒绝出口，交给 EOS 汇总（#49）。
-                        m_abortDecode.store(false);
-                        finishAtEndOfStream();
-                        break;
-                    }
-                    setError(sdk::ErrorCode::DataCorrupted, adapter->seekErrorDetail());
-                    break;
-                }
-                if (adapter->clearAbortAfterSeek()) {
-                    m_abortDecode.store(false);
-                }
-                m_state.store(StreamDecoderState::DECODING);
-            }
-            flushIssued = false;
-            flushOk     = true;
             continue;
         }
 
@@ -544,11 +559,9 @@ void PlaybackTaskPump::threadFunc()
             break;
         }
 
-        // 背压停在解码线程：ring 写不下就先不拉下一块（连带暂停提取器）。
-        // 只有逐包 pull 的 PCM / FFmpeg 旧循环有这道门；FLAC / Vorbis 沿用旧节拍，
-        // 由输出阶段写 ring 时等待空间（ring 小于 minSpace 也不会自锁）。
-        if (adapter->usesBackpressureGate()
-            && m_ring->availableWrite() < calculateMinWriteSpace(m_codecID)) {
+        // 供给节拍：适配器协议决定此刻能否拉下一块（逐包适配器看 ring 空间）。
+        if (!adapter->canPull(m_ring->availableWrite(),
+                              calculateMinWriteSpace(m_codecID))) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
@@ -634,59 +647,10 @@ void PlaybackTaskPump::threadFunc()
             break;
         }
 
-        // EndOfStream
-        if (adapter->needsFlush()) {
-            if (!flushIssued) {
-                if (adapter->usesReadDiagnostics()) {
-                    const EofAction act = handleEofDiagnostics(*adapter);
-                    if (act == EofAction::ContinueLoop) {
-                        continue;
-                    }
-                    if (act == EofAction::Error) {
-                        break;
-                    }
-                }
-                flushIssued = true;
-                flushOk     = adapter->flush();
-                continue;
-            }
-            // 冲刷出的帧已交付完：先看取消/新 seek，再看冲刷失败，最后 EOS 汇总。
-            if (m_stopRequest.load()) {
-                break;
-            }
-            if (m_seekRequestMs.load() >= 0) {
-                m_abortDecode.store(false);
-                continue;
-            }
-            if (!flushOk) {
-                setError(sdk::ErrorCode::DataCorrupted, "decode flush failed");
-                break;
-            }
-            m_md5Mismatch = adapter->md5Mismatch();
-            finishAtEndOfStream();
-            break;
+        // EndOfStream：EOS 协议决定是否先冲刷 / 走读诊断旁路 / 汇总。
+        if (adapter->endOfStream(host) == CodecAdapter::LoopAction::Continue) {
+            continue;
         }
-
-        if (adapter->usesReadDiagnostics()) {
-            const EofAction act = handleEofDiagnostics(*adapter);
-            if (act == EofAction::ContinueLoop) {
-                continue;
-            }
-            if (act == EofAction::Error) {
-                break;
-            }
-            // PCM 逐包分支的 EOS：取消优先于 EOS 汇总。
-            if (m_stopRequest.load() || m_abortDecode.load()) {
-                break;
-            }
-            m_md5Mismatch = adapter->md5Mismatch();
-            finishAtEndOfStream();
-            break;
-        }
-
-        // FLAC / Vorbis 直接 EOS：EOS 汇总前先问整段 MD5（FLAC）/ 恒 false（Vorbis）。
-        m_md5Mismatch = adapter->md5Mismatch();
-        finishAtEndOfStream();
         break;
     }
 

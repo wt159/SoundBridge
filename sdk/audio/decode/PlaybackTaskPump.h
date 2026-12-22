@@ -76,6 +76,7 @@ public:
 private:
     enum ReconnectResult { kReconnectResumed, kReconnectExhausted, kReconnectInterrupted };
     enum class EofAction { NotHandled, ContinueLoop, Error };
+    class AdapterHost;
 
     static size_t calculateMinWriteSpace(AudioCodecID codecId);
     void threadFunc();

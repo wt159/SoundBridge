@@ -127,19 +127,35 @@ public:
         return Status::Continue;
     }
 
-    bool seekTo(const AudioSpec &sourceSpec, uint64_t targetMs) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
+                    CodecAdapterHost &host) override
     {
+        host.enterSeeking();
+        host.beginOutputSeek(targetMs, false);
+        host.clearAbort();
         const FLAC__uint64 targetSample
             = static_cast<FLAC__uint64>(targetMs) * sourceSpec.sampleRate / 1000;
-        return m_flac->seekToSample(targetSample);
+        if (!m_flac->seekToSample(targetSample)) {
+            if (host.durationMs() > 0 && targetMs > host.durationMs()) {
+                // 目标超出可解内容：不新增拒绝出口，交给 EOS 汇总（#49）。
+                host.finishAtEndOfStream(false);
+                return LoopAction::Stop;
+            }
+            host.reportError("flac seek failed");
+            return LoopAction::Stop;
+        }
+        host.markDecoding();
+        return LoopAction::Continue;
     }
 
-    bool md5Mismatch() override { return m_flac->md5MismatchAtEndOfStream(); }
-    bool seekFailureChecksPastEnd() const override { return true; }
+    LoopAction endOfStream(CodecAdapterHost &host) override
+    {
+        host.finishAtEndOfStream(m_flac->md5MismatchAtEndOfStream());
+        return LoopAction::Stop;
+    }
 
     const char *initErrorDetail() const override { return m_initError; }
     const char *decodeErrorDetail() const override { return "flac decode failed"; }
-    const char *seekErrorDetail() const override { return "flac seek failed"; }
 
 private:
     void onAudioDecodeCallback(AudioDecodeSpec &out) override
@@ -208,18 +224,36 @@ public:
         return Status::Continue;
     }
 
-    bool seekTo(const AudioSpec &sourceSpec, uint64_t targetMs) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
+                    CodecAdapterHost &host) override
     {
         (void)sourceSpec;
-        return m_vorbis->seekToMs(targetMs);
+        host.enterSeeking();
+        host.beginOutputSeek(targetMs, false);
+        if (!m_vorbis->seekToMs(targetMs)) {
+            if (host.durationMs() > 0 && targetMs > host.durationMs()) {
+                // 目标超出可解内容：不新增拒绝出口，交给 EOS 汇总（#49）。
+                host.clearAbort();
+                host.finishAtEndOfStream(false);
+                return LoopAction::Stop;
+            }
+            host.reportError("vorbis seek failed");
+            return LoopAction::Stop;
+        }
+        // Vorbis 的取消位要在定位成功后才清（失败时保留断点语义）。
+        host.clearAbort();
+        host.markDecoding();
+        return LoopAction::Continue;
     }
 
-    bool clearAbortAfterSeek() const override { return true; }
-    bool seekFailureChecksPastEnd() const override { return true; }
+    LoopAction endOfStream(CodecAdapterHost &host) override
+    {
+        host.finishAtEndOfStream(false);
+        return LoopAction::Stop;
+    }
 
     const char *initErrorDetail() const override { return m_initError; }
     const char *decodeErrorDetail() const override { return "vorbis decode failed"; }
-    const char *seekErrorDetail() const override { return "vorbis seek failed"; }
 
 private:
     void onAudioDecodeCallback(AudioDecodeSpec &out) override
@@ -283,14 +317,43 @@ public:
 
     ~PcmCodecAdapter() override { releaseChunk(); }
 
-    bool seekTo(const AudioSpec &sourceSpec, uint64_t targetMs) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
+                    CodecAdapterHost &host) override
     {
         (void)sourceSpec;
-        (void)targetMs;
+        // 无限流上任何 seek 都静默忽略：不进 SEEKING、不改段基准（#153 D21）。
+        if (host.livePassthrough()) {
+            return LoopAction::Continue;
+        }
+        host.enterSeeking();
+        host.beginOutputSeek(targetMs, true);
+        host.clearAbort();
         if (m_cursor) {
             m_cursor->rewind();
         }
-        return true;
+        host.markDecoding();
+        return LoopAction::Continue;
+    }
+
+    bool canPull(size_t availableWrite, size_t minWriteSpace) const override
+    {
+        return availableWrite >= minWriteSpace;
+    }
+
+    LoopAction endOfStream(CodecAdapterHost &host) override
+    {
+        const CodecAdapterHost::EofDiagnosis diagnosis = host.diagnoseEof(*this);
+        if (diagnosis == CodecAdapterHost::EofDiagnosis::ContinueLoop) {
+            return LoopAction::Continue;
+        }
+        if (diagnosis == CodecAdapterHost::EofDiagnosis::Stop) {
+            return LoopAction::Stop;
+        }
+        if (host.stopRequested() || host.abortRequested()) {
+            return LoopAction::Stop;
+        }
+        host.finishAtEndOfStream(false);
+        return LoopAction::Stop;
     }
 
     bool onReconnected() override
@@ -300,11 +363,6 @@ public:
         }
         return true;
     }
-
-    bool liveSeekShortCircuit() const override { return true; }
-    bool replayOnSeek() const override { return true; }
-    bool usesReadDiagnostics() const override { return true; }
-    bool usesBackpressureGate() const override { return true; }
 
 private:
     ExtractorHelper *m_extractor;
@@ -328,6 +386,7 @@ public:
         , m_events()
         , m_atEnd(false)
         , m_flushed(false)
+        , m_flushOk(true)
         , m_hasCurrentPacket(false)
         , m_currentPacketBytes(0)
         , m_queuedFrameBytes(0)
@@ -402,30 +461,58 @@ public:
         }
     }
 
-    bool seekTo(const AudioSpec &sourceSpec, uint64_t targetMs) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
+                    CodecAdapterHost &host) override
     {
         (void)sourceSpec;
-        (void)targetMs;
-        clearEvents();
-        releaseCurrentPacket();
-        m_atEnd   = false;
-        m_flushed = false;
-        // 顺序重放（#49 第二档）：编解码器与游标从包序列起点重建。
-        m_extractor->seekPacketByte(0);
-        m_cursor.reset(new PacketCursor(m_extractor));
-        std::unique_ptr<AudioDecode> decode = createDecoder();
-        if (decode == nullptr) {
-            return false;
+        if (host.livePassthrough()) {
+            return LoopAction::Continue;
         }
-        m_decode = std::move(decode);
-        return true;
+        host.enterSeeking();
+        host.beginOutputSeek(targetMs, true);
+        host.clearAbort();
+        // FFmpeg 重放档：先置 DECODING，再重建游标/解码器；重建失败是错误出口。
+        host.markDecoding();
+        if (!reinitForSeek()) {
+            host.reportError("ffmpeg packet decoder reinit failed");
+            return LoopAction::Stop;
+        }
+        return LoopAction::Continue;
     }
 
-    bool flush() override
+    bool canPull(size_t availableWrite, size_t minWriteSpace) const override
     {
-        m_flushed   = true;
-        const int r = m_decode->flushDecode();
-        return r >= 0;
+        return availableWrite >= minWriteSpace;
+    }
+
+    LoopAction endOfStream(CodecAdapterHost &host) override
+    {
+        if (!m_flushed) {
+            const CodecAdapterHost::EofDiagnosis diagnosis = host.diagnoseEof(*this);
+            if (diagnosis == CodecAdapterHost::EofDiagnosis::ContinueLoop) {
+                return LoopAction::Continue;
+            }
+            if (diagnosis == CodecAdapterHost::EofDiagnosis::Stop) {
+                return LoopAction::Stop;
+            }
+            m_flushed = true;
+            m_flushOk = (m_decode->flushDecode() >= 0);
+            return LoopAction::Continue;
+        }
+        // 冲刷出的帧已交付完：先看取消/新 seek，再看冲刷失败，最后 EOS 汇总。
+        if (host.stopRequested()) {
+            return LoopAction::Stop;
+        }
+        if (host.seekPending()) {
+            host.clearAbort();
+            return LoopAction::Continue;
+        }
+        if (!m_flushOk) {
+            host.reportError("decode flush failed");
+            return LoopAction::Stop;
+        }
+        host.finishAtEndOfStream(false);
+        return LoopAction::Stop;
     }
 
     bool onReconnected() override
@@ -435,6 +522,7 @@ public:
         releaseCurrentPacket();
         m_atEnd   = false;
         m_flushed = false;
+        m_flushOk = true;
         m_cursor.reset(new PacketCursor(m_extractor));
         std::unique_ptr<AudioDecode> decode = createDecoder();
         if (decode == nullptr) {
@@ -444,16 +532,8 @@ public:
         return true;
     }
 
-    bool needsFlush() const override { return true; }
-    bool usesReadDiagnostics() const override { return true; }
-    bool usesBackpressureGate() const override { return true; }
-    bool liveSeekShortCircuit() const override { return true; }
-    bool replayOnSeek() const override { return true; }
-    bool markDecodingBeforeSeek() const override { return true; }
-
     const char *initErrorDetail() const override { return m_initError; }
     const char *decodeErrorDetail() const override { return "decode failed"; }
-    const char *reinitErrorDetail() const override { return "ffmpeg packet decoder reinit failed"; }
 
 private:
     struct Event {
@@ -483,6 +563,24 @@ private:
             return std::unique_ptr<AudioDecode>();
         }
         return decode;
+    }
+
+    bool reinitForSeek()
+    {
+        clearEvents();
+        releaseCurrentPacket();
+        m_atEnd   = false;
+        m_flushed = false;
+        m_flushOk = true;
+        // 顺序重放（#49 第二档）：编解码器与游标从包序列起点重建。
+        m_extractor->seekPacketByte(0);
+        m_cursor.reset(new PacketCursor(m_extractor));
+        std::unique_ptr<AudioDecode> decode = createDecoder();
+        if (decode == nullptr) {
+            return false;
+        }
+        m_decode = std::move(decode);
+        return true;
     }
 
     void releaseCurrentPacket()
@@ -542,6 +640,7 @@ private:
     std::deque<Event> m_events;
     bool m_atEnd;
     bool m_flushed;
+    bool m_flushOk;
     bool m_hasCurrentPacket;
     size_t m_currentPacketBytes;
     // 队列里尚未消费的帧副本字节数（只在解码线程读写）。

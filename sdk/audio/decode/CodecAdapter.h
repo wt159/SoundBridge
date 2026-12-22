@@ -32,8 +32,49 @@ struct SourcePcmChunk {
     }
 };
 
+class CodecAdapter;
+
+// 适配器协议回调面（GLOSSARY「适配器协议」）：适配器在自己的 `seek()` / `endOfStream()`
+// 里按格式时序调用这些原子动作与事实查询；播放任务泵与解码量测仪器各自实现。
+// 调用方不按格式分支，只负责动作本身与状态收口。
+class CodecAdapterHost {
+public:
+    enum class EofDiagnosis {
+        NotHandled,    // 不走读诊断旁路（普通文件 / 量测仪器）
+        ContinueLoop,  // 旁路已处理（重连成功 / 被取消）：调用方继续主循环
+        Stop           // 旁路已定错：调用方退出主循环
+    };
+
+    virtual ~CodecAdapterHost() { }
+
+    // —— 定位协议的原子动作 ——
+    // LIVE 直通流（无限时长 + 支持重连）：格式可据此短路 seek。
+    virtual bool livePassthrough() const = 0;
+    virtual uint64_t durationMs() const = 0;
+    // 进入 SEEKING 并等定位窗口（12ms），让消费端先看到状态。
+    virtual void enterSeeking() = 0;
+    // 输出阶段开定位：replay = 需要从源游标起点重放。
+    virtual void beginOutputSeek(uint64_t targetMs, bool replay) = 0;
+    virtual void clearAbort() = 0;
+    virtual void markDecoding() = 0;
+
+    // —— EOS 协议的原子动作 / 查询 ——
+    // 读诊断旁路（消费一次读错误；LIVE 上失败进重连状态机）。
+    virtual EofDiagnosis diagnoseEof(CodecAdapter &adapter) = 0;
+    virtual bool stopRequested() const = 0;
+    virtual bool abortRequested() const = 0;
+    virtual bool seekPending() const = 0;
+
+    // —— 共用出口 ——
+    // 汇总 EOS：md5Mismatch 由适配器给出（仅 FLAC 可能为真）。
+    virtual void finishAtEndOfStream(bool md5Mismatch) = 0;
+    // 定位 / 冲刷失败：泵按 DataCorrupted 收口，量测仪器按一次失败收口。
+    virtual void reportError(const char *detail) = 0;
+};
+
 // 码流适配器（CodecAdapter 接缝）：播放任务泵与某一种 codec 之间的窄 pull 式接口。
-// 适配器自己持有格式对象，从泵给的拉取里取数，不回调泵。
+// 适配器自己持有格式对象，从泵给的拉取里取数；格式时序经 **适配器协议**
+// (`seek` / `canPull` / `endOfStream`) 驱动 `CodecAdapterHost` 的原子动作。
 class CodecAdapter {
 public:
     enum class Status {
@@ -43,6 +84,8 @@ public:
         Error,        // 解码或冲刷失败（detail 由 decodeErrorDetail() 给出）
         Continue      // 本次拉取没有产出（例如只处理了 metadata），泵继续下一拍
     };
+    // 协议方法的循环控制：Continue = 主循环继续下一拍；Stop = 退出主循环。
+    enum class LoopAction { Continue, Stop };
 
     virtual ~CodecAdapter() { }
 
@@ -52,31 +95,24 @@ public:
     virtual Status nextChunk(SourcePcmChunk &out) = 0;
     // 释放当前块背后的包持有（interleaved 包在输出阶段写完 ring 之后才放）。
     virtual void releaseChunk() { }
-    // 定位：sourceSpec 是当前源规格（首帧实测可能已覆盖声明值）。
-    virtual bool seekTo(const AudioSpec &sourceSpec, uint64_t targetMs) = 0;
-    // 序列末尾冲刷内部延迟的帧（只有 FFmpeg 适配器有实际动作）。
-    virtual bool flush() { return true; }
-    // EOS 处询问整段校验结果（FLAC 的 STREAMINFO MD5）。
-    virtual bool md5Mismatch() { return false; }
+    // 格式定位协议：是否短路、输出阶段是否重放、取消位何时清、状态何时切、
+    // 越界是否交 EOS 汇总，都由适配器自己按格式时序完成。
+    virtual LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
+                            CodecAdapterHost &host) = 0;
+    // 供给节拍协议：此刻是否可拉下一块（默认恒可；逐包适配器按 ring 空间把门）。
+    virtual bool canPull(size_t availableWrite, size_t minWriteSpace) const
+    {
+        (void)availableWrite;
+        (void)minWriteSpace;
+        return true;
+    }
+    // 序列末尾协议：是否先冲刷、是否走读诊断旁路、何时汇总都在适配器里。
+    virtual LoopAction endOfStream(CodecAdapterHost &host) = 0;
     // LIVE 重连成功后的游标/解码器重置；失败按预算耗尽处置。
     virtual bool onReconnected() { return true; }
 
-    // —— 策略位：让统一泵保留各格式既有语义 ——
-    virtual bool needsFlush() const { return false; }
-    virtual bool usesReadDiagnostics() const { return false; }
-    // 拉取前是否先看 ring 空间再拉下一块：只有逐包 pull 的 PCM / FFmpeg 旧循环有这道门；
-    // FLAC / Vorbis 旧循环没有，它们在输出阶段写 ring 时阻塞等待空间。
-    virtual bool usesBackpressureGate() const { return false; }
-    virtual bool liveSeekShortCircuit() const { return false; }
-    virtual bool replayOnSeek() const { return false; }
-    virtual bool clearAbortAfterSeek() const { return false; }
-    virtual bool markDecodingBeforeSeek() const { return false; }
-    virtual bool seekFailureChecksPastEnd() const { return false; }
-
     virtual const char *initErrorDetail() const { return "decode init failed"; }
     virtual const char *decodeErrorDetail() const { return "decode failed"; }
-    virtual const char *seekErrorDetail() const { return "decode failed"; }
-    virtual const char *reinitErrorDetail() const { return "decode failed"; }
 };
 
 // 按 codec 与包供给形态选适配器；分支顺序与旧 threadFunc 的 if 链一致。

@@ -5,6 +5,8 @@
 #include <AudioDecode.h>
 #include <AudioDecodeProcess.h>
 #include <AudioStreamDecoder.h>
+#include <CodecAdapter.h>
+#include <DecodeSupplyObserver.h>
 #include <FLACDecode.h>
 #include <VorbisDecode.h>
 #include <cstddef>
@@ -1301,4 +1303,320 @@ TEST_CASE("Chunked decode consistency with full file decode - M4A")
 
     CHECK(bufferFull->size() == bufferChunked->size());
     CHECK(std::memcmp(bufferFull->data(), bufferChunked->data(), bufferFull->size()) == 0);
+}
+
+namespace {
+
+// 码流适配器协议的记录替身：只记录适配器调用了哪些原子动作，不做真实状态迁移。
+class RecordingProtocolHost : public CodecAdapterHost {
+public:
+    RecordingProtocolHost()
+        : live(false)
+        , duration(0)
+        , diagnosis(EofDiagnosis::NotHandled)
+        , stop(false)
+        , abort(false)
+        , pending(false)
+        , finished(false)
+        , finMd5(false)
+        , lastTarget(0)
+        , steps()
+        , error()
+    {
+    }
+
+    bool livePassthrough() const override { return live; }
+    uint64_t durationMs() const override { return duration; }
+    void enterSeeking() override { steps.push_back("enterSeeking"); }
+    void beginOutputSeek(uint64_t targetMs, bool replay) override
+    {
+        lastTarget = targetMs;
+        steps.push_back(replay ? "beginOutputSeek(replay)" : "beginOutputSeek(native)");
+    }
+    void clearAbort() override { steps.push_back("clearAbort"); }
+    void markDecoding() override { steps.push_back("markDecoding"); }
+    EofDiagnosis diagnoseEof(CodecAdapter &adapter) override
+    {
+        (void)adapter;
+        steps.push_back("diagnoseEof");
+        return diagnosis;
+    }
+    bool stopRequested() const override { return stop; }
+    bool abortRequested() const override { return abort; }
+    bool seekPending() const override { return pending; }
+    void finishAtEndOfStream(bool md5Mismatch) override
+    {
+        steps.push_back("finish");
+        finished = true;
+        finMd5   = md5Mismatch;
+    }
+    void reportError(const char *detail) override
+    {
+        steps.push_back("reportError");
+        error = (detail != nullptr) ? detail : "";
+    }
+
+    bool live;
+    uint64_t duration;
+    EofDiagnosis diagnosis;
+    bool stop;
+    bool abort;
+    bool pending;
+    bool finished;
+    bool finMd5;
+    uint64_t lastTarget;
+    std::vector<std::string> steps;
+    std::string error;
+};
+
+class SilentSupplyObserver : public DecodeSupplyObserver {
+public:
+    void onPacketAcquired(size_t bytes) override { (void)bytes; }
+    void onPacketReleased(size_t bytes) override { (void)bytes; }
+    void onPacketPulled(size_t totalPulled) override { (void)totalPulled; }
+};
+
+} // namespace
+
+// 码流适配器协议（GLOSSARY「适配器协议」）：seek / canPull / endOfStream 的格式时序
+// 留在各自适配器里，用记录替身可以直接断言调用顺序与分支，不经过播放任务泵。
+TEST_SUITE("CodecAdapterProtocol")
+{
+    TEST_CASE("pcm adapter seek short-circuits live passthrough and replays otherwise")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("music.wav"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = createRealMediaExtractorForProcess(fixture, "music.wav", ".wav", source);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        const AudioSpec spec = extractor->getAudioSpec();
+
+        SilentSupplyObserver observer;
+        std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+            extractor->getAudioCodecID(), extractor.get(), &observer, spec, nullptr);
+        REQUIRE(adapter != nullptr);
+        REQUIRE(adapter->open());
+
+        RecordingProtocolHost host;
+        host.live = true;
+        CHECK(adapter->seek(spec, 1000, host) == CodecAdapter::LoopAction::Continue);
+        CHECK(host.steps.empty());
+
+        host.live = false;
+        CHECK(adapter->seek(spec, 1000, host) == CodecAdapter::LoopAction::Continue);
+        REQUIRE(host.steps.size() == 4);
+        CHECK(host.steps[0] == "enterSeeking");
+        CHECK(host.steps[1] == "beginOutputSeek(replay)");
+        CHECK(host.steps[2] == "clearAbort");
+        CHECK(host.steps[3] == "markDecoding");
+        CHECK(host.lastTarget == 1000);
+
+        // 背压门：逐包适配器按 ring 空间决定能否拉下一块。
+        CHECK(adapter->canPull(0, 4096) == false);
+        CHECK(adapter->canPull(4096, 4096) == true);
+    }
+
+    TEST_CASE("pcm adapter EOS protocol: diagnosis, cancellation, finish")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("music.wav"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = createRealMediaExtractorForProcess(fixture, "music.wav", ".wav", source);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        const AudioSpec spec = extractor->getAudioSpec();
+
+        SilentSupplyObserver observer;
+        std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+            extractor->getAudioCodecID(), extractor.get(), &observer, spec, nullptr);
+        REQUIRE(adapter != nullptr);
+        REQUIRE(adapter->open());
+
+        RecordingProtocolHost host;
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Stop);
+        REQUIRE(host.steps.size() == 2);
+        CHECK(host.steps[0] == "diagnoseEof");
+        CHECK(host.steps[1] == "finish");
+        CHECK(host.finished == true);
+        CHECK(host.finMd5 == false);
+        CHECK(host.error.empty());
+
+        // 取消优先于 EOS 汇总：泵不再收尾。
+        host.steps.clear();
+        host.finished = false;
+        host.stop     = true;
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Stop);
+        REQUIRE(host.steps.size() == 1);
+        CHECK(host.steps[0] == "diagnoseEof");
+        CHECK(host.finished == false);
+
+        // 读诊断旁路要求继续主循环时直接返回，不进入汇总。
+        host.steps.clear();
+        host.stop      = false;
+        host.diagnosis = CodecAdapterHost::EofDiagnosis::ContinueLoop;
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Continue);
+        REQUIRE(host.steps.size() == 1);
+        CHECK(host.steps[0] == "diagnoseEof");
+        CHECK(host.finished == false);
+    }
+
+    TEST_CASE("vorbis adapter seek is native and clears abort only after positioning")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("Ringtones-耳聆网.ogg"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = createRealMediaExtractorForProcess(fixture, "Ringtones-耳聆网.ogg", ".ogg", source);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        const AudioSpec spec = extractor->getAudioSpec();
+
+        SilentSupplyObserver observer;
+        std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+            extractor->getAudioCodecID(), extractor.get(), &observer, spec, nullptr);
+        REQUIRE(adapter != nullptr);
+        REQUIRE(adapter->open());
+
+        RecordingProtocolHost host;
+        CHECK(adapter->seek(spec, 1000, host) == CodecAdapter::LoopAction::Continue);
+        REQUIRE(host.steps.size() == 4);
+        CHECK(host.steps[0] == "enterSeeking");
+        CHECK(host.steps[1] == "beginOutputSeek(native)");
+        CHECK(host.steps[2] == "clearAbort");
+        CHECK(host.steps[3] == "markDecoding");
+
+        // 目标超出标称时长：交给 EOS 汇总，且清掉取消位。
+        host.steps.clear();
+        host.finished = false;
+        host.duration = 5000;
+        CHECK(adapter->seek(spec, 600000, host) == CodecAdapter::LoopAction::Stop);
+        REQUIRE(host.steps.size() == 4);
+        CHECK(host.steps[0] == "enterSeeking");
+        CHECK(host.steps[2] == "clearAbort");
+        CHECK(host.steps[3] == "finish");
+        CHECK(host.finished == true);
+
+        // EOS 协议直接汇总，不碰读诊断旁路。
+        host.steps.clear();
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Stop);
+        REQUIRE(host.steps.size() == 1);
+        CHECK(host.steps[0] == "finish");
+        CHECK(adapter->canPull(0, 1) == true); // FLAC / Vorbis 不过背压门
+    }
+
+    TEST_CASE("vorbis seek failure keeps abort unless target is past the end")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("Ringtones-耳聆网.ogg"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = createRealMediaExtractorForProcess(fixture, "Ringtones-耳聆网.ogg", ".ogg", source);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        const AudioSpec spec = extractor->getAudioSpec();
+
+        SilentSupplyObserver observer;
+        std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+            extractor->getAudioCodecID(), extractor.get(), &observer, spec, nullptr);
+        REQUIRE(adapter != nullptr);
+        REQUIRE(adapter->open());
+
+        RecordingProtocolHost host;
+        host.duration = 0; // 无标称时长：失败只能按普通定位错误收口
+        CHECK(adapter->seek(spec, 600000, host) == CodecAdapter::LoopAction::Stop);
+        REQUIRE(host.steps.size() == 3);
+        CHECK(host.steps[0] == "enterSeeking");
+        CHECK(host.steps[1] == "beginOutputSeek(native)");
+        CHECK(host.steps[2] == "reportError");
+        CHECK(host.error == "vorbis seek failed");
+        CHECK(host.finished == false);
+    }
+
+    TEST_CASE("ffmpeg adapter EOS protocol flushes once then summarizes")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("48000_fltp_1.aac"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = createRealMediaExtractorForProcess(fixture, "48000_fltp_1.aac", ".aac", source);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        const AudioSpec spec = extractor->getAudioSpec();
+
+        SilentSupplyObserver observer;
+        std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+            extractor->getAudioCodecID(), extractor.get(), &observer, spec, nullptr);
+        REQUIRE(adapter != nullptr);
+        REQUIRE(adapter->open());
+
+        RecordingProtocolHost host;
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Continue);
+        REQUIRE(host.steps.size() == 1);
+        CHECK(host.steps[0] == "diagnoseEof");
+        CHECK(host.finished == false);
+
+        // 冲刷出的帧由调用方继续拉完，再回到 EOS 协议汇总。
+        SourcePcmChunk chunk;
+        for (;;) {
+            const CodecAdapter::Status status = adapter->nextChunk(chunk);
+            if (status == CodecAdapter::Status::EndOfStream) {
+                break;
+            }
+            REQUIRE(status != CodecAdapter::Status::Error);
+            adapter->releaseChunk();
+        }
+
+        // 冲刷完成后有挂起的 seek：先清取消位继续主循环。
+        host.steps.clear();
+        host.pending = true;
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Continue);
+        REQUIRE(host.steps.size() == 1);
+        CHECK(host.steps[0] == "clearAbort");
+
+        host.steps.clear();
+        host.pending = false;
+        CHECK(adapter->endOfStream(host) == CodecAdapter::LoopAction::Stop);
+        REQUIRE(host.steps.size() == 1);
+        CHECK(host.steps[0] == "finish");
+        CHECK(host.finished == true);
+        CHECK(host.finMd5 == false);
+
+        CHECK(adapter->canPull(0, 8192) == false);
+        CHECK(adapter->canPull(8192, 8192) == true);
+    }
+
+    TEST_CASE("ffmpeg adapter seek replays from the start with decoding marked first")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("48000_fltp_1.aac"));
+        std::shared_ptr<FileSource> source;
+        std::unique_ptr<ExtractorHelper> extractor
+            = createRealMediaExtractorForProcess(fixture, "48000_fltp_1.aac", ".aac", source);
+        REQUIRE(extractor != nullptr);
+        REQUIRE(extractor->initCheck() == sdk_utils::OK);
+        const AudioSpec spec = extractor->getAudioSpec();
+
+        SilentSupplyObserver observer;
+        std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
+            extractor->getAudioCodecID(), extractor.get(), &observer, spec, nullptr);
+        REQUIRE(adapter != nullptr);
+        REQUIRE(adapter->open());
+
+        RecordingProtocolHost host;
+        host.live = true;
+        CHECK(adapter->seek(spec, 1000, host) == CodecAdapter::LoopAction::Continue);
+        CHECK(host.steps.empty());
+
+        host.live = false;
+        CHECK(adapter->seek(spec, 1000, host) == CodecAdapter::LoopAction::Continue);
+        REQUIRE(host.steps.size() == 4);
+        CHECK(host.steps[0] == "enterSeeking");
+        CHECK(host.steps[1] == "beginOutputSeek(replay)");
+        CHECK(host.steps[2] == "clearAbort");
+        CHECK(host.steps[3] == "markDecoding");
+        CHECK(host.lastTarget == 1000);
+    }
 }

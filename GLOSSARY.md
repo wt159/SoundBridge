@@ -79,15 +79,19 @@ _Avoid_: 「魔数嗅探器」「扩展名映射表」——前者指提取器�
 `AudioStreamDecoder` 内部收成三个私有单元：播放任务泵、PCM 输出阶段，以及两者与 codec 之间的码流适配器接缝。它们都不是公开 interface。
 
 **码流适配器**：
-播放任务泵或解码量测仪器与某一种 codec 之间的窄 pull 式接口（`CodecAdapter` 接缝）：`open` / `nextChunk` / `seekTo` / `flush` / `md5Mismatch`，产出只有源格式 PCM 块或 `Continue` / `HoleSkipped` / `EndOfStream` / `Error`。FLAC、Vorbis、PCM、FFmpeg 四种 codec 各自实现；适配器自己持有格式对象，从调用方给的拉取里取数，不回调调用方。
+播放任务泵或解码量测仪器与某一种 codec 之间的窄 pull 式接口（`CodecAdapter` 接缝）：`open` / `nextChunk` / `releaseChunk` / `seek` / `canPull` / `endOfStream` / `onReconnected`，产出只有源格式 PCM 块或 `Continue` / `HoleSkipped` / `EndOfStream` / `Error`。FLAC、Vorbis、PCM、FFmpeg 四种 codec 各自实现；适配器自己持有格式对象，从调用方给的拉取里取数，格式时序经**适配器协议**驱动调用方的原子动作。
 _Avoid_: 「解码器」（那指 FFmpeg/SDL 的 codec 对象）、「解码回调」——旧的 `AudioDecodeCallback` 风格正是被替换的对象
+
+**适配器协议**：
+码流适配器在 `seek` / `canPull` / `endOfStream` 三个协议方法里自己完成的格式时序：定位时是否在 LIVE 直通短路、输出阶段是否重放、取消位何时清、状态何时切、越界是否交 EOS 汇总；EOS 是否先冲刷、是否走读诊断旁路；拉取前是否有 ring 背压门。调用方只通过 `CodecAdapterHost` 提供原子动作与事实查询，按统一循环驱动适配器，不再读取布尔策略位。
+_Avoid_: 「策略位」「格式开关」——把格式差异摊成泵里的 `if` 分叉，正是被协议方法替换的对象
 
 **源格式 PCM 块**：
 码流适配器一次拉取交出的单元：planar 帧（FLAC / Vorbis / FFmpeg）或 interleaved 字节（PCM），保持解码产物的原始布局与采样率，尚未重采样，也没有 ring 口径。它不是压缩的「包」，也不是写入 ring 的块。
 _Avoid_: 「PCM 帧」「输出块」
 
 **播放任务泵**：
-`AudioStreamDecoder` 内唯一推动**播放任务状态**迁移的单元：持有 seek 槽与定位窗口、stop/cancel、码流适配器生命周期、LIVE 直通 seek 短路与重连预算；按 ring 空间决定的供给节拍向适配器拉取下一块；包记账与 EOS 汇总、错误分类也在它这里收口。它不写 ring，不开口径。
+`AudioStreamDecoder` 内唯一推动**播放任务状态**迁移的单元：持有 seek 槽与定位窗口、stop/cancel、码流适配器生命周期与重连预算；按 ring 空间决定的供给节拍向适配器拉取下一块，并通过 `CodecAdapterHost` 为**适配器协议**提供原子动作与事实查询；包记账与 EOS 汇总、错误分类也在它这里收口。它不写 ring，不开口径，不做格式判断。
 _Avoid_: 「解码循环」「播放控制器」——四条 decode 循环收拢成它之后不再有「每个格式一套循环」
 
 **PCM 输出阶段**：
@@ -95,7 +99,7 @@ _Avoid_: 「解码循环」「播放控制器」——四条 decode 循环收拢
 _Avoid_: 「输出设备层」「resample 阶段」——它不止重采样，还包括格式对齐、写入与位置口径
 
 **解码量测仪器**：
-`AudioDecodeProcess`，测试专用的同步整段解码入口：构造即解完，交出合并后的 interleaved PCM、最后一帧覆盖后的解码 spec 与拉包计数。它不自己按 codec 分支，而是和播放任务泵一样经 `createCodecAdapter()` 选**码流适配器**，逐块拉**源格式 PCM 块**直到 EOS（需要冲刷的适配器补一次 `flush()`），再把 planar 帧交错累积、把 interleaved 块原样拼接。它不写 ring、不重采样、不处理 seek/停止/取消，也不走旧的整块 metadata 回退路径。
+`AudioDecodeProcess`，测试专用的同步整段解码入口：构造即解完，交出合并后的 interleaved PCM、最后一帧覆盖后的解码 spec 与拉包计数。它不自己按 codec 分支，而是和播放任务泵一样经 `createCodecAdapter()` 选**码流适配器**，逐块拉**源格式 PCM 块**直到 EOS（需要冲刷的适配器在 EOS 协议里补一次冲刷），再把 planar 帧交错累积、把 interleaved 块原样拼接。它不写 ring、不重采样、不处理 seek/停止/取消，也不走旧的整块 metadata 回退路径。
 _Avoid_: 「离线解码器」「整段播放器」——它只服务覆盖度、包供给与媒体冒烟的量测，生产播放链不经过它
 
 ## 播放状态
