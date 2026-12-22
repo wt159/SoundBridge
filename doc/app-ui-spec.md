@@ -1884,6 +1884,8 @@ Clear all <n> tracks?   [CLEAR]  [CANCEL]    确认态（未发任何命令）
 
 **注（2026-12-22，内部重构，无对外行为变化）**：内嵌文本歌词的收尾收拢到提取器基类 `ExtractorHelper`——公共层持有一份 `lyrics_tag::Collector`（`lyricsCollector()`）与收尾后的最终文本，`finishLyrics(m_dataSource)` 统一落 `m_lyrics` 并在最终为空且曾拒绝时发唯一一条 `lyrics rejected` `LOGW`；`getLyrics()` 改为基类默认实现返回该文本。上一注「P1+P2 共 9 个提取器 override」「各自缓存」为时点原文保留：现由 9 个格式在 init 期只投候选，不再各自 override `getLyrics()` 或各存 `m_lyrics`；各容器读取 / 归一 / 回退规则与空串边界（含 ASF 手写回退、`.w64`/`.au`/`.nsp`/`.amr`、网络源）全部不变，`SOUNDBRIDGE_ABI_VERSION` 仍 2，判据 / 锚点 / ctest 目标数不变。
 
+**注（2026-12-22，内部重构，无对外行为变化）**：SDK 只读面新增 `soundbridge::TrackRecord` 与 `Player::trackRecord(int)` / `Player::trackRecords()`（契约见 [`player-state-contract.md`](player-state-contract.md) §4.7，非虚只读、发布点快照，`SOUNDBRIDGE_ABI_VERSION` 保持 2、`TrackInfo` / `PlayerCallbacks` 一字未动）；`PlayerController::onPlaylistChanged` 由逐首回查 `trackDuration` / `trackDirectory` 与列表尾回查 `trackLyrics` 改为一次 `trackRecords()` 遍历组装视图，`PlayerViewState` 字段、可见结果、判据 / 锚点 / ctest 目标数均不变。
+
 ## 11. 变更记录
 
 - 2026-11-21：定稿。地图 [#216](https://github.com/wt159/SoundBridge/issues/216) 收口；规格与 ADR 0012 同时落地。既有 SDK 规格零改动，`player-state-contract.md` 只加一行纯新增指针。

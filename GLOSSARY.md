@@ -132,6 +132,10 @@ _Avoid_: 「刷新时机」「同步点」——前者暗示定时拉取，后�
 发布点一次性整批写入的唯一有序条目结构（每条含 index / name / id / durationMs / directory / lyrics）。`trackDuration` / `trackDirectory` / `trackLyrics`、`currentTrackName` 与 `onPlaylistChanged` 的 `TrackInfo` 列表都从这一份派生；它不按查询重建，也不是按字段拆开的四张 index 映射表。
 _Avoid_: 「列表缓存」「索引表」——缓存暗示可旧可新，索引表暗示多张表拼装
 
+**曲目记录**：
+发布点快照里一条曲目的只读全字段拷贝（`soundbridge::TrackRecord`：index / name / id / durationMs / directory / lyrics）。`Player::trackRecord(index)` 与 `Player::trackRecords()` 从同一份快照一次取齐；旧的 `trackDuration` / `trackDirectory` / `trackLyrics` / `currentTrackName` 保留为同一条快照上的薄委托。app 的列表帧只读一次 `trackRecords()` 组装视图，不逐首回查单字段。
+_Avoid_: 「TrackInfo」——回调载荷只含 index / name / id，不是全记录；「列表副本」——它是发布点快照的拷贝，不是第二真相源
+
 ## IO 执行器
 
 两类后台 IO 线程（切歌重开 `SwitchOpenExecutor`、目录扫描 `ScanExecutor`）共用起停与退场外壳，队列与作业语义仍各自持有（ADR 0021 决策 4：不复用同一实例）。

@@ -1603,17 +1603,27 @@ void checkScannedTracks(soundbridge::Player &player, MockPlayerCallbacks &callba
     const int count = static_cast<int>(expected.size());
     CHECK_MESSAGE(player.trackCount() == count, "trackCount=" << player.trackCount());
     CHECK_MESSAGE(callback.error_count.load() == 0, "error_count=" << callback.error_count.load());
+    const std::vector<soundbridge::TrackRecord> records = player.trackRecords();
+    REQUIRE_MESSAGE(static_cast<int>(records.size()) == count,
+                    "trackRecords=" << records.size());
     for (size_t i = 0; i < expected.size(); ++i) {
         INFO("fixture " << expected[i].name);
         const int index = trackIndexOf(callback, expected[i].name);
         REQUIRE_MESSAGE(index >= 0, "missing " << expected[i].name);
         CHECK(player.trackLyrics(index) == expected[i].lyrics);
+        CHECK(player.trackRecord(index).lyrics == expected[i].lyrics);
+        CHECK(records[static_cast<size_t>(index)].lyrics == expected[i].lyrics);
         /* 歌词解析不改变既有探测结果：同一批条目的时长仍为正。 */
         CHECK(player.trackDuration(index) > 0);
+        CHECK(player.trackRecord(index).durationMs == player.trackDuration(index));
     }
     /* 越界一律空串。 */
     CHECK(player.trackLyrics(-1).empty());
     CHECK(player.trackLyrics(count).empty());
+    CHECK(player.trackRecord(-1).index == -1);
+    CHECK(player.trackRecord(count).index == -1);
+    CHECK(player.trackRecord(-1).lyrics.empty());
+    CHECK(player.trackRecord(count).lyrics.empty());
 }
 
 } // namespace

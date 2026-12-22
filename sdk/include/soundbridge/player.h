@@ -23,6 +23,18 @@ struct TrackInfo {
     std::string id;
 };
 
+// 发布点快照里一条曲目的全字段只读拷贝（契约 §4.7）：字段口径与 onPlaylistChanged
+// 发布点同批构建的 MusicIndex 快照一一对应。越界读取返回默认记录
+// （index == -1、空串、durationMs == 0）。
+struct TrackRecord {
+    int index           = -1;
+    std::string name;
+    std::string id;
+    uint64_t durationMs = 0;
+    std::string directory;
+    std::string lyrics;
+};
+
 struct PlayerConfig {
     std::string logDirectory;
     bool autoSkipOnError = true;
@@ -125,6 +137,19 @@ public:
     //   不打印歌词正文），探测与入列不受影响。
     // - 列表变化后旧下标即失效；调用方以 onPlaylistChanged 为准刷新快照。
     std::string trackLyrics(int index) const;
+    // 发布点快照里第 index 条的**整条曲目记录**。**非虚成员函数**，ABI 不变
+    // （契约见 doc/player-state-contract.md §4.7）：
+    // - 一次返回 index / name / id / durationMs / directory / lyrics；字段取值与
+    //   trackDuration / trackDirectory / trackLyrics 及 TrackInfo 出自同一份快照。
+    // - 读的是 onPlaylistChanged 发布点建的快照，**不**活读内部条目；不入队、
+    //   不碰 WorkQueue，属纯读取，可从回调内调用。
+    // - index 越界返回默认记录（index == -1、空串、0）；列表变化后旧下标即失效。
+    TrackRecord trackRecord(int index) const;
+    // 发布点快照的**全部曲目记录**（按列表顺序；每条的 index 即其位置）。
+    // **非虚成员函数**，ABI 不变（契约见 doc/player-state-contract.md §4.7）：
+    // - 一次读取整表；尚未发布或列表为空时返回空表。纯读取，可从回调内调用。
+    // - 字段口径与 trackRecord(index) 逐项相同；旧单字段查询是同一快照上的薄委托。
+    std::vector<TrackRecord> trackRecords() const;
 
     // Settings
     void setPlaybackMode(PlaybackMode mode);

@@ -263,6 +263,71 @@ TEST_SUITE("PublicPlayer")
         CHECK(player.trackDirectory(-1).empty());
     }
 
+    /* 契约 §4.7：整条曲目记录一次取齐，字段与按条单字段查询一致；空表 / 越界返回默认值。 */
+    TEST_CASE("Track records snapshot carries every field and matches single-field queries")
+    {
+        TempMediaDir temp("playerrecord");
+        const std::string first  = temp.write("first.wav", makeToneWavBytes(2));
+        const std::string second = temp.write("second.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!first.empty(), "cannot synthesize first.wav");
+        REQUIRE_MESSAGE(!second.empty(), "cannot synthesize second.wav");
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        /* 快照尚未发布：整表为空，按条返回默认记录。 */
+        CHECK(player.trackRecords().empty());
+        const soundbridge::TrackRecord empty = player.trackRecord(0);
+        CHECK(empty.index == -1);
+        CHECK(empty.name.empty());
+        CHECK(empty.id.empty());
+        CHECK(empty.durationMs == 0);
+        CHECK(empty.directory.empty());
+        CHECK(empty.lyrics.empty());
+
+        player.addMusicDirectory(temp.dir());
+        auto start = std::chrono::steady_clock::now();
+        while (player.trackCount() < 2) {
+            auto elapsed = std::chrono::steady_clock::now() - start;
+            if (elapsed > std::chrono::milliseconds(5000)) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        REQUIRE_MESSAGE(player.trackCount() == 2, "扫到 " << player.trackCount() << " 个");
+
+        const std::vector<soundbridge::TrackRecord> records = player.trackRecords();
+        REQUIRE(records.size() == 2);
+        const std::map<int, std::string> names = callback.playlistSnapshot();
+        for (int i = 0; i < 2; ++i) {
+            const soundbridge::TrackRecord &record = records[static_cast<size_t>(i)];
+            const soundbridge::TrackRecord single = player.trackRecord(i);
+            CHECK(record.index == i);
+            CHECK(record.name == names.at(i));
+            CHECK(record.id == single.id);
+            CHECK(record.durationMs == player.trackDuration(i));
+            CHECK(record.durationMs > 0);
+            CHECK(record.directory == player.trackDirectory(i));
+            CHECK(!record.directory.empty());
+            CHECK(record.lyrics == player.trackLyrics(i));
+            CHECK(record.lyrics.empty());
+            CHECK(single.index == record.index);
+            CHECK(single.name == record.name);
+            CHECK(single.durationMs == record.durationMs);
+            CHECK(single.directory == record.directory);
+            CHECK(single.lyrics == record.lyrics);
+        }
+        const soundbridge::TrackRecord outOfRange = player.trackRecord(2);
+        CHECK(outOfRange.index == -1);
+        CHECK(outOfRange.name.empty());
+        CHECK(outOfRange.id.empty());
+        CHECK(outOfRange.durationMs == 0);
+        CHECK(outOfRange.directory.empty());
+        CHECK(outOfRange.lyrics.empty());
+    }
+
     /* 契约 §4.4 的空串第一条：URL 来源的 fileDir 是 URL 前缀而非目录。
        判定点是 FileProperties::parseFileName（与扩展名剥离共用同一处前缀检查）。 */
     TEST_CASE("URL sources are marked so the directory channel stays empty")
