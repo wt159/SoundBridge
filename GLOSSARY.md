@@ -116,6 +116,14 @@ _Avoid_: 「刷新时机」「同步点」——前者暗示定时拉取，后�
 发布点一次性整批写入的唯一有序条目结构（每条含 index / name / id / durationMs / directory / lyrics）。`trackDuration` / `trackDirectory` / `trackLyrics`、`currentTrackName` 与 `onPlaylistChanged` 的 `TrackInfo` 列表都从这一份派生；它不按查询重建，也不是按字段拆开的四张 index 映射表。
 _Avoid_: 「列表缓存」「索引表」——缓存暗示可旧可新，索引表暗示多张表拼装
 
+## IO 执行器
+
+两类后台 IO 线程（切歌重开 `SwitchOpenExecutor`、目录扫描 `ScanExecutor`）共用起停与退场外壳，队列与作业语义仍各自持有（ADR 0021 决策 4：不复用同一实例）。
+
+**执行器外壳**：
+`sdk/` 内两类 IO 执行器共用的线程生命周期（`ExecutorShell`）：启动一条专用线程、停止时持锁丢弃尚未执行的作业、唤醒线程并至多等 `graceMs`（200 ms），超时即 `detach`（ADR 0020 决策 5 / ADR 0021 决策 7）。它不定义队列形态、提交方式与有界等待；`SwitchOpenExecutor` 的有界等待队列与 `ScanExecutor` 的深度 1 替换槽都不在外壳里。
+_Avoid_: 「线程池」「通用执行器」——前者不是池（各一条专用线程、不复用），后者暗示可替换队列语义
+
 ## 坏输入
 
 四类坏法 + 一条结论。完整规格在 `doc/bad-input-spec.md`。

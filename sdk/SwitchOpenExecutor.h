@@ -1,13 +1,12 @@
 #pragma once
 
-#include "NonCopyable.hpp"
+#include "ExecutorShell.h"
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <thread>
 
 namespace sdk {
 
@@ -18,11 +17,9 @@ namespace sdk {
 // 等 50 ms 拿结果，超时就把收尾交给完成回调。执行器本身串行：同一时刻至多一次
 // 重开，句柄预算与「在途 open 不可取消」的代价都可推。
 //
-// 退场（ADR 0020 决策 5）：shutdown 最多等 graceMs，仍未返回就 detach。滞留线程
-// 只持有本文件的共享状态与请求值，不引用 MusicPlayList / MusicPlayer，进程退出
-// 由 OS 回收。**不允许**为了「无线程泄漏」改成无限 join——退出会被 SMB 60 s /
-// NFS 无限重试顶住。
-class SwitchOpenExecutor : NonCopyable {
+// 线程起停与退场（最多等 graceMs，超时 detach，ADR 0020 决策 5）由共用的执行器
+// 外壳承担；队列与有界等待归本类（与扫描执行器不复用，ADR 0021 决策 4）。
+class SwitchOpenExecutor : public ExecutorShell {
 public:
     enum class WaitResult {
         Completed, // job 已返回，调用线程可安全读取 job 写入的结果
@@ -49,18 +46,9 @@ private:
     };
 
     // 必须由 shared_ptr 持有：detach 之后的线程仍要访问它。
-    struct Shared {
-        std::mutex mutex;
-        std::condition_variable wake;
-        std::condition_variable idle;
+    struct Shared : State {
         std::deque<std::shared_ptr<Job>> jobs;
-        bool stopping = false;
-        bool exited   = false;
     };
-
-    std::shared_ptr<Shared> m_shared;
-    std::thread m_thread;
-    bool m_shutdown = false;
 };
 
 } // namespace sdk
