@@ -18,7 +18,7 @@
 - 列表的可见行 ↔ 全局下标映射、过滤与一次性编辑锚点只归 `PlaylistView`（`playlistview.{h,cpp}`）；不要把这些平行状态重新写回 `MainWindow` 字段，主列表与面板都只消费它给出的 `PlaylistRow` 与落点。
 - `PlayerController` 负责把 `std::string` 转成 `QString`，以及把播放状态整理成 `PlayerViewState`；不要把这些转换散回 `MainWindow`。
 - `MainWindow` 里已有大量旧式 `connect(... SIGNAL ... SLOT ...)`；在这个目录内改动时先跟随现状，不混入另一套信号风格造成半新半旧。
-- 浮层一律挂在 `PopupPanel` 底座上：`Qt::Popup` + 自绘，关闭时机（点外 / Esc）、焦点回触发按钮、上方空间不足翻转都在底座里，子类只管内容。`QMenu` / 非模态 `QDialog` **不得作为浮层底座**，也不要新增第二套浮层机制（ADR 0015）。模态文件/目录选择（`QFileDialog`，入口 `btn_add` 系列）不属浮层范畴，见 `doc/app-ui-spec.md` §8.10 与 ADR 0015 追加注记。
+- 浮层一律挂在 `PopupPanel` 底座上：`Qt::Popup` + 自绘，关闭时机（点外 / Esc）、焦点回触发按钮、上方空间不足翻转都在底座里，子类只管内容。定位算式归 `placeNearAnchor` / `fitPopupHeight` 纯函数（只吃矩形与尺寸，不碰控件/屏幕）；子类只覆写 `initialFocusWidget()` 回答初始焦点，不重写 `popup()`，也不在 `showEvent` 里写焦点。`QMenu` / 非模态 `QDialog` **不得作为浮层底座**，也不要新增第二套浮层机制（ADR 0015）。模态文件/目录选择（`QFileDialog`，入口 `btn_add` 系列）不属浮层范畴，见 `doc/app-ui-spec.md` §8.10 与 ADR 0015 追加注记。
 - 持久化项集中在 `QSettings` 的三个命名区：`window/*`（窗口几何与最大化）、`playback/*`（播放参数：模式、autoSkip、音量、静音）、`library/*`（曲库级本地状态：收藏集合）。键表以 `doc/app-ui-spec.md` §6.1 为准，新增键必须先登记。
 
 ## ANTI-PATTERNS

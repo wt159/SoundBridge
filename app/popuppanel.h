@@ -2,6 +2,9 @@
 
 #include "playlistview.h"
 
+#include <QPoint>
+#include <QRect>
+#include <QSize>
 #include <QStringList>
 #include <QVector>
 #include <QWidget>
@@ -13,11 +16,30 @@ class QListWidgetItem;
 class QPushButton;
 class QSlider;
 
+// 浮层定位（规格 §8.7）：水平居中于锚点、垂直优先在上方、上方放不下翻转、
+// 最后钳制到可用区域。纯算式，不碰 QWidget / QScreen，几何判据可直接按矩断言。
+struct PopupPlacement {
+    QPoint topLeft;
+    // true = 上方放不下，翻到了锚点下方。
+    bool flippedBelow;
+};
+
+PopupPlacement placeNearAnchor(const QRect &anchorGlobal, const QRect &availableArea,
+                               const QSize &panelSize, int gap);
+
+// 可用高度适配：取锚点上下较大一侧，可用高度不足时压缩到 preferredHeight 以下，
+// 但不低于 min(minHeight, preferredHeight)。
+int fitPopupHeight(const QRect &anchorGlobal, const QRect &availableArea, int preferredHeight,
+                   int minHeight, int gap);
+
 // 浮层底座（ADR 0015）：自绘 QWidget + Qt::Popup。
 //
 // - 点外部关闭由 popup grab 提供；Esc 显式处理；关闭后焦点回到触发按钮。
 // - 定位见规格 doc/app-ui-spec.md §8.7：水平居中于触发按钮，垂直优先在上方，
 //   上方空间不足时翻转到下方，并钳制到屏幕可用区域。
+// - 打开顺序固定：解析一次屏幕与锚点 → 定尺寸 → placeNearAnchor → show() →
+//   把初始焦点交给 initialFocusWidget()。子类只回答「打开后谁拿焦点」，
+//   不重写 popup()，也不在 showEvent 里抢焦点。
 class PopupPanel : public QWidget {
     Q_OBJECT
 
@@ -25,8 +47,8 @@ public:
     PopupPanel(const QString &panelObjectName, QWidget *anchor);
     ~PopupPanel() override;
 
-    // 按可用空间定尺寸、定位、显示并取焦点。
-    virtual void popup();
+    // 按可用空间定尺寸、定位、显示并取初始焦点。
+    void popup();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -34,10 +56,10 @@ protected:
 
     void setPreferredSize(int width, int height);
     QWidget *anchor() const;
+    // 打开后拿初始焦点的控件；nullptr 表示由浮层自身取焦点。
+    virtual QWidget *initialFocusWidget() const;
 
 private:
-    void positionNearAnchor();
-
     QWidget *m_anchor;
     int m_preferredWidth;
     int m_preferredHeight;
@@ -58,7 +80,7 @@ signals:
     void mutedChanged(bool muted);
 
 protected:
-    void showEvent(QShowEvent *event) override;
+    QWidget *initialFocusWidget() const override;
 
 private slots:
     void sliderValueChanged(int value);
@@ -98,7 +120,7 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent *event) override;
     void hideEvent(QHideEvent *event) override;
-    void showEvent(QShowEvent *event) override;
+    QWidget *initialFocusWidget() const override;
 
 private slots:
     void listItemClicked(QListWidgetItem *item);
@@ -143,7 +165,7 @@ signals:
     void openUrlRequested();
 
 protected:
-    void showEvent(QShowEvent *event) override;
+    QWidget *initialFocusWidget() const override;
 
 private slots:
     void openFilesClicked();
@@ -169,15 +191,13 @@ public:
     // 当前输入的已剥空白值；提交槽用它做预检（§8.11）。
     QString url() const;
 
-    // 显示前清空输入并让输入框取焦点（§8.11「每次打开」）。
-    void popup() override;
-
 signals:
     // 已关闭浮层后发出；空串表示用户提交了空输入（等同 CANCEL）。
     void urlSubmitted(const QString &url);
 
 protected:
     void showEvent(QShowEvent *event) override;
+    QWidget *initialFocusWidget() const override;
 
 private slots:
     void submitClicked();

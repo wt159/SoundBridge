@@ -358,6 +358,7 @@ private slots:
     void v7_qrc_files_exist_on_disk();
     void v9_popup_geometry_within_bounds_and_off_anchor();
     void v10_popup_flags_esc_and_focus_return();
+    void v11_popup_placement_pure_and_initial_focus();
 
     // ---- F 区（收藏，4 条）----
     void f1_favorite_checkable_and_two_qss_branches();
@@ -2063,6 +2064,77 @@ void AppUiTests::v10_popup_flags_esc_and_focus_return()
     /* 关闭后焦点回到触发按钮（ADR 0015 / UI-V10）。offscreen 无活动窗口，
        用窗口内焦点链（QWidget::focusWidget）而不是 QApplication 全局焦点。 */
     QCOMPARE(w->focusWidget(), static_cast<QWidget *>(btnOf(w.get(), "btn_volume")));
+}
+
+void AppUiTests::v11_popup_placement_pure_and_initial_focus()
+{
+    /* 纯定位算式（§8.7）：只吃矩形与尺寸，不碰 QWidget / QScreen。 */
+    const QRect area(0, 0, 1920, 1080);
+    const QSize panel(200, 130);
+
+    /* 上方放得下：水平居中、贴在锚点上方 gap 处、不翻转。 */
+    PopupPlacement above = placeNearAnchor(QRect(900, 600, 100, 40), area, panel, 8);
+    QCOMPARE(above.topLeft, QPoint(850, 462));
+    QCOMPARE(above.flippedBelow, false);
+
+    /* 上方放不下：翻到锚点下方。 */
+    PopupPlacement flipped = placeNearAnchor(QRect(900, 100, 100, 40), area, panel, 8);
+    QCOMPARE(flipped.topLeft, QPoint(850, 148));
+    QCOMPARE(flipped.flippedBelow, true);
+
+    /* 水平钳制：右侧越界拉回可用区域，左侧越界贴左。 */
+    QCOMPARE(placeNearAnchor(QRect(1880, 600, 100, 40), area, panel, 8).topLeft,
+             QPoint(1719, 462));
+    QCOMPARE(placeNearAnchor(QRect(-50, 600, 100, 40), area, panel, 8).topLeft,
+             QPoint(0, 462));
+
+    /* 垂直钳制：翻到下方后底部越界，拉回到可用区域底边。 */
+    const QRect shortArea(0, 0, 300, 200);
+    PopupPlacement clamped = placeNearAnchor(QRect(0, 100, 100, 40), shortArea, panel, 8);
+    QCOMPARE(clamped.topLeft, QPoint(0, 69));
+    QCOMPARE(clamped.flippedBelow, true);
+
+    /* 可用高度适配：上下较大一侧够用则取首选高度，不足则压缩，但不低于下限。 */
+    QCOMPARE(fitPopupHeight(QRect(900, 600, 100, 40), area, 260, 120, 8), 260);
+    QCOMPARE(fitPopupHeight(QRect(100, 10, 100, 40), QRect(0, 0, 300, 300), 260, 120, 8), 241);
+    QCOMPARE(fitPopupHeight(QRect(100, 10, 100, 40), QRect(0, 0, 300, 100), 260, 120, 8), 120);
+    QCOMPARE(fitPopupHeight(QRect(100, 10, 100, 40), QRect(0, 0, 300, 100), 56, 120, 8), 56);
+
+    /* 初始焦点钩子：四个浮层打开后焦点落在各自的初始控件，而不是被底座收回自身。 */
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    w->show();
+    QTest::qWait(30);
+    fake.state.playlist = (QStringList() << "A" << "B");
+    fake.state.currentTrackIndex = 0;
+    inject(w.get(), &fake);
+
+    VolumePopup *volume = w->findChild<VolumePopup *>("mVolumePopup");
+    PlaylistPopup *panelPopup = w->findChild<PlaylistPopup *>("mPlaylistPopup");
+    QWidget *addPopup = w->findChild<QWidget *>("mAddPopup");
+    QWidget *urlPopup = w->findChild<QWidget *>("mUrlPopup");
+    QVERIFY(volume != nullptr && panelPopup != nullptr && addPopup != nullptr && urlPopup != nullptr);
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_volume_clicked"));
+    QCOMPARE(volume->focusWidget(), static_cast<QWidget *>(volume->findChild<QWidget *>("mVolumeSlider")));
+    volume->hide();
+    QTest::qWait(20);
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
+    QCOMPARE(panelPopup->focusWidget(), static_cast<QWidget *>(panelPopup->findChild<QWidget *>("mPanelList")));
+    panelPopup->hide();
+    QTest::qWait(20);
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_add_clicked"));
+    QCOMPARE(addPopup->focusWidget(), static_cast<QWidget *>(btnOf(w.get(), "btn_addFiles")));
+    addPopup->hide();
+    QTest::qWait(20);
+
+    QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
+    QCOMPARE(urlPopup->focusWidget(), static_cast<QWidget *>(urlPopup->findChild<QWidget *>("mUrlEdit")));
+    urlPopup->hide();
+    QTest::qWait(20);
 }
 
 // ============ F 区 ============
