@@ -22,6 +22,7 @@
 #include "mainwindow.h"
 #include "runtimeshape.h"
 #include "subtitlestate.h"
+#include "viewstate.h"
 #include "TestProcess.hpp"
 
 #include "ExtractorFactory.h"
@@ -186,7 +187,13 @@ void removeIni(const QString &key)
     settings.sync();
 }
 
-void inject(MainWindow *w, FakeCommandPort *port) { w->renderPlayerViewState(port->state); }
+/* 测试注入与生产同源：先把原始事实（下标 / 时长 / 位置）派生为视图字段，再渲染。
+   测试只操纵原始事实，不再手填 title / formattedDuration / formattedPosition。 */
+void inject(MainWindow *w, FakeCommandPort *port)
+{
+    deriveViewState(port->state);
+    w->renderPlayerViewState(port->state);
+}
 
 void seedIni(const QString &key, const QVariant &value)
 {
@@ -362,6 +369,7 @@ private slots:
     void v9_popup_geometry_within_bounds_and_off_anchor();
     void v10_popup_flags_esc_and_focus_return();
     void v11_popup_placement_pure_and_initial_focus();
+    void v12_view_state_derivation_pure();
 
     // ---- F 区（收藏，4 条）----
     void f1_favorite_checkable_and_two_qss_branches();
@@ -518,9 +526,7 @@ void AppUiTests::s2_stopped_keeps_title_and_duration()
     fake.state.playlist = (QStringList() << "Song A");
     fake.state.trackIds = (QStringList() << "id-a");
     fake.state.currentTrackIndex = 0;
-    fake.state.title = "Song A";
     fake.state.durationMs = 120000;
-    fake.state.formattedDuration = "02:00";
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
     fake.state.subtitle = "NOW PLAYING";
     inject(w.get(), &fake);
@@ -545,14 +551,12 @@ void AppUiTests::s3_error_subtitle_clears_on_track_change()
     fake.state.playlist = (QStringList() << "Bad" << "Good");
     fake.state.trackIds = (QStringList() << "id-bad" << "id-good");
     fake.state.currentTrackIndex = 0;
-    fake.state.title = "Bad";
     fake.state.subtitle = "FILE IS DAMAGED - CANNOT PLAY - SKIPPED";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(),
              QString("FILE IS DAMAGED - CANNOT PLAY - SKIPPED"));
 
     fake.state.currentTrackIndex = 1;
-    fake.state.title = "Good";
     fake.state.subtitle = "NOW PLAYING";
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
     inject(w.get(), &fake);
@@ -566,7 +570,6 @@ void AppUiTests::s4_duration_65s_label_and_slider()
     m_lastWindow = w.get();
 
     fake.state.durationMs = 65000;
-    fake.state.formattedDuration = "01:05";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mDurationLabel")->text(), QString("01:05"));
     QCOMPARE(w->findChild<QSlider *>("mDurationSlider")->maximum(), 65);
@@ -593,15 +596,12 @@ void AppUiTests::s6_dragging_slider_freezes_position_value()
     m_lastWindow = w.get();
 
     fake.state.durationMs = 100000;
-    fake.state.formattedDuration = "01:40";
     fake.state.positionMs = 40000;
-    fake.state.formattedPosition = "00:40";
     inject(w.get(), &fake);
 
     QSlider *slider = w->findChild<QSlider *>("mDurationSlider");
     slider->setSliderDown(true);
     fake.state.positionMs = 60000;
-    fake.state.formattedPosition = "01:00";
     inject(w.get(), &fake);
     /* 按住期间：滑块不跟随位置回调（渲染守卫 isSliderDown），位置标签仍更新。 */
     QCOMPARE(slider->value(), 40);
@@ -616,7 +616,6 @@ void AppUiTests::s7_release_seeks_and_position_updates()
     m_lastWindow = w.get();
 
     fake.state.durationMs = 100000;
-    fake.state.formattedDuration = "01:40";
     inject(w.get(), &fake);
 
     QSlider *slider = w->findChild<QSlider *>("mDurationSlider");
@@ -627,7 +626,6 @@ void AppUiTests::s7_release_seeks_and_position_updates()
 
     /* 位置回调随后到达：标签更新（UI-S7 后半）。 */
     fake.state.positionMs = 30000;
-    fake.state.formattedPosition = "00:30";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mPositionLabel")->text(), QString("00:30"));
 }
@@ -660,7 +658,6 @@ void AppUiTests::s9_switching_subtitle_hysteresis_and_settle()
     fake.state.playlist             = (QStringList() << "A" << "B");
     fake.state.trackIds             = (QStringList() << "id-a" << "id-b");
     fake.state.currentTrackIndex    = 0;
-    fake.state.title                = "A";
     fake.state.subtitle             = "NOW PLAYING";
     fake.state.playerState          = static_cast<int>(soundbridge::PlayerState::Playing);
     inject(w.get(), &fake);
@@ -698,7 +695,6 @@ void AppUiTests::s10_switching_subtitle_cleared_by_empty_and_error()
     fake.state.playlist             = (QStringList() << "A" << "B");
     fake.state.trackIds             = (QStringList() << "id-a" << "id-b");
     fake.state.currentTrackIndex    = 0;
-    fake.state.title                = "A";
     fake.state.subtitle             = "NOW PLAYING";
     fake.state.playerState          = static_cast<int>(soundbridge::PlayerState::Playing);
     inject(w.get(), &fake);
@@ -821,9 +817,7 @@ void AppUiTests::s11_position_frames_only_advance_position()
     fake.state.currentTrackIndex = 0;
     fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
     fake.state.durationMs        = 300000;
-    fake.state.formattedDuration = "05:00";
     fake.state.positionMs        = 0;
-    fake.state.formattedPosition = "00:00";
     fake.state.subtitle          = "NOW PLAYING";
 
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
@@ -855,7 +849,6 @@ void AppUiTests::s11_position_frames_only_advance_position()
     /* 身份不变、只推进位置的连续帧。 */
     for (int second = 1; second <= 50; ++second) {
         fake.state.positionMs        = qulonglong(second) * 1000;
-        fake.state.formattedPosition = QString("00:%1").arg(second, 2, 10, QChar('0'));
         inject(w.get(), &fake);
     }
 
@@ -902,7 +895,6 @@ void AppUiTests::s12_position_frames_keep_duration_snapshot()
     bool payloadStable                        = true;
     for (int second = 1; second <= 1000; ++second) {
         fake.state.positionMs        = qulonglong(second) * 1000;
-        fake.state.formattedPosition = QString("00:%1").arg(second % 60, 2, 10, QChar('0'));
         inject(w.get(), &fake);
         payloadStable = payloadStable && (fake.state.playlistDurationsMs == durationsBefore)
                         && (list->item(0) == firstItem) && (list->count() == 1000);
@@ -979,8 +971,8 @@ void AppUiTests::l4_list_click_forwards_index_without_side_effects()
                                       Q_ARG(QListWidgetItem *, list->item(1))));
     QCOMPARE(fake.countOf("selectTrack"), 1);
     QCOMPARE(fake.lastArgOf("selectTrack"), QString("1"));
-    /* 未注入新状态：界面无可见变化、无弹窗。 */
-    QCOMPARE(w->findChild<QLabel *>("mNowPlayingTitle")->text(), QString("—"));
+    /* 未注入新状态：界面无可见变化（注入帧派生的标题仍是当前曲目 Row 0）、无弹窗。 */
+    QCOMPARE(w->findChild<QLabel *>("mNowPlayingTitle")->text(), QString("Row 0"));
     QCOMPARE(topLevelCount(), baselineTopLevel);
 }
 
@@ -1669,7 +1661,6 @@ void AppUiTests::e7_error_subtitle_restored_after_next_track()
              QString("FORMAT NOT SUPPORTED - SKIPPED"));
 
     fake.state.currentTrackIndex = 1;
-    fake.state.title = "Next";
     fake.state.subtitle = "IDLE";
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Stopped);
     inject(w.get(), &fake);
@@ -2248,7 +2239,6 @@ void AppUiTests::f2_favorite_survives_restart()
         fake1.state.playlist = (QStringList() << "Track A");
         fake1.state.trackIds = (QStringList() << "track-a");
         fake1.state.currentTrackIndex = 0;
-        fake1.state.title = "Track A";
         inject(w1.get(), &fake1);
         QVERIFY(btnOf(w1.get(), "btn_favorite")->isEnabled());
         QTest::mouseClick(btnOf(w1.get(), "btn_favorite"), Qt::LeftButton);
@@ -2264,7 +2254,6 @@ void AppUiTests::f2_favorite_survives_restart()
     fake2.state.playlist = (QStringList() << "Track A");
     fake2.state.trackIds = (QStringList() << "track-a");
     fake2.state.currentTrackIndex = 0;
-    fake2.state.title = "Track A";
     inject(w2.get(), &fake2);
     QCOMPARE(btnOf(w2.get(), "btn_favorite")->isChecked(), true);
 }
@@ -2280,18 +2269,15 @@ void AppUiTests::f3_favorite_marker_follows_track_switch()
     fake.state.playlist = (QStringList() << "A" << "B");
     fake.state.trackIds = (QStringList() << "id-a" << "id-b");
     fake.state.currentTrackIndex = 0;
-    fake.state.title = "A";
     inject(w.get(), &fake);
     QTest::mouseClick(btnOf(w.get(), "btn_favorite"), Qt::LeftButton);
     QCOMPARE(btnOf(w.get(), "btn_favorite")->isChecked(), true);
 
     fake.state.currentTrackIndex = 1;
-    fake.state.title = "B";
     inject(w.get(), &fake);
     QCOMPARE(btnOf(w.get(), "btn_favorite")->isChecked(), false);
 
     fake.state.currentTrackIndex = 0;
-    fake.state.title = "A";
     inject(w.get(), &fake);
     QCOMPARE(btnOf(w.get(), "btn_favorite")->isChecked(), true);
 }
@@ -2504,7 +2490,6 @@ void AppUiTests::m3_panel_row_click_selects_and_closes()
 
     /* 主列表选中同步（UI-M3）。 */
     fake.state.currentTrackIndex = 2;
-    fake.state.title = "C";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QListWidget *>("mListWidget")->currentRow(), 2);
 }
@@ -3676,7 +3661,6 @@ void AppUiTests::lib4_first_track_becomes_current_row_zero()
     fake.state.currentTrackIndex = 0;
     fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Stopped);
     fake.state.subtitle          = "IDLE";
-    fake.state.title             = "first.wav";
     inject(w.get(), &fake);
 
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
@@ -3716,7 +3700,6 @@ void AppUiTests::lib5_set_folder_chains_clear_then_scan_and_writes_key()
     /* 第二步：空帧到达后才提交扫描——clearPlaylistSync 内置 cancelScan（ADR 0021 决策 6）。 */
     fake.state.playlist.clear();
     fake.state.currentTrackIndex = -1;
-    fake.state.title             = "—";
     inject(w.get(), &fake);
     QCOMPARE(fake.countOf("addMusicDirectory"), 1);
     QCOMPARE(fake.lastArgOf("addMusicDirectory"), QDir(target).absolutePath());
@@ -4890,6 +4873,47 @@ void AppUiTests::lyr13_lyrics_session_pure_priority_bom_reload()
     QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Empty));
     QVERIFY(load.lyrics.isEmpty());
     QCOMPARE(reads.size(), readsBefore);
+}
+
+// 视图状态派生与测试替身同源：`title` / `formattedDuration` / `formattedPosition`
+// 只在 `deriveViewState()` 一处计算，生产发布与测试注入（`inject()`）共用。
+void AppUiTests::v12_view_state_derivation_pure()
+{
+    PlayerViewState state;
+    state.playlist = (QStringList() << "A" << "B");
+    state.currentTrackIndex = 1;
+    state.durationMs = 125000;
+    state.positionMs = 65000;
+    deriveViewState(state);
+    QCOMPARE(state.title, QString("B"));
+    QCOMPARE(state.formattedDuration, QString("02:05"));
+    QCOMPARE(state.formattedPosition, QString("01:05"));
+
+    /* 越界 / 空列表：标题回落占位符；格式化只看原始毫秒。 */
+    state.currentTrackIndex = 2;
+    state.durationMs = 0;
+    state.positionMs = 0;
+    deriveViewState(state);
+    QCOMPARE(state.title, QString("—"));
+    QCOMPARE(state.formattedDuration, QString("00:00"));
+    QCOMPARE(state.formattedPosition, QString("00:00"));
+
+    state.currentTrackIndex = -1;
+    deriveViewState(state);
+    QCOMPARE(state.title, QString("—"));
+
+    /* 生产发布路径与测试注入同源：inject() 先派生再渲染，测试只填原始事实。 */
+    FakeCommandPort fake;
+    std::unique_ptr<MainWindow> w(makeWindow(&fake));
+    m_lastWindow = w.get();
+    fake.state.playlist = (QStringList() << "A" << "Song B");
+    fake.state.currentTrackIndex = 1;
+    fake.state.durationMs = 125000;
+    fake.state.positionMs = 65000;
+    inject(w.get(), &fake);
+    QCOMPARE(w->findChild<QLabel *>("mNowPlayingTitle")->text(), QString("Song B"));
+    QCOMPARE(w->findChild<QLabel *>("mDurationLabel")->text(), QString("02:05"));
+    QCOMPARE(w->findChild<QLabel *>("mPositionLabel")->text(), QString("01:05"));
 }
 
 void AppUiTests::shape1_install_state_skips_default_probe()

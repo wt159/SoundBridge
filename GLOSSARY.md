@@ -241,6 +241,10 @@ _Avoid_: 「列表视图」「视图模型」——它不是控件、不发信�
 `app/lyricssession.{h,cpp}` 的 `LyricsSession`：同目录 `.lrc` 优先、内嵌文本歌词兜底、不合并的唯一加载逻辑。它持有已加载身份键与内嵌原文，只有两者任一变化才重载（位置帧不触碰）；经可注入的文件读取 seam 读 `.lrc`，在会话里剥 UTF-8 BOM 并定优先级与重载判定，输出 `Empty` / `NoLyrics` / `Lines` 三态结果（带定位路径、生效来源路径与读取失败标记）。窗口只把结果交给 `LyricsView` 并记日志。
 _Avoid_: 「歌词缓存」——缓存暗示可旧可新；「歌词解析器」——解析仍是 `parseLrc()` 的职责
 
+**视图状态派生**：
+`app/viewstate.{h,cpp}` 的 `deriveViewState(PlayerViewState&)`：`title` / `formattedDuration` / `formattedPosition` 三个派生字段的唯一算式（标题取 `playlist[currentTrackIndex]`、越界落「—」，两个时间串走 `listrow::formatTime`）。生产 `PlayerController::publishViewState()` 与测试注入 `inject()` 都调用它，测试只操纵下标 / 时长 / 位置等原始事实，不再手填派生串。
+_Avoid_: 「格式化副本」「标题缓存」——它们只是同一函数按当前原始事实算出的结果
+
 **音量（软件增益）**：
 对已格式化 PCM 逐样本施加的缩放系数，取值 0–100，100 等于原样输出。它不是设备音量、不是系统音量，也不是「响度」——它只改数字，不改任何硬件状态。
 _Avoid_: 设备音量、系统音量、响度
