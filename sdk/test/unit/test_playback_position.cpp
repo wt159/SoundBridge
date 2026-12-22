@@ -4,6 +4,7 @@
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
 #include <ExtractorHelper.hpp>
+#include <PositionSession.h>
 #include <doctest/doctest.h>
 #include <algorithm>
 #include <chrono>
@@ -238,5 +239,49 @@ TEST_SUITE("PlaybackPosition")
         CHECK_MESSAGE(decoder.durationMs() == 12345, "播放期间时长必须保持不变");
 
         decoder.stop();
+    }
+}
+
+// 位置会话纯状态（规格 §3 / §5 / #88）：乱序 / 迟到 / seek / 换曲的判定都在
+// PositionSession 内部，不依赖 MusicPlayer、解码线程或真实音频。
+TEST_SUITE("PositionSession")
+{
+    TEST_CASE("same session accepts monotonic positions and drops rewinds")
+    {
+        sdk::PositionSession session;
+        const uint64_t epoch = session.begin();
+        CHECK(epoch == 1);
+        CHECK(session.commit(epoch, 7, 100, true));        // 新会话首报
+        CHECK(session.commit(epoch, 7, 125, false));
+        CHECK(session.commit(epoch, 7, 125, false));       // 相等仍是单调
+        CHECK_FALSE(session.commit(epoch, 7, 120, false)); // 同刻回投乱序的旧值
+        CHECK(session.commit(epoch, 7, 150, false));       // 丢弃旧值不破坏基准
+    }
+
+    TEST_CASE("starting a new session invalidates in-flight samples")
+    {
+        sdk::PositionSession session;
+        const uint64_t first = session.begin();
+        REQUIRE(session.commit(first, 3, 500, true));
+        const uint64_t second = session.begin(); // seek 或换曲
+        CHECK(second == first + 1);
+        CHECK_FALSE(session.commit(first, 3, 600, false)); // 旧会话迟到样本
+        CHECK(session.commit(second, 3, 50, true));        // seek 允许合法回退
+        CHECK(session.commit(second, 3, 75, false));
+        CHECK_FALSE(session.commit(second, 3, 60, false)); // 新基准建立后继续单调
+    }
+
+    TEST_CASE("samples from another track owner are rejected")
+    {
+        sdk::PositionSession session;
+        const uint64_t epoch = session.begin();
+        REQUIRE(session.commit(epoch, 1, 400, true));
+        CHECK_FALSE(session.commit(epoch, 2, 410, false)); // 旧曲迟到不得写进本曲
+        CHECK(session.commit(epoch, 1, 425, false));       // 拒绝不污染当前基准
+        // 换曲首报（resetFloor）：开新会话后归属与基准一起换到新曲。
+        const uint64_t next = session.begin();
+        CHECK(session.commit(next, 2, 0, true));
+        CHECK(session.commit(next, 2, 25, false));
+        CHECK_FALSE(session.commit(next, 1, 900, false));
     }
 }
