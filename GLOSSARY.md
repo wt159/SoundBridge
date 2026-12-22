@@ -75,7 +75,7 @@ _Avoid_: 「魔数嗅探器」「扩展名映射表」——前者指提取器�
 `AudioStreamDecoder` 内部收成三个私有单元：播放任务泵、PCM 输出阶段，以及两者与 codec 之间的码流适配器接缝。它们都不是公开 interface。
 
 **码流适配器**：
-播放任务泵与某一种 codec 之间的窄 pull 式接口（`CodecAdapter` 接缝）：`open` / `nextChunk` / `seekTo` / `flush` / `md5Mismatch`，产出只有源格式 PCM 块或 `Continue` / `HoleSkipped` / `EndOfStream` / `Error`。FLAC、Vorbis、PCM、FFmpeg 四种 codec 各自实现；适配器自己持有格式对象，从泵给的拉取里取数，不回调泵。
+播放任务泵或解码量测仪器与某一种 codec 之间的窄 pull 式接口（`CodecAdapter` 接缝）：`open` / `nextChunk` / `seekTo` / `flush` / `md5Mismatch`，产出只有源格式 PCM 块或 `Continue` / `HoleSkipped` / `EndOfStream` / `Error`。FLAC、Vorbis、PCM、FFmpeg 四种 codec 各自实现；适配器自己持有格式对象，从调用方给的拉取里取数，不回调调用方。
 _Avoid_: 「解码器」（那指 FFmpeg/SDL 的 codec 对象）、「解码回调」——旧的 `AudioDecodeCallback` 风格正是被替换的对象
 
 **源格式 PCM 块**：
@@ -89,6 +89,10 @@ _Avoid_: 「解码循环」「播放控制器」——四条 decode 循环收拢
 **PCM 输出阶段**：
 `AudioStreamDecoder` 内把**源格式 PCM 块**变成写入 ring 的 PCM 的唯一阶段：源/设备格式对与首帧覆盖、重采样器生命周期与缓冲、planar→interleaved 与 24-bit 口径、seek 丢弃、写 ring、段位置时钟（`segmentBaseBytes` + `ring->readPos()`）与已解帧计量。它不决定何时拉下一块（供给节拍归泵），也不读写播放任务状态。
 _Avoid_: 「输出设备层」「resample 阶段」——它不止重采样，还包括格式对齐、写入与位置口径
+
+**解码量测仪器**：
+`AudioDecodeProcess`，测试专用的同步整段解码入口：构造即解完，交出合并后的 interleaved PCM、最后一帧覆盖后的解码 spec 与拉包计数。它不自己按 codec 分支，而是和播放任务泵一样经 `createCodecAdapter()` 选**码流适配器**，逐块拉**源格式 PCM 块**直到 EOS（需要冲刷的适配器补一次 `flush()`），再把 planar 帧交错累积、把 interleaved 块原样拼接。它不写 ring、不重采样、不处理 seek/停止/取消，也不走旧的整块 metadata 回退路径。
+_Avoid_: 「离线解码器」「整段播放器」——它只服务覆盖度、包供给与媒体冒烟的量测，生产播放链不经过它
 
 ## 播放状态
 

@@ -104,14 +104,15 @@ inline std::string normalizeExtractorExtension(const std::string &extensionName)
 //     不合格直接返回 nullptr；
 //   - format / bytesPerSample：允许 Unknown / 0。mp3、ogg 这类容器不声明 PCM 采样格式，
 //     真实值要等解码首帧才知道，调用方必须按首帧回填（AudioStreamDecoder 的懒重采样、
-//     AudioDecodeProcess 的回调都这么做）。
+//     AudioDecodeProcess 首帧的 spec 覆盖都这么做）。
 // 任何「拿 spec 直接算字节数或时长」的代码，都必须先处理第二类字段为 0 的情况。
 //
 // payload 的契约（来源 #17、#47 / ADR 0003）：**包是唯一层间单元**。
 //   - packetCount() / packetAt() 加 PacketCursor 是包工厂的单包面，解码侧逐包 pull、零复制；
 //     11 种格式全部 override，init 期只读扫描只留 O(1) 摘要、播放期按 offset 现场重算包边界。
 //   - getMetaData() / getPacketizedMetaData() 的整块 / 全量 vector 形式已退出生产链（#66 contract）；
-//     接口按票面保留测试专用：合成提取器 override getMetaData() 交出假 PCM，量测仪器可用整块视图。
+//     接口按票面保留测试专用：合成提取器 override getMetaData() 交出假 PCM，基类默认的
+//     packetCount() / packetAt() 把整块视图当作一包，量测仪器经同一包工厂取用。
 //   - 为什么必须由提取器给边界：ffmpeg 的 parser 只覆盖部分 codec（aac/mp3/flac/vorbis/opus 有，
 //     ape/wmav2/alac/pcm 没有）。没有 parser 时解码器「一个 packet 出有限帧」，
 //     把整段音频当成一个 packet 送进去只能解出开头——APE 曾因此 4.6s/24.9s。
