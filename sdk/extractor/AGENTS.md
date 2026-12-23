@@ -12,6 +12,8 @@ sdk/extractor/
 ├── FileSource.*              # 本地文件数据源
 ├── HttpSource.*              # 网络静态点播数据源（自写 BSD socket HTTP/1.1 Range）
 ├── UrlSource.*               # URL 直通数据源（FFmpeg 原生 URL 层；HLS VOD / LIVE / ICY 共用）
+├── ProbeSource.*             # http(s) 数据源分派单点（FileSource / HttpSource / UrlSource + 清单内容判定）
+├── SourceUrlRules.hpp        # 网络源纯规则（URL 路径 / 扩展名 / 清单前缀与扩展名判定，无 I/O）
 ├── AbortInterrupt.hpp        # 取消信号 → AVERROR_EXIT 的 interrupt_callback
 ├── AvformatPacketReader.*    # ape/asf/m4a/mkv 共用的 FFmpeg demux 读取面（AVIO / open / seek / 逐包读取）
 ├── AvformatInitProbe.*       # 上述四格式共用的 init 只读扫描（流事实→spec / 时长归属 / 可选钩子 / init 收尾）
@@ -31,7 +33,7 @@ sdk/extractor/
 |------|------|------|
 | 新增格式支持 | `ExtractorFactory.cpp` + 新格式子目录 | 先注册，再补 sniff/creator |
 | 统一数据源语义 | `DataSource.hpp`, `FileSource.*` | `readAt/getSize/getUri` 约束与取消接缝都在这里 |
-| 网络源 / URL 接入 | `HttpSource.*`, `UrlSource.*`, `hls/` | 分派在 `sdk/MusicPlayList.cpp::_addMusic()`；契约见 `doc/network-audio-source-spec.md` |
+| 网络源 / URL 接入 | `HttpSource.*`, `UrlSource.*`, `ProbeSource.*`, `SourceUrlRules.hpp`, `hls/` | 分派单点在 `ProbeSource::resolve()`（`MusicPlayList::probeMusicFile` 调用）；URL 路径 / 扩展名 / 清单前缀规则只在 `SourceUrlRules.hpp`；契约见 `doc/network-audio-source-spec.md` |
 | 扩展名或 magic 识别 | `ExtractorFactory.cpp`、`FormatMagic.{h,cpp}` | `normalizeExtractorExtension()`；魔数规则只在 `FormatMagic.cpp` 的表里（工厂回退与各提取器 `sniff()` 共用） |
 | FFmpeg demux 读取面 | `AvformatPacketReader.{h,cpp}`；`ape/`、`asf/`、`m4a/`、`mkv/` 的 `*PacketReader.*` | 64 KB AVIO、自定义 read/seek、`open_input`/`streamInfo`/`seekTo`/逐包读取只在基类；子类只留读取器钩子 |
 | FFmpeg demux 格式初始化 | `AvformatInitProbe.{h,cpp}`；`ape/`、`asf/`、`m4a/`、`mkv/` 的 `initWithFFmpegDemux` | 只读扫描、时长归属与 spec 映射只在探测模块；格式例外写 `AvformatInitHooks` 钩子；收尾统一 `initAvformatExtractor<Reader>` → `AvformatInitState` |
@@ -50,6 +52,7 @@ sdk/extractor/
 - 四种 avformat 格式的 init 只读扫描统一走 `avformat_init::probe<Reader>`（`AvformatInitProbe.{h,cpp}`）：时长归属、关 demux、0 包判错、歌词候选投递与 spec/extradata 映射只在探测模块；格式例外只写 `AvformatInitHooks` 钩子（APE 补 spec / 块对齐 / 码率，ASF 时长告警），不要在提取器重写扫描循环。流事实→spec 的换算（`applyStreamFields` / `copyExtradata`）与 `hls/` 共用。
 - 四格式的 init 收尾统一走 `ExtractorHelper::initAvformatExtractor<Reader>`（定义在 `AvformatInitProbe.h`）：probe 成功才写 `AvformatInitState`（fileSize / spec / codec / bitRate / blockAlign / extradata，O(1) 摘要），再 `finishLyrics` + `normalizeAudioSpec`；提取器不要再存 7 个散成员或手写收尾。ASF 手写回退路径直接写同一份 state 字段（fileSize 保持 0）。
 - 顺序包序列（`packetAt` / `seekPacketByte` / `packetBytePosition` + 懒建 Reader 的状态机）只在 `SequentialPacketSource<Reader>` 写一份：新顺序包格式提取器把「构造 Reader 的闭包（含懒建条件）、重开动作闭包、可选后处理」传给 `m_sequence`，在 init 末尾 `setStart` / `setSeek`，不要再复制 `m_nextPacketIndex` / `m_sequenceOffset` 或自己写游标守卫。
+- 网络源的 URL 路径 / 扩展名 / 清单前缀（BOM + 空白后 `#EXTM3U` / `<?xml`）规则只在 `SourceUrlRules.hpp` 定义：`HttpSource` / `UrlSource` / `ProbeSource` 共用，不要在适配器里再复制路径剥离或前缀判定。协议专属判定（`HttpSource` 的 Content-Type 与 host/port/Location 解析、`UrlSource` 的 VOD/LIVE 特征扫描与 master variant 复查）仍留各自 .cpp；http(s) 数据源分派（含 `.mpd` / https / ICY / 伪清单拒绝）只在 `ProbeSource::resolve()`，不要在 `MusicPlayList` 重写分支。
 - 内嵌文本歌词统一收尾：格式提取器只在 init 末尾调 `finishLyrics(m_dataSource)`，收集阶段把候选投进基类 `lyricsCollector()`；不要在派生类再放 `m_lyrics` / override `getLyrics()`，也不要自己打 `lyrics rejected` 日志（该日志只在 `ExtractorHelper.cpp`；ASF 手写回退路径不调收尾，保持空串）。
 
 ## ANTI-PATTERNS

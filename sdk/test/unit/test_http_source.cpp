@@ -7,6 +7,7 @@
 #include <ExtractorFactory.h>
 #include <HttpSource.h>
 #include <MusicPlayList.h>
+#include <ProbeSource.h>
 #include <SourceUrlRules.hpp>
 #include <UrlSource.h>
 #include <doctest/doctest.h>
@@ -1409,5 +1410,164 @@ TEST_SUITE("SourceUrlRules")
         CHECK(source_url_rules::isExtM3uStart(reinterpret_cast<const uint8_t *>(blank.data()),
                                               blank.size())
               == false);
+    }
+}
+
+// http(s) 数据源分派单点（ProbeSource::resolve）：本地文件 / 普通 http / 清单内容
+// （VOD·LIVE·EVENT）/ 伪清单拒绝 / .mpd 不联网 / ICY 直通与重开失败 / https 不联网。
+TEST_SUITE("ProbeSource")
+{
+    TEST_CASE("local path resolves to FileSource and keeps its extension")
+    {
+        RealMediaFixture fixture;
+        REQUIRE(fixture.exists("music.wav"));
+        ProbeResolution resolved = ProbeSource::resolve(fixture.mediaPath("music.wav"), "wav");
+        REQUIRE(resolved.errorCode == ErrorCode::Ok);
+        REQUIRE(resolved.source != nullptr);
+        CHECK(dynamic_cast<FileSource *>(resolved.source.get()) != nullptr);
+        CHECK(resolved.extension == "wav");
+        CHECK(resolved.detail.empty());
+    }
+
+    TEST_CASE("plain http stream resolves to HttpSource and keeps its extension")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer server(bytes);
+        REQUIRE(server.port() > 0);
+        ProbeResolution resolved = ProbeSource::resolve(server.url("/music.wav"), "wav");
+        REQUIRE(resolved.errorCode == ErrorCode::Ok);
+        REQUIRE(resolved.source != nullptr);
+        CHECK(dynamic_cast<HttpSource *>(resolved.source.get()) != nullptr);
+        CHECK(resolved.extension == "wav");
+        CHECK(resolved.source->initCheck() == sdk_utils::OK);
+    }
+
+    TEST_CASE("VOD playlist content resolves to UrlSource with m3u8 extension")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.playlistPath = "/vod";
+        cfg.playlistText = makeHlsPlaylist(true);
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+        ProbeResolution resolved = ProbeSource::resolve(server.url("/vod"), "vod");
+        REQUIRE(resolved.errorCode == ErrorCode::Ok);
+        REQUIRE(resolved.source != nullptr);
+        CHECK(dynamic_cast<UrlSource *>(resolved.source.get()) != nullptr);
+        CHECK(resolved.extension == "m3u8");
+        CHECK(server.requestCount() >= 1);
+    }
+
+    TEST_CASE("LIVE and EVENT playlist content resolve to UrlSource with m3u8 extension")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+
+        MockHttpServer::Config liveCfg;
+        liveCfg.playlistPath = "/live";
+        liveCfg.playlistText = makeHlsPlaylist(false);
+        MockHttpServer liveServer(bytes, liveCfg);
+        REQUIRE(liveServer.port() > 0);
+        ProbeResolution live = ProbeSource::resolve(liveServer.url("/live"), "live");
+        REQUIRE(live.errorCode == ErrorCode::Ok);
+        REQUIRE(live.source != nullptr);
+        CHECK(dynamic_cast<UrlSource *>(live.source.get()) != nullptr);
+        CHECK(live.extension == "m3u8");
+
+        MockHttpServer::Config eventCfg;
+        eventCfg.playlistPath = "/event";
+        eventCfg.playlistText = makeEventPlaylist();
+        MockHttpServer eventServer(bytes, eventCfg);
+        REQUIRE(eventServer.port() > 0);
+        ProbeResolution event = ProbeSource::resolve(eventServer.url("/event"), "event");
+        REQUIRE(event.errorCode == ErrorCode::Ok);
+        REQUIRE(event.source != nullptr);
+        CHECK(dynamic_cast<UrlSource *>(event.source.get()) != nullptr);
+        CHECK(event.extension == "m3u8");
+    }
+
+    TEST_CASE("pseudo playlist is rejected with FileOpenFailed and the original detail")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.playlistPath = "/pseudo";
+        cfg.playlistText = "#EXTM3U\r\n"
+                           "#EXT-X-VERSION:3\r\n"
+                           "#EXT-X-TARGETDURATION:10\r\n";
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+        ProbeResolution resolved = ProbeSource::resolve(server.url("/pseudo"), "pseudo");
+        CHECK(resolved.errorCode == ErrorCode::FileOpenFailed);
+        CHECK(resolved.detail == "playlist content has neither VOD nor LIVE features");
+        CHECK(resolved.source == nullptr);
+        CHECK(resolved.extension == "pseudo");
+    }
+
+    TEST_CASE(".mpd URL resolves to HttpSource without networking")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer server(bytes);
+        REQUIRE(server.port() > 0);
+        ProbeResolution resolved = ProbeSource::resolve(server.url("/manifest.mpd"), "mpd");
+        REQUIRE(resolved.errorCode == ErrorCode::Ok);
+        REQUIRE(resolved.source != nullptr);
+        CHECK(dynamic_cast<HttpSource *>(resolved.source.get()) != nullptr);
+        CHECK(resolved.extension == "mpd");
+        CHECK(resolved.source->initCheck() != sdk_utils::OK);
+        CHECK(server.requestCount() == 0);
+    }
+
+    TEST_CASE("ICY stream resolves to UrlSource with m3u8 extension")
+    {
+        REQUIRE(!mp3FixtureBytes().empty());
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.icyStreamPath = "/icy";
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+        ProbeResolution resolved = ProbeSource::resolve(server.url("/icy"), "icy");
+        REQUIRE(resolved.errorCode == ErrorCode::Ok);
+        REQUIRE(resolved.source != nullptr);
+        CHECK(dynamic_cast<UrlSource *>(resolved.source.get()) != nullptr);
+        CHECK(resolved.extension == "m3u8");
+    }
+
+    TEST_CASE("ICY stream whose native URL reopen fails is rejected with the original detail")
+    {
+        REQUIRE(!mp3FixtureBytes().empty());
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.icyStreamPath             = "/icy";
+        // 请求 0 = 首跳 UrlSource 嗅探（非清单）；请求 1 = HttpSource 命中 Icy-* 后即关监听，
+        // 使 ICY 原生 URL 重开（请求 2）确定性地连接被拒。
+        cfg.stopListeningAfterRequest = 2;
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+        ProbeResolution resolved = ProbeSource::resolve(server.url("/icy"), "icy");
+        CHECK(resolved.errorCode == ErrorCode::FileOpenFailed);
+        CHECK(resolved.detail == "icy source native url open failed");
+        CHECK(resolved.source == nullptr);
+    }
+
+    TEST_CASE("https URL resolves to HttpSource without networking")
+    {
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer server(bytes);
+        REQUIRE(server.port() > 0);
+        const std::string url = "https://127.0.0.1:" + std::to_string(server.port()) + "/music.wav";
+        ProbeResolution resolved = ProbeSource::resolve(url, "wav");
+        REQUIRE(resolved.errorCode == ErrorCode::Ok);
+        REQUIRE(resolved.source != nullptr);
+        CHECK(dynamic_cast<HttpSource *>(resolved.source.get()) != nullptr);
+        CHECK(resolved.extension == "wav");
+        CHECK(resolved.source->initCheck() != sdk_utils::OK);
+        CHECK(server.requestCount() == 0);
     }
 }
