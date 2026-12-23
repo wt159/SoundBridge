@@ -12,7 +12,7 @@
 //
 // init 期只做一次只读扫描：逐包累加标称时长（包时间轴优先，容器声明只兜底），
 // 扫描结束就把 demux 关掉，只留 O(1) 定长摘要：spec、标称时长、codec id、extradata、
-// 文件大小、音频包计数。moov 在文件尾部也只是被读一遍，不缓存整首索引、不建 seek 表。
+// 文件大小（存在 AvformatInitState 里）。moov 在文件尾部也只是被读一遍，不缓存整首索引、不建 seek 表。
 //
 // 播放期的包边界由 M4APacketReader 现场重算：AAC 由 Reader 还原 7 字节 ADTS 头
 // （解码侧 aac parser 与量测仪器都靠它切帧），ALAC 没有 parser，边界由提取器直接给。

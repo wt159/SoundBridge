@@ -323,7 +323,7 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
                   new MP3FrameReader(m_dataSource, m_firstFramePos, m_audioEnd));
           },
           [](MP3FrameReader *reader, int64_t offset) {
-              // 帧读取器的 seekTo 不报失败：超出范围由后续 nextPacket 返回 false 兜底。
+              // 帧读取器的 seekTo 不报失败：范围由它内部 clamp，读到末尾由 nextPacket 返回 false。
               reader->seekTo(offset);
               return true;
           })

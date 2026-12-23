@@ -19,7 +19,7 @@
 // init 期只做一次**只读扫描**：把 demux 从头走到尾，只为按包时间轴累加标称时长
 // （容器声明字段不可信：music-mkv.mkv 把 393216 个采样当毫秒写，改口径会动覆盖度基线）。
 // 扫描结束就把 demux 关掉，留下的全是 O(1) 定长摘要：spec、标称时长、codec id、
-// extradata、文件大小、音频块计数。不保留逐包表、不保留逐包时间轴、不建 seek 表。
+// extradata、文件大小（存在 AvformatInitState 里）。不保留逐包表、不保留逐包时间轴、不建 seek 表。
 //
 // 播放期的块边界由 MKVPacketReader 现场重算（demux 在解码线程里创建、随任务释放）。
 class MKVExtractor : public ExtractorHelper, public NonCopyable {

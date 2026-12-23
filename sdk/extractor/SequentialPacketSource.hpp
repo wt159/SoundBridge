@@ -35,6 +35,11 @@ public:
     typedef std::function<bool(Reader *, int64_t)> Restart;
     typedef std::function<void(AudioBuffer::AudioBufferPtr &)> PostProcess;
 
+    // 构造闭包捕获所属提取器的 this：只随提取器原地构造，不允许拷贝 / 移动
+    // （移动后闭包仍指向旧对象；提取器本身都继承 NonCopyable）。
+    SequentialPacketSource(const SequentialPacketSource &) = delete;
+    SequentialPacketSource &operator=(const SequentialPacketSource &) = delete;
+
     SequentialPacketSource(ReaderFactory factory, Restart restart,
                            PostProcess postProcess = PostProcess())
         : m_factory(std::move(factory))
@@ -59,6 +64,8 @@ public:
 
     // 允许 `seekPacketByte`：小于 minOffset 的偏移 clamp 到 minOffset。
     // 不调用 = 不支持（wav / aiff 沿用 ExtractorHelper 基类默认的 false）。
+    // APE / ASF / M4A / MKV / FLAC 传 0：各自的 Reader 本就把 ≤ 0 或越界偏移当流头 / clamp，
+    // 行为与原来直接转发一致；MP3 / AAC 传音频首帧（0 在调用方语境里是「流头」）。
     void setSeek(int64_t minOffset)
     {
         m_seekable      = true;
