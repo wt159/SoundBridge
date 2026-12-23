@@ -75,11 +75,11 @@ inline bool isMpdExtensionUrl(const std::string &url)
 }
 
 // 跳过开头的 UTF-8 BOM（EF BB BF）与空格 / Tab / CR / LF 后的偏移。
-inline std::size_t skipBomAndBlank(const uint8_t *data, std::size_t size)
+inline size_t skipBomAndBlank(const uint8_t *data, size_t size)
 {
     if (data == nullptr)
         return 0;
-    std::size_t i = 0;
+    size_t i = 0;
     if (size >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
         i = 3;
     }
@@ -90,26 +90,26 @@ inline std::size_t skipBomAndBlank(const uint8_t *data, std::size_t size)
 }
 
 // 跳过 BOM / 空白后是否以 #EXTM3U 起始（LIVE 正面特征集要求 #EXTM3U，不含 <?xml）。
-inline bool isExtM3uStart(const uint8_t *data, std::size_t size)
+inline bool isExtM3uStart(const uint8_t *data, size_t size)
 {
     if (data == nullptr)
         return false;
-    const std::size_t i = skipBomAndBlank(data, size);
+    const size_t i = skipBomAndBlank(data, size);
     if (size - i < 7)
         return false;
     return std::memcmp(data + i, "#EXTM3U", 7) == 0;
 }
 
 // 跳过 BOM / 空白后是否严格以 #EXTM3U 或 <?xml 起始（清单类判别）。
-inline bool isPlaylistStart(const uint8_t *data, std::size_t size)
+inline bool isPlaylistStart(const uint8_t *data, size_t size)
 {
     if (data == nullptr)
         return false;
-    const std::size_t i     = skipBomAndBlank(data, size);
-    const std::size_t avail = size - i;
-    const char *body        = reinterpret_cast<const char *>(data + i);
-    const bool extm3u       = avail >= 7 && std::memcmp(body, "#EXTM3U", 7) == 0;
-    const bool xml          = avail >= 5 && std::memcmp(body, "<?xml", 5) == 0;
+    const size_t i     = skipBomAndBlank(data, size);
+    const size_t avail = size - i;
+    const char *body   = reinterpret_cast<const char *>(data + i);
+    const bool extm3u  = avail >= 7 && std::memcmp(body, "#EXTM3U", 7) == 0;
+    const bool xml     = avail >= 5 && std::memcmp(body, "<?xml", 5) == 0;
     return extm3u || xml;
 }
 

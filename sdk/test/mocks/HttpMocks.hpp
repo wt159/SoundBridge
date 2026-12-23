@@ -315,9 +315,10 @@ namespace {
             std::string liveWindowPath;
             int failFromRequest;
             int failRequests;
-            // P3 单请求监听：服务完第 N 个请求（0-based）后立即关闭监听 socket，
-            // 后续连接被拒（用于让「首跳 ICY 命中 → 二跳原生 URL 重开失败」确定性复现）。
-            int stopListeningAfterRequest;
+            // 单请求监听：处理到第 closeListenerAtRequest 个请求（0-based）时先关闭监听
+            // socket 再应答——本次响应仍正常送达，之后的新连接被拒（用于让「首跳 ICY
+            // 命中 → 二跳原生 URL 重开失败」确定性复现）。
+            int closeListenerAtRequest;
             std::string icyStreamPath;
             Config()
                 : emitIcy(false)
@@ -342,7 +343,7 @@ namespace {
                 , liveWindowPath()
                 , failFromRequest(-1)
                 , failRequests(0)
-                , stopListeningAfterRequest(-1)
+                , closeListenerAtRequest(-1)
                 , icyStreamPath()
             {
             }
@@ -522,8 +523,8 @@ namespace {
                     return;
             }
             const int index = m_requests.fetch_add(1);
-            if (m_config.stopListeningAfterRequest >= 0
-                && index + 1 >= m_config.stopListeningAfterRequest && m_listen != kInvalidSocket) {
+            if (m_config.closeListenerAtRequest >= 0 && index >= m_config.closeListenerAtRequest
+                && m_listen != kInvalidSocket) {
                 closeSocket(m_listen);
                 m_listen = kInvalidSocket;
             }

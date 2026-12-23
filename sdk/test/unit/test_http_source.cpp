@@ -1543,10 +1543,10 @@ TEST_SUITE("ProbeSource")
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
-        cfg.icyStreamPath             = "/icy";
-        // 请求 0 = 首跳 UrlSource 嗅探（非清单）；请求 1 = HttpSource 命中 Icy-* 后即关监听，
-        // 使 ICY 原生 URL 重开（请求 2）确定性地连接被拒。
-        cfg.stopListeningAfterRequest = 2;
+        cfg.icyStreamPath          = "/icy";
+        // 请求 0 = 首跳 UrlSource 嗅探（非清单）；请求 1 = HttpSource 命中 Icy-* 时先关监听
+        // 再应答，使 ICY 原生 URL 重开（请求 2）确定性地连接被拒。
+        cfg.closeListenerAtRequest = 1;
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
         ProbeResolution resolved = ProbeSource::resolve(server.url("/icy"), "icy");
