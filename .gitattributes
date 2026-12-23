@@ -14,3 +14,4 @@ THIRD-PARTY-NOTICES.txt -text
 
 doc/** linguist-documentation
 sdk/3rdparty/** linguist-vendored
+sdk/test/thirdparty/** linguist-vendored
