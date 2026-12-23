@@ -82,7 +82,7 @@ status_t HlsExtractor::open()
     // 诊断旁路生命周期不变量 1/3（#151 D13）：open 时置「无失败」，
     // 失败状态不得跨越一次 open。
     m_lastReadError = 0;
-    m_diagValid = false;
+    m_diagValid     = false;
 
     char uri[2048] = { 0 };
     if (m_source == nullptr || !m_source->getUri(uri, sizeof(uri)) || uri[0] == '\0') {
@@ -93,7 +93,7 @@ status_t HlsExtractor::open()
     }
     m_url = uri;
 
-    avformat_network_init();   // 幂等：原生 URL 层的网络协议初始化
+    avformat_network_init(); // 幂等：原生 URL 层的网络协议初始化
 
     m_fmt = avformat_alloc_context();
     if (m_fmt == nullptr) {
@@ -140,12 +140,11 @@ status_t HlsExtractor::open()
         return NO_INIT;
     }
 
-    AVStream *stream = m_fmt->streams[m_audioIndex];
+    AVStream *stream       = m_fmt->streams[m_audioIndex];
     AVCodecParameters *par = stream->codecpar;
     // 流事实 → spec 的换算与 avformat 提取器初始化探测共用（coded 优先，raw 兜底）。
-    avformat_init::applyStreamFields(par->sample_rate, par->channels,
-                                     par->bits_per_coded_sample, par->bits_per_raw_sample,
-                                     m_audioSpec);
+    avformat_init::applyStreamFields(par->sample_rate, par->channels, par->bits_per_coded_sample,
+                                     par->bits_per_raw_sample, m_audioSpec);
 
     // 契约 #143 §5：VOD 由 hls demuxer 提供 duration（容器声明值，微秒）；
     // declaredDurationUs 口径 = AVFormatContext::duration（同 M4APacketReader）。
@@ -154,7 +153,7 @@ status_t HlsExtractor::open()
         m_audioSpec.durationMs = static_cast<uint64_t>(m_declaredDurationUs / 1000);
     }
 
-    m_audioCodecID = mapAudioCodecId(par->codec_id);
+    m_audioCodecID   = mapAudioCodecId(par->codec_id);
     m_codecExtraData = avformat_init::copyExtradata(
         par->extradata, par->extradata_size > 0 ? static_cast<size_t>(par->extradata_size) : 0);
 
@@ -194,7 +193,7 @@ AudioBuffer::AudioBufferPtr HlsExtractor::packetAt(size_t index)
     // 上限耗尽按 nullptr 停止：PacketCursor 在 kUnknownPacketCount 下的 nullptr
     // 语义是「序列结束」而非「跳过」，解码侧随后走既有 EOS 汇总兜底
     // （ADR 0002：可解性不在提取器判定），不再重跑跳包循环。
-    int ret = 0;
+    int ret       = 0;
     bool gotAudio = false;
     for (int skipped = 0; skipped < kNonAudioPacketSkipLimit; ++skipped) {
         ret = av_read_frame(m_fmt, m_pkt);
@@ -205,7 +204,7 @@ AudioBuffer::AudioBufferPtr HlsExtractor::packetAt(size_t index)
             // PacketCursor 与 4 个 PacketReader 零改动。VOD/LIVE 都记，
             // 只由消费侧分流（D14：durationMs==0 的 EOF = 供给停滞）。
             m_lastReadError = ret;
-            m_diagValid = true;
+            m_diagValid     = true;
             return nullptr;
         }
         if (m_pkt->stream_index == m_audioIndex && m_pkt->size > 0) {
@@ -218,7 +217,7 @@ AudioBuffer::AudioBufferPtr HlsExtractor::packetAt(size_t index)
         return nullptr;
     }
 
-    const size_t payload = static_cast<size_t>(m_pkt->size);
+    const size_t payload            = static_cast<size_t>(m_pkt->size);
     AudioBuffer::AudioBufferPtr out = std::make_shared<AudioBuffer>(payload);
     std::memcpy(out->data(), m_pkt->data, payload);
     av_packet_unref(m_pkt);
@@ -226,14 +225,15 @@ AudioBuffer::AudioBufferPtr HlsExtractor::packetAt(size_t index)
     // 诊断旁路生命周期不变量 2/3（#151 D13）：任一成功读包即清零——失败状态
     // 不得跨越一次成功读包。
     m_lastReadError = 0;
-    m_diagValid = false;
+    m_diagValid     = false;
     return out;
 }
 
 bool HlsExtractor::consumeLastReadError(int *outError)
 {
     // 诊断旁路生命周期不变量 3/3（#151 D13）：读取一次即失效——不得被消费两次。
-    if (outError != nullptr) *outError = m_lastReadError;
+    if (outError != nullptr)
+        *outError = m_lastReadError;
     if (!m_diagValid) {
         return false;
     }

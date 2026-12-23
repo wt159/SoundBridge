@@ -23,7 +23,7 @@
 namespace listrow {
 
 /* 播放中标记的角色（值不变：Qt::UserRole + 1，测试宿主的 kPlayingRole 与之对齐）。 */
-constexpr int kRolePlaying = Qt::UserRole + 1;
+constexpr int kRolePlaying  = Qt::UserRole + 1;
 /* 行内时长（qulonglong，毫秒）。与 playlist 同序写入，缺失按 0 处理。 */
 constexpr int kRoleDuration = Qt::UserRole + 2;
 

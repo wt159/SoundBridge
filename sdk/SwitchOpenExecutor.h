@@ -23,8 +23,8 @@ class SwitchOpenExecutor : public ExecutorShell {
 public:
     enum class WaitResult {
         Completed, // job 已返回，调用线程可安全读取 job 写入的结果
-        TimedOut,  // job 仍在执行或排队；调用方放弃等待，由 job 自己完成后续动作
-        Stopped,   // 执行器已停止，job 不会执行
+        TimedOut, // job 仍在执行或排队；调用方放弃等待，由 job 自己完成后续动作
+        Stopped, // 执行器已停止，job 不会执行
     };
 
     SwitchOpenExecutor();

@@ -127,12 +127,11 @@ status_t FileSource::openInternal()
     LOGI("file size: %lld", (long long)m_length);
     m_lastOpenStatus.store(OK);
 
-    const int now  = g_openHandles.fetch_add(1) + 1;
-    int peak       = g_peakHandles.load(std::memory_order_acquire);
+    const int now = g_openHandles.fetch_add(1) + 1;
+    int peak      = g_peakHandles.load(std::memory_order_acquire);
     while (now > peak
            && !g_peakHandles.compare_exchange_weak(peak, now, std::memory_order_release,
-                                                  std::memory_order_acquire)) {
-    }
+                                                   std::memory_order_acquire)) { }
     return OK;
 }
 

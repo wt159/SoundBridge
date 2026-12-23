@@ -52,6 +52,9 @@ enum standardExtractors {
 // 人读版本见 doc/format-support.md，二者由 test_extractor.cpp 的一致性用例锁定。
 // 不要把未实现解码路径的扩展名写进来——.amr 与 .opus 曾在此处虚报支持
 // （#527 之前两者既没有可用素材，`.opus` 也没有包供给路径）。
+// clang-format off
+// 保持 `defaultExtractorMap = { ...\n};` 的原有排布：scripts/audit_invariants.py 按字面形态
+// 解析这张扩展名表，交给 clang-format 重排会让审计找不到表头。
 static const std::unordered_map<std::string, standardExtractors> defaultExtractorMap = {
     { ".wav", WAV_EXTRACTOR },
     { ".aac", AAC_EXTRACTOR },
@@ -81,6 +84,7 @@ static const std::unordered_map<std::string, standardExtractors> defaultExtracto
     { ".amr", MKV_EXTRACTOR },
     { ".opus", MKV_EXTRACTOR }
 };
+// clang-format on
 
 // 扩展名归一化：补前导点 + ASCII 小写。注册表键、工厂查询（isSupportedExtension）
 // 与目录扫描（FileSearch）必须共用这一口径——扩展名是格式线索、不是路径比较，
@@ -113,7 +117,8 @@ inline std::string normalizeExtractorExtension(const std::string &extensionName)
 // payload 的契约（来源 #17、#47 / ADR 0003）：**包是唯一层间单元**。
 //   - packetCount() / packetAt() 加 PacketCursor 是包工厂的单包面，解码侧逐包 pull、零复制；
 //     11 种格式全部 override，init 期只读扫描只留 O(1) 摘要、播放期按 offset 现场重算包边界。
-//   - getMetaData() / getPacketizedMetaData() 的整块 / 全量 vector 形式已退出生产链（#66 contract）；
+//   - getMetaData() / getPacketizedMetaData() 的整块 / 全量 vector 形式已退出生产链（#66
+//   contract）；
 //     接口按票面保留测试专用：合成提取器 override getMetaData() 交出假 PCM，基类默认的
 //     packetCount() / packetAt() 把整块视图当作一包，量测仪器经同一包工厂取用。
 //   - 为什么必须由提取器给边界：ffmpeg 的 parser 只覆盖部分 codec（aac/mp3/flac/vorbis/opus 有，
@@ -125,9 +130,9 @@ public:
     virtual ~ExtractorHelper() { }
 
     virtual const char *name() { return "<unspecified>"; }
-    virtual sdk_utils::status_t initCheck()           = 0;
-    virtual AudioSpec getAudioSpec()                  = 0;
-    virtual AudioCodecID getAudioCodecID()            = 0;
+    virtual sdk_utils::status_t initCheck() = 0;
+    virtual AudioSpec getAudioSpec()        = 0;
+    virtual AudioCodecID getAudioCodecID()  = 0;
     virtual std::vector<AudioBuffer::AudioBufferPtr> getPacketizedMetaData() const
     {
         return std::vector<AudioBuffer::AudioBufferPtr>();
@@ -251,7 +256,8 @@ public:
     // 返回 false 表示本提取器无诊断（调用方按既有 EOS 汇总处置）。
     virtual bool consumeLastReadError(int *outError)
     {
-        if (outError != nullptr) *outError = 0;
+        if (outError != nullptr)
+            *outError = 0;
         return false;
     }
 

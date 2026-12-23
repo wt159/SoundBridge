@@ -146,9 +146,8 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     // 调用方的帧宽优先按「格式 × 每声道字节数」算（24-bit 的 3 与 swr 的 4 就在这里分开）；
     // 格式未知（mp3/ogg 的首帧前）时退回 swr 的帧宽，与旧行为一致。
     const int packedBytesPerSample = getBytePreSampleByAudioFormat(m_in.format);
-    m_inPackedBytes = packedBytesPerSample > 0
-        ? m_in.numChannel * packedBytesPerSample
-        : m_inSpec.bytesPerSample;
+    m_inPackedBytes = packedBytesPerSample > 0 ? m_in.numChannel * packedBytesPerSample
+                                               : m_inSpec.bytesPerSample;
     printAudioSpec(m_inSpec);
     m_out.samples = m_inSpec.samples * m_out.sampleRate / m_inSpec.sampleRate;
     if (!AudioSpec2AudioResampleSpec(m_out, m_outSpec)) {
@@ -182,8 +181,10 @@ void AudioResample::Impl::init(AudioSpec &in, AudioSpec &out)
     m_outData = (uint8_t **)av_malloc(sizeof(uint8_t *) * m_out.numChannel);
     // 两块数组元素未初始化：先分别置首元素空指针，再判空。
     // 否则一块成功、另一块失败时 cleanup() 会对未初始化的 m_xxxData[0] 执行 av_freep。
-    if (m_inData) m_inData[0] = nullptr;
-    if (m_outData) m_outData[0] = nullptr;
+    if (m_inData)
+        m_inData[0] = nullptr;
+    if (m_outData)
+        m_outData[0] = nullptr;
     if (!m_inData || !m_outData) {
         LOG_ERROR(LOG_TAG, "av_malloc channel pointer array failed");
         cleanup();
@@ -247,8 +248,7 @@ int AudioResample::Impl::resample(void *in, size_t inLen, void *out, size_t *out
         return -4;
     }
     if (static_cast<size_t>(maxOutSize) > *outLen) {
-        LOG_WARNING(LOG_TAG, "output buffer too small: need %d, capacity %zu", maxOutSize,
-                    *outLen);
+        LOG_WARNING(LOG_TAG, "output buffer too small: need %d, capacity %zu", maxOutSize, *outLen);
         *outLen = static_cast<size_t>(maxOutSize);
         return -4;
     }
@@ -316,8 +316,8 @@ void AudioResample::Impl::widenPackedInputToSwr(const uint8_t *in, size_t inLen,
         for (int ch = 0; ch < m_in.numChannel; ++ch) {
             const uint32_t packed = static_cast<uint32_t>(src[0])
                 | (static_cast<uint32_t>(src[1]) << 8) | (static_cast<uint32_t>(src[2]) << 16);
-            dst[f * m_in.numChannel + ch] = static_cast<int32_t>(packed << 8);
-            src += 3;
+            dst[f * m_in.numChannel + ch]  = static_cast<int32_t>(packed << 8);
+            src                           += 3;
         }
     }
 }

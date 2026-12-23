@@ -34,9 +34,9 @@ public:
     /* 行布局的唯一结果（§8.12 注记 / 裁决 #461）。非 `Lines` 档 `count == 0`。 */
     struct LineLayout {
         int lineHeight; /* 每行占高 = 字体行高 + 行间距 */
-        int first;      /* 首个参与布局的行下标 */
-        int count;      /* 参与布局的行数 = min(总行数, first + 可见行 + 1) - first */
-        int originY;    /* `first` 行的上沿 y；可为负（当前行居中后上方留白越界） */
+        int first; /* 首个参与布局的行下标 */
+        int count; /* 参与布局的行数 = min(总行数, first + 可见行 + 1) - first */
+        int originY; /* `first` 行的上沿 y；可为负（当前行居中后上方留白越界） */
     };
 
     explicit LyricsView(QWidget *parent = nullptr);
@@ -79,7 +79,7 @@ private:
     QFont lineFont() const;
     QFont activeLineFont() const;
 
-    Mode m_mode          = Empty;
+    Mode m_mode = Empty;
     Lyrics m_lyrics;
-    int m_currentLine    = -1;
+    int m_currentLine = -1;
 };

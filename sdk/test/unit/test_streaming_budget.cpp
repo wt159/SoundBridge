@@ -29,10 +29,9 @@
 // 中间接口层或进程 RSS 观测。
 TEST_SUITE("StreamingBudget")
 {
-    namespace
-    {
+    namespace {
         const char *kShortOgg = "Ringtones-耳聆网.ogg"; // 3.7 s
-        const char *kLongWma  = "十七岁-陶喆.96.wma";    // 259 s，约 70 倍
+        const char *kLongWma  = "十七岁-陶喆.96.wma"; // 259 s，约 70 倍
 
         AudioSpec makeDevSpec()
         {
@@ -55,18 +54,18 @@ TEST_SUITE("StreamingBudget")
         const int kPollMs        = 5;
 
         struct PlaybackObservation {
-            bool opened                  = false;
-            size_t bytes                 = 0;
-            StreamDecoderState endState  = StreamDecoderState::IDLE;
-            sdk::ErrorCode error         = sdk::ErrorCode::Ok;
+            bool opened                 = false;
+            size_t bytes                = 0;
+            StreamDecoderState endState = StreamDecoderState::IDLE;
+            sdk::ErrorCode error        = sdk::ErrorCode::Ok;
             std::string errorDetail;
             StreamMetrics metrics        = {};
             // seek 精度（#61）：seek 之后的交付量单独记账，不与 seek 之前的字节混在一起。
             // 目标是「期望的已消费 PCM 时间」（与 positionMs 同源），所以量的是消费端拿到的 PCM。
-            bool seekIssued                  = false;
-            bool seekCompleted               = false;
-            uint64_t firstPcmMsAfterSeek     = 0;
-            size_t bytesAfterSeek            = 0;
+            bool seekIssued              = false;
+            bool seekCompleted           = false;
+            uint64_t firstPcmMsAfterSeek = 0;
+            size_t bytesAfterSeek        = 0;
         };
 
         // 把 ring 里可读的 PCM 全部取走；counter 非空时累加取走的字节数。
@@ -140,7 +139,7 @@ TEST_SUITE("StreamingBudget")
         // 素材规格不同时由调用方传入源规格，判据才能直接按字节数比对交付量。
         PlaybackObservation playWithExtractor(ExtractorHelper *extractor, int timeoutMs,
                                               const PlaybackPlan &plan = PlaybackPlan(),
-                                              const AudioSpec &devSpec    = makeDevSpec())
+                                              const AudioSpec &devSpec = makeDevSpec())
         {
             PlaybackObservation observation;
             if (extractor == nullptr || extractor->initCheck() != sdk_utils::OK) {
@@ -150,17 +149,17 @@ TEST_SUITE("StreamingBudget")
             AudioRingBuffer ring(AudioRingBuffer::kDefaultCapacity);
             AudioStreamDecoder decoder(&ring, devSpec);
             if (decoder.start(extractor) != sdk_utils::OK) {
-                observation.endState = decoder.state();
-                observation.metrics  = decoder.metrics();
-                observation.error    = decoder.errorCode();
+                observation.endState    = decoder.state();
+                observation.metrics     = decoder.metrics();
+                observation.error       = decoder.errorCode();
                 observation.errorDetail = decoder.errorDetail();
                 return observation;
             }
             observation.opened = true;
 
             std::vector<char> buf(kChunkBytes);
-            bool probed  = false;
-            bool seeked  = false;
+            bool probed        = false;
+            bool seeked        = false;
             // seek 落地之前一律不读 ring：旧段的残留由解码线程 reset() 丢弃，
             // 不计入「seek 之后交付了多少」。落地信号 = 位置回到目标（段基准 + 段内读计数归零）。
             const bool hasSeek = plan.seekAfterBytes > 0;
@@ -207,13 +206,13 @@ TEST_SUITE("StreamingBudget")
                 elapsed += kPollMs;
             }
 
-            observation.metrics = decoder.metrics();
-            observation.error   = decoder.errorCode();
+            observation.metrics     = decoder.metrics();
+            observation.error       = decoder.errorCode();
             observation.errorDetail = decoder.errorDetail();
             if (observation.endState == StreamDecoderState::EOS) {
                 // EOS 只是「解码侧不再产出」，ring 里可能还有没被消费掉的尾巴：
                 // 判据要比「整首解出多少字节」，就把尾巴一起排掉。
-                size_t *afterSeek = (seeked && counting) ? &observation.bytesAfterSeek : nullptr;
+                size_t *afterSeek  = (seeked && counting) ? &observation.bytesAfterSeek : nullptr;
                 observation.bytes += drainRing(ring, buf, afterSeek);
             }
             decoder.stop();
@@ -221,9 +220,9 @@ TEST_SUITE("StreamingBudget")
         }
 
         PlaybackObservation playWholeTrack(const std::string &mediaDir, const std::string &fileName,
-                                          const char *extension, int timeoutMs,
-                                          const PlaybackPlan &plan = PlaybackPlan(),
-                                          const AudioSpec &devSpec = makeDevSpec())
+                                           const char *extension, int timeoutMs,
+                                           const PlaybackPlan &plan = PlaybackPlan(),
+                                           const AudioSpec &devSpec = makeDevSpec())
         {
             const std::string path = mediaDir + "/" + fileName;
 
@@ -241,8 +240,8 @@ TEST_SUITE("StreamingBudget")
         uint64_t devBytesToMs(size_t bytes)
         {
             const AudioSpec spec = makeDevSpec();
-            const uint64_t denom = static_cast<uint64_t>(spec.sampleRate) * spec.numChannel
-                * spec.bytesPerSample;
+            const uint64_t denom
+                = static_cast<uint64_t>(spec.sampleRate) * spec.numChannel * spec.bytesPerSample;
             return denom == 0 ? 0 : static_cast<uint64_t>(bytes) * 1000 / denom;
         }
 
@@ -268,7 +267,8 @@ TEST_SUITE("StreamingBudget")
         RealMediaFixture fixture;
         // real-media: ogg/wma
         if (!fixture.exists(kShortOgg) || !fixture.exists(kLongWma)) {
-            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发").c_str());
+            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发")
+                         .c_str());
             return;
         }
 
@@ -277,29 +277,27 @@ TEST_SUITE("StreamingBudget")
             const char *extension;
             int timeoutMs;
         } tracks[] = {
-            { kShortOgg, ".ogg", 60000 },  // 3.7 s
-            { kLongWma, ".wma", 180000 },  // 259 s，约 70 倍
+            { kShortOgg, ".ogg", 60000 }, // 3.7 s
+            { kLongWma, ".wma", 180000 }, // 259 s，约 70 倍
         };
 
         PlaybackObservation observations[sizeof(tracks) / sizeof(tracks[0])];
         for (size_t i = 0; i < sizeof(tracks) / sizeof(tracks[0]); ++i) {
             INFO(std::string(tracks[i].fileName));
-            PlaybackObservation observation
-                = playWholeTrack(fixture.mediaDir(), tracks[i].fileName, tracks[i].extension,
-                                 tracks[i].timeoutMs);
+            PlaybackObservation observation = playWholeTrack(
+                fixture.mediaDir(), tracks[i].fileName, tracks[i].extension, tracks[i].timeoutMs);
             REQUIRE(observation.opened);
             CHECK_MESSAGE(observation.bytes > 0, "消费端没有拿到任何 PCM");
-            CHECK_MESSAGE(observation.metrics.startToFirstPcmUs > 0,
-                          "start→首帧时间戳没有记上");
+            CHECK_MESSAGE(observation.metrics.startToFirstPcmUs > 0, "start→首帧时间戳没有记上");
             CHECK_MESSAGE(observation.metrics.initScanUs > 0, "init 只读扫描耗时没有记上");
             CHECK_MESSAGE(observation.metrics.peakHeldBytes > 0, "分配记账峰值没有记上");
             observations[i] = observation;
             MESSAGE(tracks[i].fileName
-                    << ": initScanUs " << observation.metrics.initScanUs
-                    << ", startToFirstPcmUs " << observation.metrics.startToFirstPcmUs
-                    << ", peakHeldBytes " << observation.metrics.peakHeldBytes
-                    << ", silenceFills " << observation.metrics.silenceFills
-                    << ", deliveredBytes " << observation.bytes);
+                    << ": initScanUs " << observation.metrics.initScanUs << ", startToFirstPcmUs "
+                    << observation.metrics.startToFirstPcmUs << ", peakHeldBytes "
+                    << observation.metrics.peakHeldBytes << ", silenceFills "
+                    << observation.metrics.silenceFills << ", deliveredBytes "
+                    << observation.bytes);
         }
 
         // 首播延迟判据（规格第 5 节 / 票面 #67）：长短素材对 start()→设备首次 write()
@@ -311,9 +309,9 @@ TEST_SUITE("StreamingBudget")
         const uint64_t gapUs   = shortUs > longUs ? shortUs - longUs : longUs - shortUs;
         CHECK_MESSAGE(gapUs <= 150000,
                       "长短素材首播延迟差 " << gapUs << "us 超过 150ms（短 " << shortUs
-                                          << "us / 长 " << longUs << "us）");
-        MESSAGE("first-frame latency gap: short " << shortUs << "us, long " << longUs
-                                                  << "us, gap " << gapUs << "us (<= 150000us)");
+                                            << "us / 长 " << longUs << "us）");
+        MESSAGE("first-frame latency gap: short " << shortUs << "us, long " << longUs << "us, gap "
+                                                  << gapUs << "us (<= 150000us)");
 
         // 跨素材峰值差（规格第 5 节 / 票面 #67）：spec :100/:105 字面把
         // |peak_long − peak_short| ≤ P 绑定在这对跨格式长短素材上——与上面首播延迟差
@@ -330,17 +328,15 @@ TEST_SUITE("StreamingBudget")
         // 下面用同一对观测落成一条真实断言：70 倍时长下常驻峰值没有线性增长（O(1)）。
         const uint64_t shortPeak = observations[0].metrics.peakHeldBytes;
         const uint64_t longPeak  = observations[1].metrics.peakHeldBytes;
-        const uint64_t peakGap   = longPeak > shortPeak ? longPeak - shortPeak
-                                                        : shortPeak - longPeak;
+        const uint64_t peakGap = longPeak > shortPeak ? longPeak - shortPeak : shortPeak - longPeak;
         // 若常驻随素材时长线性增长，259 s 素材的峰值应约为 3.7 s 的 70 倍；增量供给下
         // 它仍在同一量级（实测 33325 vs 4608），整块反例（约 65 MB）会被这条断言判红。
         CHECK_MESSAGE(longPeak < shortPeak * 70,
                       "259 s 素材常驻峰值 " << longPeak << " 相对 3.7 s 的 " << shortPeak
-                      << " 呈线性增长，违背 O(1) 常驻");
-        MESSAGE("held-peak gap (same cross-format pair): short " << shortPeak
-                                                                 << ", long " << longPeak
-                                                                 << ", gap " << peakGap
-                                                                 << "; |Δ| <= spec P not asserted (口径差异见上)");
+                                            << " 呈线性增长，违背 O(1) 常驻");
+        MESSAGE("held-peak gap (same cross-format pair): short "
+                << shortPeak << ", long " << longPeak << ", gap " << peakGap
+                << "; |Δ| <= spec P not asserted (口径差异见上)");
     }
 
     // —— 常驻上界与并行两条判据（规格第 5 节 / 票面 #60 的验收门禁）——
@@ -351,9 +347,8 @@ TEST_SUITE("StreamingBudget")
     //
     // 并行判据不看墙钟：看首帧交付那一刻供给序列走到哪。整块供给（一次交出整首）在首帧时
     // 序列已经耗尽，两个数相等；逐包供给严格小于总数。这条断言是结构性的，不受机器负载影响。
-    namespace
-    {
-        const char *kFlac = "小镇姑娘-陶喆.flac";
+    namespace {
+        const char *kFlac               = "小镇姑娘-陶喆.flac";
         const size_t kAvioHeadroomBytes = 64 * 1024;
 
         // spec 5 判据 `peak <= ring + P + 64KB(AVIO) + O(1) 摘要` 里的 O(1) 项。
@@ -416,7 +411,7 @@ TEST_SUITE("StreamingBudget")
             if (extractor == nullptr || extractor->initCheck() != sdk_utils::OK) {
                 return facts;
             }
-            facts.spec = extractor->getAudioSpec();
+            facts.spec              = extractor->getAudioSpec();
             const size_t frameBytes = static_cast<size_t>(facts.spec.numChannel)
                 * static_cast<size_t>(facts.spec.bytesPerSample);
             if (frameBytes == 0) {
@@ -506,8 +501,7 @@ TEST_SUITE("StreamingBudget")
         REQUIRE(observation.endState == StreamDecoderState::EOS);
 
         const size_t packetBudget = profile.maxPacketBytes * 2;
-        const size_t upper        = AudioRingBuffer::kDefaultCapacity + packetBudget
-            + kAvioHeadroomBytes;
+        const size_t upper = AudioRingBuffer::kDefaultCapacity + packetBudget + kAvioHeadroomBytes;
         CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
                       "常驻峰值 " << observation.metrics.peakHeldBytes << " 超过上界 " << upper);
 
@@ -549,8 +543,8 @@ TEST_SUITE("StreamingBudget")
         CHECK(observation.bytes == 52513104);
 
         const PacketProfile profile = measurePacketProfile(fixture.mediaDir(), kFlac, ".flac");
-        const size_t upper          = AudioRingBuffer::kDefaultCapacity
-            + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
+        const size_t upper
+            = AudioRingBuffer::kDefaultCapacity + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
         CHECK_MESSAGE(observation.metrics.peakHeldBytes > upper,
                       "整块供给没有被常驻上界判红：peak " << observation.metrics.peakHeldBytes
                                                           << " <= upper " << upper);
@@ -603,11 +597,11 @@ TEST_SUITE("StreamingBudget")
         CHECK(second.metrics.packetsPulled == first.metrics.packetsPulled);
 
         MESSAGE(std::string(name) << ": packets " << first.metrics.packetsPulled
-                     << ", peakHeldBytes " << first.metrics.peakHeldBytes
-                     << ", startToFirstPcmUs " << first.metrics.startToFirstPcmUs
-                     << ", deliveredBytes " << first.bytes << ", replay bytes "
-                     << second.bytes << ", error " << static_cast<int>(first.error) << " ("
-                     << first.errorDetail << ")");
+                                  << ", peakHeldBytes " << first.metrics.peakHeldBytes
+                                  << ", startToFirstPcmUs " << first.metrics.startToFirstPcmUs
+                                  << ", deliveredBytes " << first.bytes << ", replay bytes "
+                                  << second.bytes << ", error " << static_cast<int>(first.error)
+                                  << " (" << first.errorDetail << ")");
     }
 
     // mp3 的增量切片（票面 #62 / 规格第 9 节 E9）。判据与 FLAC 同形：
@@ -631,22 +625,20 @@ TEST_SUITE("StreamingBudget")
             = playWholeTrack(fixture.mediaDir(), name, ".mp3", 300000);
         REQUIRE(observation.opened);
         CHECK_MESSAGE(observation.endState == StreamDecoderState::EOS,
-                      "mp3 没有走到 EOS，状态 " << static_cast<int>(observation.endState)
-                                                << " / " << observation.errorDetail);
+                      "mp3 没有走到 EOS，状态 " << static_cast<int>(observation.endState) << " / "
+                                                << observation.errorDetail);
 
-        const size_t upper = AudioRingBuffer::kDefaultCapacity
-            + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
+        const size_t upper
+            = AudioRingBuffer::kDefaultCapacity + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
         CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
                       "常驻峰值 " << observation.metrics.peakHeldBytes << " 超过上界 " << upper);
         CHECK(observation.metrics.packetsPulled >= 5000);
         CHECK(observation.metrics.packetsPulledAtFirstPcm >= 1);
-        CHECK(observation.metrics.packetsPulledAtFirstPcm
-              < observation.metrics.packetsPulled);
+        CHECK(observation.metrics.packetsPulledAtFirstPcm < observation.metrics.packetsPulled);
 
-        const uint64_t declaredMs = declaredDurationMs(fixture.mediaDir(), name, ".mp3");
+        const uint64_t declaredMs  = declaredDurationMs(fixture.mediaDir(), name, ".mp3");
         const uint64_t deliveredMs = devBytesToMs(observation.bytes);
-        const uint64_t tolerance
-            = std::max<uint64_t>(declaredMs / 100, 150);
+        const uint64_t tolerance   = std::max<uint64_t>(declaredMs / 100, 150);
         REQUIRE(declaredMs > 0);
         CHECK_MESSAGE(deliveredMs + tolerance >= declaredMs,
                       "交付时长 " << deliveredMs << "ms 短于标称 " << declaredMs << "ms");
@@ -654,12 +646,11 @@ TEST_SUITE("StreamingBudget")
                       "交付时长 " << deliveredMs << "ms 超过标称 " << declaredMs << "ms");
 
         MESSAGE("mp3: packets " << observation.metrics.packetsPulled << " (maxPacket "
-                                 << profile.maxPacketBytes << ") peak "
-                                 << observation.metrics.peakHeldBytes << " / upper " << upper
-                                 << ", firstPcm packets "
-                                 << observation.metrics.packetsPulledAtFirstPcm
-                                 << ", delivered " << deliveredMs << "ms / declared "
-                                 << declaredMs << "ms");
+                                << profile.maxPacketBytes << ") peak "
+                                << observation.metrics.peakHeldBytes << " / upper " << upper
+                                << ", firstPcm packets "
+                                << observation.metrics.packetsPulledAtFirstPcm << ", delivered "
+                                << deliveredMs << "ms / declared " << declaredMs << "ms");
     }
 
     // aac 的增量切片（票面 #62）：每个 ADTS 帧一包。
@@ -682,22 +673,20 @@ TEST_SUITE("StreamingBudget")
             = playWholeTrack(fixture.mediaDir(), name, ".aac", 300000);
         REQUIRE(observation.opened);
         CHECK_MESSAGE(observation.endState == StreamDecoderState::EOS,
-                      "aac 没有走到 EOS，状态 " << static_cast<int>(observation.endState)
-                                                << " / " << observation.errorDetail);
+                      "aac 没有走到 EOS，状态 " << static_cast<int>(observation.endState) << " / "
+                                                << observation.errorDetail);
 
-        const size_t upper = AudioRingBuffer::kDefaultCapacity
-            + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
+        const size_t upper
+            = AudioRingBuffer::kDefaultCapacity + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
         CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
                       "常驻峰值 " << observation.metrics.peakHeldBytes << " 超过上界 " << upper);
         CHECK(observation.metrics.packetsPulled >= 5000);
         CHECK(observation.metrics.packetsPulledAtFirstPcm >= 1);
-        CHECK(observation.metrics.packetsPulledAtFirstPcm
-              < observation.metrics.packetsPulled);
+        CHECK(observation.metrics.packetsPulledAtFirstPcm < observation.metrics.packetsPulled);
 
-        const uint64_t declaredMs = declaredDurationMs(fixture.mediaDir(), name, ".aac");
+        const uint64_t declaredMs  = declaredDurationMs(fixture.mediaDir(), name, ".aac");
         const uint64_t deliveredMs = devBytesToMs(observation.bytes);
-        const uint64_t tolerance
-            = std::max<uint64_t>(declaredMs / 100, 150);
+        const uint64_t tolerance   = std::max<uint64_t>(declaredMs / 100, 150);
         REQUIRE(declaredMs > 0);
         CHECK_MESSAGE(deliveredMs + tolerance >= declaredMs,
                       "交付时长 " << deliveredMs << "ms 短于标称 " << declaredMs << "ms");
@@ -705,12 +694,11 @@ TEST_SUITE("StreamingBudget")
                       "交付时长 " << deliveredMs << "ms 超过标称 " << declaredMs << "ms");
 
         MESSAGE("aac: packets " << observation.metrics.packetsPulled << " (maxPacket "
-                                 << profile.maxPacketBytes << ") peak "
-                                 << observation.metrics.peakHeldBytes << " / upper " << upper
-                                 << ", firstPcm packets "
-                                 << observation.metrics.packetsPulledAtFirstPcm
-                                 << ", delivered " << deliveredMs << "ms / declared "
-                                 << declaredMs << "ms");
+                                << profile.maxPacketBytes << ") peak "
+                                << observation.metrics.peakHeldBytes << " / upper " << upper
+                                << ", firstPcm packets "
+                                << observation.metrics.packetsPulledAtFirstPcm << ", delivered "
+                                << deliveredMs << "ms / declared " << declaredMs << "ms");
     }
 
     // ogg（Vorbis）的增量路径（票面 #62）：init 不再保留页表，解码仍由
@@ -728,8 +716,8 @@ TEST_SUITE("StreamingBudget")
             = playWholeTrack(fixture.mediaDir(), kShortOgg, ".ogg", 60000);
         REQUIRE(observation.opened);
         CHECK_MESSAGE(observation.endState == StreamDecoderState::EOS,
-                      "ogg 没有走到 EOS，状态 " << static_cast<int>(observation.endState)
-                                                << " / " << observation.errorDetail);
+                      "ogg 没有走到 EOS，状态 " << static_cast<int>(observation.endState) << " / "
+                                                << observation.errorDetail);
         CHECK(observation.bytes > 0);
         // ogg 不走包工厂（native RA 由 libvorbisfile 负责），常驻只剩解码器的固定缓冲，
         // 远小于 ring + AVIO 这两项判据里的独立项。
@@ -737,8 +725,7 @@ TEST_SUITE("StreamingBudget")
         CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
                       "ogg 常驻峰值 " << observation.metrics.peakHeldBytes << " 超过 " << upper);
 
-        const uint64_t declaredMs
-            = declaredDurationMs(fixture.mediaDir(), kShortOgg, ".ogg");
+        const uint64_t declaredMs  = declaredDurationMs(fixture.mediaDir(), kShortOgg, ".ogg");
         const uint64_t deliveredMs = devBytesToMs(observation.bytes);
         const uint64_t tolerance   = std::max<uint64_t>(declaredMs / 100, 150);
         REQUIRE(declaredMs > 0);
@@ -747,8 +734,7 @@ TEST_SUITE("StreamingBudget")
 
         MESSAGE("ogg: peak " << observation.metrics.peakHeldBytes << " / upper " << upper
                              << ", delivered " << deliveredMs << "ms / declared " << declaredMs
-                             << "ms, packetsPulled "
-                             << observation.metrics.packetsPulled);
+                             << "ms, packetsPulled " << observation.metrics.packetsPulled);
     }
 
     // mp3 / aac 的 seek 走「顺序重放」档（#49 第二档）：重建解码器，从包序列起点
@@ -778,7 +764,7 @@ TEST_SUITE("StreamingBudget")
         // seek 生效的直接证据：目标之前的 PCM 被丢弃，交付时长明显短于整首。
         // （静默窗口的计数在 SEEKING 用例里判；Windows 的 5ms 轮询粒度可能整段错过
         //   12ms 窗口，拿它当 seek 证据会假红。）
-        const uint64_t declaredMs = declaredDurationMs(fixture.mediaDir(), name, ".aac");
+        const uint64_t declaredMs  = declaredDurationMs(fixture.mediaDir(), name, ".aac");
         const uint64_t deliveredMs = devBytesToMs(observation.bytes);
         REQUIRE(declaredMs > 3000);
         CHECK_MESSAGE(deliveredMs + 1000 <= declaredMs,
@@ -818,8 +804,8 @@ TEST_SUITE("StreamingBudget")
                                                 << observation.errorDetail);
         CHECK(observation.bytes > 0);
 
-        const size_t upper = AudioRingBuffer::kDefaultCapacity
-            + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
+        const size_t upper
+            = AudioRingBuffer::kDefaultCapacity + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
         CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
                       "常驻峰值 " << observation.metrics.peakHeldBytes << " 超过上界 " << upper);
 
@@ -830,7 +816,7 @@ TEST_SUITE("StreamingBudget")
 
         // 标称时长与覆盖度基线一致：容器声明字段写错（393.216 s）时不能改口径，
         // 交付时长必须落在 24.576 s 的双向容差内（MediaCoverage 的同一判据）。
-        const uint64_t declaredMs = declaredDurationMs(fixture.mediaDir(), name, ".mkv");
+        const uint64_t declaredMs  = declaredDurationMs(fixture.mediaDir(), name, ".mkv");
         const uint64_t deliveredMs = devBytesToMs(observation.bytes);
         const uint64_t tolerance   = std::max<uint64_t>(declaredMs / 100, 150);
         REQUIRE(declaredMs == 24576);
@@ -842,14 +828,13 @@ TEST_SUITE("StreamingBudget")
         // 现场重算的 CPU 成本是独立指标（不设阈值），只要求确实记上了。
         CHECK(observation.metrics.packetBoundaryMicros > 0);
 
-        MESSAGE("mkv: packets " << observation.metrics.packetsPulled << " (maxPacket "
-                                << profile.maxPacketBytes << "), peak "
-                                << observation.metrics.peakHeldBytes << " / upper " << upper
-                                << ", firstPcm packets "
-                                << observation.metrics.packetsPulledAtFirstPcm << ", delivered "
-                                << deliveredMs << "ms / declared " << declaredMs
-                                << "ms, boundaryMicros "
-                                << observation.metrics.packetBoundaryMicros);
+        MESSAGE(
+            "mkv: packets " << observation.metrics.packetsPulled << " (maxPacket "
+                            << profile.maxPacketBytes << "), peak "
+                            << observation.metrics.peakHeldBytes << " / upper " << upper
+                            << ", firstPcm packets " << observation.metrics.packetsPulledAtFirstPcm
+                            << ", delivered " << deliveredMs << "ms / declared " << declaredMs
+                            << "ms, boundaryMicros " << observation.metrics.packetBoundaryMicros);
     }
 
     // 提取器跨任务存活（MusicPlayList 按曲目持有它）：同一个提取器连播两次，第二次必须
@@ -913,7 +898,8 @@ TEST_SUITE("StreamingBudget")
                                                      << "ms：目标之前的 PCM 没有丢弃");
     }
 
-    TEST_CASE("silence fill counter only covers the silence windows")    {
+    TEST_CASE("silence fill counter only covers the silence windows")
+    {
         RealMediaFixture fixture;
         // real-media: ogg
         if (!fixture.exists(kShortOgg)) {
@@ -929,8 +915,7 @@ TEST_SUITE("StreamingBudget")
         PlaybackObservation steadyRun
             = playWholeTrack(fixture.mediaDir(), kShortOgg, ".ogg", 60000, steady);
         REQUIRE(steadyRun.opened);
-        CHECK_MESSAGE(steadyRun.metrics.silenceFills == 0,
-                      "稳态窗口之外的静音记账被计进了计数器");
+        CHECK_MESSAGE(steadyRun.metrics.silenceFills == 0, "稳态窗口之外的静音记账被计进了计数器");
 
         // seek 窗口：解码器进入 SEEKING，消费端在这段时间交付静音，计数必须动。
         PlaybackPlan seeking;
@@ -951,7 +936,8 @@ TEST_SUITE("StreamingBudget")
         RealMediaFixture fixture;
         // real-media: ogg/wma
         if (!fixture.exists(kShortOgg) || !fixture.exists(kLongWma)) {
-            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发").c_str());
+            skipCase((std::string("real-media: ") + kShortOgg + " / " + kLongWma + " 未随仓库下发")
+                         .c_str());
             return;
         }
 
@@ -966,19 +952,17 @@ TEST_SUITE("StreamingBudget")
 
         for (size_t i = 0; i < sizeof(tracks) / sizeof(tracks[0]); ++i) {
             INFO(std::string(tracks[i].fileName));
-            const PlaybackObservation first
-                = playWholeTrack(fixture.mediaDir(), tracks[i].fileName, tracks[i].extension,
-                                 tracks[i].timeoutMs);
-            const PlaybackObservation second
-                = playWholeTrack(fixture.mediaDir(), tracks[i].fileName, tracks[i].extension,
-                                 tracks[i].timeoutMs);
+            const PlaybackObservation first = playWholeTrack(
+                fixture.mediaDir(), tracks[i].fileName, tracks[i].extension, tracks[i].timeoutMs);
+            const PlaybackObservation second = playWholeTrack(
+                fixture.mediaDir(), tracks[i].fileName, tracks[i].extension, tracks[i].timeoutMs);
             REQUIRE(first.opened);
             REQUIRE(second.opened);
 
             // 计数型仪表必须逐位可复现；计时型只要求两次都记上了（时长受机器负载影响）。
             CHECK_MESSAGE(first.metrics.peakHeldBytes == second.metrics.peakHeldBytes,
                           "分配记账峰值两次不一致: " << first.metrics.peakHeldBytes << " vs "
-                                                    << second.metrics.peakHeldBytes);
+                                                     << second.metrics.peakHeldBytes);
             CHECK_MESSAGE(first.metrics.silenceFills == second.metrics.silenceFills,
                           "静音填充次数两次不一致");
             CHECK(first.metrics.startToFirstPcmUs > 0);
@@ -1001,16 +985,15 @@ TEST_SUITE("StreamingBudget")
     // 两条判据与前两条同源：常驻上界（262144 + P + 64KB + O(1)）与并行（首帧时序列未耗尽）。
     // 这两种素材的规格不是 44.1 kHz / 2ch，所以把源规格当设备规格传入：不重采样，
     // 交付的 PCM 字节数与素材的可播字节逐位相等，「覆盖度基线」因此可以按字节断言。
-    namespace
-    {
+    namespace {
         struct PcmCase {
             const char *name;
             const char *extension;
         };
 
         const PcmCase kPcmCases[] = {
-            { "music.wav", ".wav" },                          // 16 kHz / 单声道 / 16 bit，24.9 s
-            { "俱乐部音乐循环-Freesound.aiff", ".aiff" },     // 44.1 kHz / 双声道 / 16 bit，27.4 s
+            { "music.wav", ".wav" }, // 16 kHz / 单声道 / 16 bit，24.9 s
+            { "俱乐部音乐循环-Freesound.aiff", ".aiff" }, // 44.1 kHz / 双声道 / 16 bit，27.4 s
         };
         const size_t kPcmCaseCount = sizeof(kPcmCases) / sizeof(kPcmCases[0]);
     } // namespace
@@ -1028,31 +1011,32 @@ TEST_SUITE("StreamingBudget")
                 continue;
             }
 
-            const TrackFacts facts = probeTrack(fixture.mediaDir(), name.c_str(),
-                                                kPcmCases[i].extension);
+            const TrackFacts facts
+                = probeTrack(fixture.mediaDir(), name.c_str(), kPcmCases[i].extension);
             REQUIRE_MESSAGE(facts.ok, name << ": 提取器没有给出可播负载");
-            const PacketProfile profile = measurePacketProfile(fixture.mediaDir(), name.c_str(),
-                                                               kPcmCases[i].extension);
+            const PacketProfile profile
+                = measurePacketProfile(fixture.mediaDir(), name.c_str(), kPcmCases[i].extension);
             REQUIRE(profile.count > 1);
             REQUIRE(profile.maxPacketBytes > 0);
             // 单包是定长切片，不是「整首一包」：P 由切片长度决定，与素材时长无关。
             REQUIRE(profile.maxPacketBytes <= 64 * 1024);
 
-            const PlaybackObservation observation = playWholeTrack(
-                fixture.mediaDir(), name, kPcmCases[i].extension, 120000, PlaybackPlan(),
-                facts.spec);
+            const PlaybackObservation observation
+                = playWholeTrack(fixture.mediaDir(), name, kPcmCases[i].extension, 120000,
+                                 PlaybackPlan(), facts.spec);
             REQUIRE(observation.opened);
             REQUIRE_MESSAGE(observation.endState == StreamDecoderState::EOS,
-                            name << ": 没有走到 EOS，状态 " << static_cast<int>(observation.endState)
-                                 << "，错误 " << static_cast<int>(observation.error) << " ("
+                            name << ": 没有走到 EOS，状态 "
+                                 << static_cast<int>(observation.endState) << "，错误 "
+                                 << static_cast<int>(observation.error) << " ("
                                  << observation.errorDetail << ")");
 
             const size_t packetBudget = profile.maxPacketBytes * 2;
-            const size_t upper        = AudioRingBuffer::kDefaultCapacity + packetBudget
-                + kAvioHeadroomBytes;
+            const size_t upper
+                = AudioRingBuffer::kDefaultCapacity + packetBudget + kAvioHeadroomBytes;
             CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
-                          name << ": 常驻峰值 " << observation.metrics.peakHeldBytes
-                               << " 超过上界 " << upper);
+                          name << ": 常驻峰值 " << observation.metrics.peakHeldBytes << " 超过上界 "
+                               << upper);
 
             // 并行：首帧交付时至少拉过一包，且序列尚未耗尽（不是先整段读完才交付）。
             CHECK_MESSAGE(observation.metrics.packetsPulledAtFirstPcm >= 1,
@@ -1069,12 +1053,11 @@ TEST_SUITE("StreamingBudget")
                           name << ": 交付 " << observation.bytes << " 字节，覆盖度基线 "
                                << facts.payloadBytes);
 
-            MESSAGE(std::string(name) << ": packets " << profile.count << ", maxPacket "
-                         << profile.maxPacketBytes << " -> upper " << upper << ", peak "
-                         << observation.metrics.peakHeldBytes << "; firstPcm packets "
-                         << observation.metrics.packetsPulledAtFirstPcm << "/"
-                         << observation.metrics.packetsPulled << ", delivered "
-                         << observation.bytes);
+            MESSAGE(std::string(name)
+                    << ": packets " << profile.count << ", maxPacket " << profile.maxPacketBytes
+                    << " -> upper " << upper << ", peak " << observation.metrics.peakHeldBytes
+                    << "; firstPcm packets " << observation.metrics.packetsPulledAtFirstPcm << "/"
+                    << observation.metrics.packetsPulled << ", delivered " << observation.bytes);
         }
     }
 
@@ -1104,8 +1087,8 @@ TEST_SUITE("StreamingBudget")
         CHECK(observation.bytes >= facts.payloadBytes);
 
         const PacketProfile profile = measurePacketProfile(fixture.mediaDir(), name, ".wav");
-        const size_t upper          = AudioRingBuffer::kDefaultCapacity
-            + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
+        const size_t upper
+            = AudioRingBuffer::kDefaultCapacity + profile.maxPacketBytes * 2 + kAvioHeadroomBytes;
         CHECK_MESSAGE(observation.metrics.peakHeldBytes > upper,
                       "整块供给没有被常驻上界判红：peak " << observation.metrics.peakHeldBytes
                                                           << " <= upper " << upper);
@@ -1133,18 +1116,18 @@ TEST_SUITE("StreamingBudget")
                         "重采样路径没有走到 EOS，状态 " << static_cast<int>(observation.endState));
 
         // 重采样只改 PCM 的密度：输出帧数按采样率比例放大，帧长取设备规格。
-        const AudioSpec dev        = makeDevSpec();
-        const uint64_t frames      = static_cast<uint64_t>(facts.spec.samples);
-        const uint64_t expected    = frames * dev.sampleRate * dev.numChannel * dev.bytesPerSample
+        const AudioSpec dev     = makeDevSpec();
+        const uint64_t frames   = static_cast<uint64_t>(facts.spec.samples);
+        const uint64_t expected = frames * dev.sampleRate * dev.numChannel * dev.bytesPerSample
             / static_cast<uint64_t>(facts.spec.sampleRate);
-        const uint64_t tolerance   = expected / 100; // 1%，覆盖重采样的帧数截断
+        const uint64_t tolerance = expected / 100; // 1%，覆盖重采样的帧数截断
         CHECK_MESSAGE(observation.bytes + tolerance >= expected,
                       "重采样后的交付量 " << observation.bytes << " 少于期望 " << expected);
         CHECK_MESSAGE(observation.bytes <= expected + tolerance,
                       "重采样后的交付量 " << observation.bytes << " 多于期望 " << expected);
 
         MESSAGE(std::string(name) << ": resampled delivered " << observation.bytes << " / expected "
-                     << expected << ", packets " << observation.metrics.packetsPulled);
+                                  << expected << ", packets " << observation.metrics.packetsPulled);
     }
 
     // 顺序重放档的 seek（规格第 6 节 / #49）：重启包序列、从起点按包迭代到目标、
@@ -1162,8 +1145,8 @@ TEST_SUITE("StreamingBudget")
                 continue;
             }
 
-            const TrackFacts facts = probeTrack(fixture.mediaDir(), name.c_str(),
-                                                kPcmCases[i].extension);
+            const TrackFacts facts
+                = probeTrack(fixture.mediaDir(), name.c_str(), kPcmCases[i].extension);
             REQUIRE(facts.ok);
             REQUIRE(facts.spec.durationMs > 0);
 
@@ -1201,16 +1184,17 @@ TEST_SUITE("StreamingBudget")
             const size_t toleranceBytes = static_cast<size_t>(toleranceMs * bytesPerMs);
             const size_t delivered      = observation.bytesAfterSeek;
             CHECK_MESSAGE(delivered + toleranceBytes >= expectedAfter,
-                          name << ": seek 后交付 " << delivered << " 字节，少于期望 " << expectedAfter
-                               << "（容差 " << toleranceBytes << "）");
+                          name << ": seek 后交付 " << delivered << " 字节，少于期望 "
+                               << expectedAfter << "（容差 " << toleranceBytes << "）");
             CHECK_MESSAGE(delivered <= expectedAfter + toleranceBytes,
-                          name << ": seek 后交付 " << delivered << " 字节，多于期望 " << expectedAfter
-                               << "（容差 " << toleranceBytes << "）");
+                          name << ": seek 后交付 " << delivered << " 字节，多于期望 "
+                               << expectedAfter << "（容差 " << toleranceBytes << "）");
 
-            MESSAGE(std::string(name) << ": seek " << plan.seekTargetMs << " ms, firstPcm " << firstMs
-                         << " ms, delivered after seek " << delivered << " / expected "
-                         << expectedAfter << ", total " << observation.bytes << ", packets "
-                         << observation.metrics.packetsPulled);
+            MESSAGE(std::string(name)
+                    << ": seek " << plan.seekTargetMs << " ms, firstPcm " << firstMs
+                    << " ms, delivered after seek " << delivered << " / expected " << expectedAfter
+                    << ", total " << observation.bytes << ", packets "
+                    << observation.metrics.packetsPulled);
         }
     }
 
@@ -1241,15 +1225,16 @@ TEST_SUITE("StreamingBudget")
                 continue;
             }
 
-            // Vorbis 走 native RA，提取器规格既不带 samples 也不带 bytesPerSample（由解码首帧回填）；
-            // 整段长度取 init 期给出的标称时长，字节口径取 ring 里的设备格式（makeDevSpec）。
+            // Vorbis 走 native RA，提取器规格既不带 samples 也不带
+            // bytesPerSample（由解码首帧回填）； 整段长度取 init 期给出的标称时长，字节口径取 ring
+            // 里的设备格式（makeDevSpec）。
             const uint64_t declaredMs
                 = declaredDurationMs(fixture.mediaDir(), name, raCases[i].extension);
             REQUIRE(declaredMs > raCases[i].targetMs);
 
             PlaybackPlan plan;
-            plan.seekAfterBytes = 65536; // ≈ 0.37 s 的设备 PCM
-            plan.seekTargetMs   = raCases[i].targetMs;
+            plan.seekAfterBytes                   = 65536; // ≈ 0.37 s 的设备 PCM
+            plan.seekTargetMs                     = raCases[i].targetMs;
             const PlaybackObservation observation = playWholeTrack(
                 fixture.mediaDir(), name, raCases[i].extension, raCases[i].timeoutMs, plan);
             REQUIRE(observation.opened);
@@ -1272,16 +1257,16 @@ TEST_SUITE("StreamingBudget")
                           name << ": seek 后首帧时间 " << firstMs << " ms 晚于目标 " << targetMs
                                << " ms 超过 " << toleranceMs << " ms");
 
-            // native RA 不丢弃 PCM（m_seekDiscardBytes 清零），交付量是「目标点到结尾」的真实字节数，
+            // native RA 不丢弃 PCM（m_seekDiscardBytes
+            // 清零），交付量是「目标点到结尾」的真实字节数，
             // 所以期望值按精确字节率折算；容差折算仍用解码器的整数 bytesPerMs（同一口径）。
-            const AudioSpec dev = makeDevSpec();
+            const AudioSpec dev        = makeDevSpec();
             const uint64_t bytesPerSec = static_cast<uint64_t>(dev.sampleRate)
-                * static_cast<uint64_t>(dev.numChannel)
-                * static_cast<uint64_t>(dev.bytesPerSample);
+                * static_cast<uint64_t>(dev.numChannel) * static_cast<uint64_t>(dev.bytesPerSample);
             const uint64_t bytesPerMs = bytesPerSec / 1000;
             REQUIRE(bytesPerMs > 0);
-            const size_t expectedAfter = static_cast<size_t>(
-                (declaredMs - targetMs) * bytesPerSec / 1000);
+            const size_t expectedAfter
+                = static_cast<size_t>((declaredMs - targetMs) * bytesPerSec / 1000);
             const size_t toleranceBytes = static_cast<size_t>(toleranceMs * bytesPerMs);
             const size_t delivered      = observation.bytesAfterSeek;
             CHECK_MESSAGE(delivered + toleranceBytes >= expectedAfter,
@@ -1292,10 +1277,10 @@ TEST_SUITE("StreamingBudget")
                                << expectedAfter << "（容差 " << toleranceBytes << "）");
 
             MESSAGE(std::string(name) << ": seek " << targetMs << " ms, firstPcm " << firstMs
-                         << " ms, delivered after seek " << delivered << " / expected "
-                         << expectedAfter << ", tolerance " << toleranceMs << " ms / "
-                         << toleranceBytes << " bytes, total " << observation.bytes
-                         << ", packets " << observation.metrics.packetsPulled);
+                                      << " ms, delivered after seek " << delivered << " / expected "
+                                      << expectedAfter << ", tolerance " << toleranceMs << " ms / "
+                                      << toleranceBytes << " bytes, total " << observation.bytes
+                                      << ", packets " << observation.metrics.packetsPulled);
         }
     }
 
@@ -1310,8 +1295,8 @@ TEST_SUITE("StreamingBudget")
             const char *extension;
             bool useSourceSpec;
         } cases[] = {
-            { "music.wav", ".wav", true },  // 顺序重放档，源规格即设备规格
-            { kShortOgg, ".ogg", false },   // native RA 档，用默认设备规格
+            { "music.wav", ".wav", true }, // 顺序重放档，源规格即设备规格
+            { kShortOgg, ".ogg", false }, // native RA 档，用默认设备规格
         };
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -1325,8 +1310,8 @@ TEST_SUITE("StreamingBudget")
 
             AudioSpec devSpec = makeDevSpec();
             if (cases[i].useSourceSpec) {
-                const TrackFacts facts = probeTrack(fixture.mediaDir(), name.c_str(),
-                                                    cases[i].extension);
+                const TrackFacts facts
+                    = probeTrack(fixture.mediaDir(), name.c_str(), cases[i].extension);
                 REQUIRE(facts.ok);
                 devSpec = facts.spec;
             }
@@ -1335,8 +1320,8 @@ TEST_SUITE("StreamingBudget")
                 = declaredDurationMs(fixture.mediaDir(), name, cases[i].extension);
             REQUIRE(declaredMs > 0);
             PlaybackPlan plan;
-            plan.seekAfterBytes = 65536;
-            plan.seekTargetMs   = declaredMs + 5000; // 明确超出标称时长
+            plan.seekAfterBytes                   = 65536;
+            plan.seekTargetMs                     = declaredMs + 5000; // 明确超出标称时长
             const PlaybackObservation observation = playWholeTrack(
                 fixture.mediaDir(), name, cases[i].extension, 60000, plan, devSpec);
             REQUIRE(observation.opened);
@@ -1347,12 +1332,12 @@ TEST_SUITE("StreamingBudget")
             CHECK_MESSAGE(observation.endState == StreamDecoderState::ERROR,
                           name << ": 超界 seek 没有在 EOS 汇总处上报错误，末状态 "
                                << static_cast<int>(observation.endState));
-            CHECK_MESSAGE(!observation.errorDetail.empty(),
-                          name << ": EOS 汇总没有给出错误原因");
-            MESSAGE(std::string(name) << ": seek " << plan.seekTargetMs << " ms / declared " << declaredMs
-                         << " ms -> error " << static_cast<int>(observation.error) << " ("
-                         << observation.errorDetail << "), delivered after seek "
-                         << observation.bytesAfterSeek << ", total " << observation.bytes);
+            CHECK_MESSAGE(!observation.errorDetail.empty(), name << ": EOS 汇总没有给出错误原因");
+            MESSAGE(std::string(name)
+                    << ": seek " << plan.seekTargetMs << " ms / declared " << declaredMs
+                    << " ms -> error " << static_cast<int>(observation.error) << " ("
+                    << observation.errorDetail << "), delivered after seek "
+                    << observation.bytesAfterSeek << ", total " << observation.bytes);
         }
     }
 
@@ -1360,11 +1345,10 @@ TEST_SUITE("StreamingBudget")
     // m4a（AAC + ALAC）/ ape / asf / wma 复用 mkv 的现场重算机制：init 只读扫描只留
     // O(1) 摘要，播放期由各容器的 Reader 重开 demux、按 offset 逐包给出边界。
     // 判据与 mkv 用例同形：常驻上界 + 并行 + EOS + 覆盖度 + 现场重算成本。
-    namespace
-    {
+    namespace {
         void checkBoundaryRecomputedFormat(const RealMediaFixture &fixture, const char *name,
-                                          const char *extension, int timeoutMs,
-                                          size_t decoderWorkspaceBytes = 0)
+                                           const char *extension, int timeoutMs,
+                                           size_t decoderWorkspaceBytes = 0)
         {
             const std::string fileName(name);
             INFO(std::string(fileName));
@@ -1374,8 +1358,7 @@ TEST_SUITE("StreamingBudget")
                 return;
             }
 
-            const PacketProfile profile
-                = measurePacketProfile(fixture.mediaDir(), name, extension);
+            const PacketProfile profile = measurePacketProfile(fixture.mediaDir(), name, extension);
             REQUIRE(profile.count > 1);
             REQUIRE(profile.maxPacketBytes > 0);
             MESSAGE(std::string(fileName) << ": maxPacket " << profile.maxPacketBytes);
@@ -1389,8 +1372,8 @@ TEST_SUITE("StreamingBudget")
                                      << observation.errorDetail);
             CHECK(observation.bytes > 0);
 
-            const size_t upper = AudioRingBuffer::kDefaultCapacity
-                + profile.maxPacketBytes * 2 + kAvioHeadroomBytes + decoderWorkspaceBytes;
+            const size_t upper = AudioRingBuffer::kDefaultCapacity + profile.maxPacketBytes * 2
+                + kAvioHeadroomBytes + decoderWorkspaceBytes;
             CHECK_MESSAGE(observation.metrics.peakHeldBytes <= upper,
                           fileName << ": 常驻峰值 " << observation.metrics.peakHeldBytes
                                    << " 超过上界 " << upper);
@@ -1403,23 +1386,20 @@ TEST_SUITE("StreamingBudget")
                           fileName << ": 首帧交付时供给序列已经耗尽：解码与消费没有并行");
             CHECK(observation.metrics.packetBoundaryMicros > 0);
 
-            const uint64_t declaredMs
-                = declaredDurationMs(fixture.mediaDir(), fileName, extension);
+            const uint64_t declaredMs = declaredDurationMs(fixture.mediaDir(), fileName, extension);
             const uint64_t deliveredMs = devBytesToMs(observation.bytes);
             const uint64_t tolerance   = RealMediaFixture::coverageToleranceMs(declaredMs);
             REQUIRE(declaredMs > 0);
             CHECK(deliveredMs + tolerance >= declaredMs);
             CHECK(deliveredMs <= declaredMs + tolerance);
 
-            MESSAGE(std::string(fileName) << ": packets " << profile.count << " (maxPacket "
-                             << profile.maxPacketBytes << "), peak "
-                             << observation.metrics.peakHeldBytes << " / upper " << upper
-                             << ", firstPcm packets "
-                             << observation.metrics.packetsPulledAtFirstPcm << "/"
-                             << observation.metrics.packetsPulled << ", delivered "
-                             << deliveredMs << "ms / declared " << declaredMs
-                             << "ms, boundaryMicros "
-                             << observation.metrics.packetBoundaryMicros);
+            MESSAGE(std::string(fileName)
+                    << ": packets " << profile.count << " (maxPacket " << profile.maxPacketBytes
+                    << "), peak " << observation.metrics.peakHeldBytes << " / upper " << upper
+                    << ", firstPcm packets " << observation.metrics.packetsPulledAtFirstPcm << "/"
+                    << observation.metrics.packetsPulled << ", delivered " << deliveredMs
+                    << "ms / declared " << declaredMs << "ms, boundaryMicros "
+                    << observation.metrics.packetBoundaryMicros);
         }
     } // namespace
 

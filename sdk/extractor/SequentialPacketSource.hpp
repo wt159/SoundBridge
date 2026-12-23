@@ -28,8 +28,7 @@
 //     `packetBoundaryMicros` / `heldPayloadBytes` 用它）。
 //
 // 实例是提取器的成员，随提取器构造；`Reader` 的完整类型由包含本头的提取器头文件提供。
-template <typename Reader>
-class SequentialPacketSource {
+template <typename Reader> class SequentialPacketSource {
 public:
     typedef std::function<std::unique_ptr<Reader>()> ReaderFactory;
     typedef std::function<bool(Reader *, int64_t)> Restart;
@@ -37,7 +36,7 @@ public:
 
     // 构造闭包捕获所属提取器的 this：只随提取器原地构造，不允许拷贝 / 移动
     // （移动后闭包仍指向旧对象；提取器本身都继承 NonCopyable）。
-    SequentialPacketSource(const SequentialPacketSource &) = delete;
+    SequentialPacketSource(const SequentialPacketSource &)            = delete;
     SequentialPacketSource &operator=(const SequentialPacketSource &) = delete;
 
     SequentialPacketSource(ReaderFactory factory, Restart restart,
@@ -122,10 +121,7 @@ public:
         return true;
     }
 
-    int64_t packetBytePosition() const
-    {
-        return m_reader != nullptr ? m_reader->position() : 0;
-    }
+    int64_t packetBytePosition() const { return m_reader != nullptr ? m_reader->position() : 0; }
 
     // 观测用访问器：不触发懒建（Reader 未建时返回 nullptr）。
     Reader *reader() const { return m_reader.get(); }
@@ -138,7 +134,7 @@ private:
             if (m_reader != nullptr) {
                 m_nextPacketIndex = 0;
                 // 懒建时游标与段起点一起回到本段起点（与迁移前各 reader() 的内联写法等价）。
-                m_sequenceOffset = m_startOffset;
+                m_sequenceOffset  = m_startOffset;
             }
         }
         return m_reader.get();

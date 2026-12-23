@@ -23,8 +23,7 @@
 // 按 2 B 换算会得到虚假的 2 倍——#19 的「mp3 2.03 倍」就是这么来的）。
 TEST_SUITE("MediaCoverage")
 {
-    namespace
-    {
+    namespace {
         struct MediaCase {
             const char *fileName;
             const char *extension;
@@ -95,8 +94,7 @@ TEST_SUITE("MediaCoverage")
 
             std::shared_ptr<FileSource> source;
             std::unique_ptr<ExtractorHelper> extractor;
-            if (!fixture.create(name, item.extension, source, extractor)
-                || extractor == nullptr) {
+            if (!fixture.create(name, item.extension, source, extractor) || extractor == nullptr) {
                 CHECK_MESSAGE(false, "create extractor failed: " << name);
                 return false;
             }
@@ -126,15 +124,14 @@ TEST_SUITE("MediaCoverage")
             }
 
             const AudioSpec decoded = process.getDecodeSpec();
-            if (decoded.sampleRate <= 0 || decoded.numChannel <= 0
-                || decoded.bytesPerSample <= 0) {
+            if (decoded.sampleRate <= 0 || decoded.numChannel <= 0 || decoded.bytesPerSample <= 0) {
                 CHECK_MESSAGE(false, "decoded spec unusable: " << name);
                 return false;
             }
 
-            const uint64_t pcmBytes = static_cast<uint64_t>(pcm->size());
+            const uint64_t pcmBytes   = static_cast<uint64_t>(pcm->size());
             const uint64_t frameBytes = static_cast<uint64_t>(decoded.numChannel)
-                                        * static_cast<uint64_t>(decoded.bytesPerSample);
+                * static_cast<uint64_t>(decoded.bytesPerSample);
             CHECK_MESSAGE(pcmBytes % frameBytes == 0,
                           "PCM 长度不是整数帧，说明截断落在帧中间: " << name);
 
@@ -145,16 +142,15 @@ TEST_SUITE("MediaCoverage")
                 = declared.durationMs > tolerance ? declared.durationMs - tolerance : 0;
             const uint64_t upper = declared.durationMs + tolerance;
 
-            MESSAGE(std::string(name) << ": declared " << declared.durationMs << "ms, measured " << measuredMs
-                         << "ms, tolerance " << tolerance << "ms");
+            MESSAGE(std::string(name) << ": declared " << declared.durationMs << "ms, measured "
+                                      << measuredMs << "ms, tolerance " << tolerance << "ms");
 
             CHECK_MESSAGE(measuredMs >= lower,
                           "解码覆盖不足（截断）: " << name << " measured " << measuredMs
                                                    << "ms < lower bound " << lower << "ms");
             CHECK_MESSAGE(measuredMs <= upper,
-                          "解码超出标称（重复解码）: " << name << " measured "
-                                                       << measuredMs << "ms > upper bound "
-                                                       << upper << "ms");
+                          "解码超出标称（重复解码）: " << name << " measured " << measuredMs
+                                                       << "ms > upper bound " << upper << "ms");
             return true;
         }
     } // namespace
@@ -170,13 +166,11 @@ TEST_SUITE("MediaCoverage")
         }
 
         for (auto it = defaultExtractorMap.begin(); it != defaultExtractorMap.end(); ++it) {
-            CHECK_MESSAGE(covered.count(it->first) == 1,
-                          "受支持格式缺少覆盖度素材: " << it->first);
+            CHECK_MESSAGE(covered.count(it->first) == 1, "受支持格式缺少覆盖度素材: " << it->first);
         }
 
         for (auto it = covered.begin(); it != covered.end(); ++it) {
-            CHECK_MESSAGE(defaultExtractorMap.count(*it) == 1,
-                          "覆盖度矩阵里含已摘除格式: " << *it);
+            CHECK_MESSAGE(defaultExtractorMap.count(*it) == 1, "覆盖度矩阵里含已摘除格式: " << *it);
         }
     }
 

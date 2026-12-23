@@ -56,7 +56,7 @@ struct FileProperties {
         // 而 Qt 侧注入的曲库根是 '/' 形式，fullPath 因此可能混用两者。只认 '/' 时
         // find_last_of 会落在根的父目录上，fileName 吞进根的末段（零信息前缀
         // "music\"），这正是列表文本长期带前缀的根因。
-        size_t lastSlashPos = fullPath.find_last_of("/\\");
+        size_t lastSlashPos    = fullPath.find_last_of("/\\");
         // 无分隔符（纯文件名）也要有落点：原实现整块跳过 ⇒ 三字段全空 ⇒
         // extensionName 为空 ⇒ createExtractor 选不到提取器。结构缺口，不是边界情况。
         const size_t nameStart = (lastSlashPos == std::string::npos) ? 0 : lastSlashPos + 1;
@@ -73,8 +73,8 @@ struct FileProperties {
         // 仅 URL 可能带 query / fragment：切扩展名之前先去掉，避免被 "?token=..." /
         // "#frag" 污染。本地 POSIX 文件名可合法包含 '#'，不能被误剥离，
         // 因此只在 http:// / https:// 前缀时才剥离。
-        const bool isUrl = fullPath.compare(0, 7, "http://") == 0
-                        || fullPath.compare(0, 8, "https://") == 0;
+        const bool isUrl
+            = fullPath.compare(0, 7, "http://") == 0 || fullPath.compare(0, 8, "https://") == 0;
         urlSource = isUrl;
         if (isUrl) {
             const size_t queryOrFragment = fileName.find_first_of("?#");
@@ -163,22 +163,22 @@ using PlaybackTaskPtr = std::shared_ptr<PlaybackTask>;
 // 列表编辑的结果（ADR 0018 / 契约 §4.1）：播放器层据此决定「补位后是否恢复播放」「是否停机」。
 // 列表层只做「删条目 + 重编号 + 发布载荷 + 选落点」，状态机仍归 MusicPlayer。
 enum class PlaylistEditOutcome {
-    Dropped,         // 非法下标 / 空列表：丢弃，零回调、零查询值变化（契约 §4.1）
-    RemovedOther,    // 删的不是当前曲目；当前曲目的 index 可能已变（R2 由播放器层补 TC）
+    Dropped, // 非法下标 / 空列表：丢弃，零回调、零查询值变化（契约 §4.1）
+    RemovedOther, // 删的不是当前曲目；当前曲目的 index 可能已变（R2 由播放器层补 TC）
     CurrentReplaced, // 删的是当前曲目，已补位到新落点（当前曲目已换、已发 TC）
-    CurrentCleared,  // 删的是当前曲目，列表为空或全部不可播：当前曲目已置空
+    CurrentCleared, // 删的是当前曲目，列表为空或全部不可播：当前曲目已置空
 };
 
 // pending 切歌的最终结果（ADR 0020，地图 #285 / #287）。同步路径不会产生本事件——
 // 调用方当场拿到返回值，按既有 endSegmentSwitch 收尾。
 enum class SwitchSettlement {
     Committed, // 已 commit：TC / DC / PC 已按既有次序发出
-    Failed,    // 重开失败：已按 #276 上报，状态不变
+    Failed, // 重开失败：已按 #276 上报，状态不变
     Cancelled, // 被 stop / clearPlaylist / 删除目标曲目作废：零回调，只清门闩
 };
 
 // 切换意图的来源。失败终态不同：用户命令不改播放状态；自动跳过停在 Paused
-//（解码错误）或 Stopped（设备错误）；段末（EOS）前进停到 Stopped；删除当前
+// （解码错误）或 Stopped（设备错误）；段末（EOS）前进停到 Stopped；删除当前
 // 曲目的补位耗尽等价 CurrentCleared → Stopped——与既有同步路径逐字一致。
 enum class SwitchOrigin {
     User,
@@ -196,9 +196,7 @@ public:
                                       const std::string &path)
         = 0;
     // pending 切歌的最终结果（ADR 0020 决策 2/3/5）。默认空实现，既有回调无需改动。
-    virtual void onPendingSwitchSettled(SwitchSettlement /*settlement*/,
-                                        SwitchOrigin /*origin*/)
-    {
+    virtual void onPendingSwitchSettled(SwitchSettlement /*settlement*/, SwitchOrigin /*origin*/) {
     }
     // 播放期重开失败（规格 player-state-contract.md §4.1，地图 #273 / #276）：与入列失败分开，
     // 因为播放器层对后者的处置是「停设备 + 置 Stopped」，而重开失败要求**不改播放状态**。
@@ -214,10 +212,11 @@ class MusicPlayList : public NonCopyable, public std::enable_shared_from_this<Mu
 public:
     // 控制线程等待 open 的上限（ADR 0020 决策 1）：100 ms 控制预算的一半留给
     // 「退役旧任务 + 建 decoder + 清设备队列」，stop 恰逢等待起点时最坏 50 ms 生效。
-    static const int kSwitchOpenWaitMs = 50;
+    static const int kSwitchOpenWaitMs            = 50;
     // 扫描回投背压（ADR 0021 决策 3）：控制队列中「已回投未插入」的条数上限。
     // 目的不是防阻塞（单条插入 O(1)），而是防千条结果一次性涌入把 10 ms 消费节拍挤后。
     static const size_t kScanInsertOutstandingMax = 8;
+
 private:
     MusicPlayListCallback *m_callback;
     // 条目数镜像（恒等于 m_musicListProperties.size()），只在队列线程写、任意线程读。
@@ -327,9 +326,9 @@ private:
     bool selectTrack(size_t index);
     // begin / commit 两阶段（ADR 0020 决策 2）。
     enum class SwitchStart {
-        Failed,    // 当场失败：已按 #276 上报，旧任务未动
+        Failed, // 当场失败：已按 #276 上报，旧任务未动
         Committed, // 50 ms 内完成并已提交，调用方按既有同步路径收尾
-        Pending,   // 超窗：意图已接受，commit 由 IO 结果回投触发
+        Pending, // 超窗：意图已接受，commit 由 IO 结果回投触发
     };
     struct PendingSwitch;
     // 扫描请求（ADR 0021 决策 6）：每次 scanDirectory 一个，自带取消位、未完结果
@@ -402,7 +401,7 @@ private:
     bool ensureRandomBagValid() const;
     // 取牌（决策 3/4/13）：一次一条，游标到头且允许时内联重洗一次并取第 1 条；
     // 列表只有 1 条时取当前 uid。allowReshuffle 保证一次前进至多重洗一次
-    //（所有调用点显式传，无默认实参）。
+    // （所有调用点显式传，无默认实参）。
     bool takeRandomCandidate(uint64_t &uid, bool allowReshuffle);
     // 按 uid 剔除（决策 6/9）：只搜 [cursor, end)，已消耗前缀不参与删除，游标不移动。
     void removeFromRandomBag(uint64_t uid);
@@ -410,7 +409,7 @@ private:
     // tryCandidates」，跳过失败 / 记账 / pending 全部复用既有实现。
     bool tryRandomCandidates(SwitchOrigin origin);
     // 按序试播：跳过已失败条目、逐个 beginSwitch，失败即记账并继续；命中
-    //（Committed / Pending）返回 true。skipToNextPlayable 走 AutoSkip（失败落
+    // （Committed / Pending）返回 true。skipToNextPlayable 走 AutoSkip（失败落
     // Paused / Stopped），removeTrack 的补位走 SeatReplacement（失败等价
     // CurrentCleared）；pending 失败的候选续做也复用同一份（ADR 0020 决策 4）。
     bool selectFirstPlayable(const std::vector<size_t> &order, SwitchOrigin origin);
@@ -454,12 +453,12 @@ private:
     // mutable：const 观测面在快照失配时必须真正丢弃袋，只在访问器里返回 false 会让
     // 「切出再切回仍是未建」不成立。
     mutable std::vector<uint64_t> m_randomBag;
-    mutable size_t m_randomBagCursor = 0;
-    mutable bool m_randomBagBuilt    = false;
+    mutable size_t m_randomBagCursor          = 0;
+    mutable bool m_randomBagBuilt             = false;
     mutable MusicPlaybackMode m_randomBagMode = MusicPlaybackMode::Sequential;
     mutable uint64_t m_randomBagGeneration    = 0;
     // 洗牌注入器（决策 D2）：互斥量只保护「取用注入器」与「拷贝观测值」，不保护袋本身
-    //（袋归工作线程所有）。
+    // （袋归工作线程所有）。
     mutable std::mutex m_randomBagMutex;
     std::function<void(std::vector<uint64_t> &)> m_shuffleForTest;
     // 当前播放任务。只有控制线程写，消费者读快照；锁只保护指针本身，ring 内部无锁。
@@ -472,12 +471,12 @@ private:
     // 目录扫描执行器（ADR 0021 决策 1）：遍历与探测都在它的线程上，控制面零占用。
     std::unique_ptr<ScanExecutor> m_scanExecutor;
     // 当前扫描请求（控制线程读写）。回投结果先比对身份，不是当前请求即丢弃
-    //（ADR 0021 决策 6 的代际校验）。scanDirectory 跑在调用线程、clearPlaylist
+    // （ADR 0021 决策 6 的代际校验）。scanDirectory 跑在调用线程、clearPlaylist
     // 跑在控制线程，两者可能并发 ⇒ 指针本身由 m_scanMutex 保护。
     mutable std::mutex m_scanMutex;
     std::shared_ptr<ScanRequest> m_scanRequest;
     // 扫描请求代际：每次 scanDirectory 在 m_scanMutex 保护下递增，插入校验只认它
-    //（ADR 0021 决策 6「back 回投只携带请求的 shared_ptr 与结果」的判定依据）。
+    // （ADR 0021 决策 6「back 回投只携带请求的 shared_ptr 与结果」的判定依据）。
     uint64_t m_scanGeneration = 0;
     // 等待期的请求状态。控制线程独占读写；IO 线程只写自己那一份结果，
     // 由 runBounded 的完成标志 / 回投任务建立可见性。

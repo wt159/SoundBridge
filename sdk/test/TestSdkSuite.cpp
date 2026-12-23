@@ -492,8 +492,8 @@ bool test_player_api()
             ok &= check(player.position() == 0, "Public Player resets position after track switch");
 
             // 契约 §4.5：两条命令都经公开层到达列表回调，不退化成「app 自持顺序」。
-            const int countBeforeOrder      = player.trackCount();
-            const int playlistBeforeOrder   = probe.playlist_change_count.load();
+            const int countBeforeOrder    = player.trackCount();
+            const int playlistBeforeOrder = probe.playlist_change_count.load();
             player.moveTrack(0, countBeforeOrder - 1);
             std::vector<int> reversedOrder;
             reversedOrder.reserve(static_cast<size_t>(countBeforeOrder));
@@ -503,7 +503,8 @@ bool test_player_api()
             player.setPlaylistOrder(reversedOrder);
             ok &= check(wait_for_condition(
                             [&probe, playlistBeforeOrder]() {
-                                return probe.playlist_change_count.load() >= playlistBeforeOrder + 2;
+                                return probe.playlist_change_count.load()
+                                    >= playlistBeforeOrder + 2;
                             },
                             3000),
                         "Public Player forwards moveTrack and setPlaylistOrder");
@@ -517,25 +518,25 @@ bool test_player_api()
             {
                 // 从已知下标出发：reverse 后 0 一定落到 count-1，TC 的期望值可算成 1。
                 player.setCurrentTrack(0);
-                ok &= check(wait_for_condition([&probe]() { return probe.last_track_index.load() == 0; },
-                                               3000),
+                ok &= check(wait_for_condition(
+                                [&probe]() { return probe.last_track_index.load() == 0; }, 3000),
                             "Public Player settles on track 0 before the order contract probe");
 
-                const int count         = player.trackCount();
-                const int playlistBase  = probe.playlist_change_count.load();
-                const int trackBase     = probe.track_changed_count.load();
+                const int count                            = player.trackCount();
+                const int playlistBase                     = probe.playlist_change_count.load();
+                const int trackBase                        = probe.track_changed_count.load();
                 const soundbridge::PlayerState stateBefore = player.state();
                 const uint64_t positionBefore              = player.position();
 
-                std::vector<int> tooShort;  // 长度不符
+                std::vector<int> tooShort; // 长度不符
                 for (int i = 0; i + 1 < count; ++i) {
                     tooShort.push_back(i);
                 }
-                std::vector<int> outOfRange;  // 越界：末位替换成 count
+                std::vector<int> outOfRange; // 越界：末位替换成 count
                 for (int i = 0; i < count; ++i) {
                     outOfRange.push_back(i == count - 1 ? count : i);
                 }
-                std::vector<int> duplicated;  // 重复下标：末位替换成 0
+                std::vector<int> duplicated; // 重复下标：末位替换成 0
                 for (int i = 0; i < count; ++i) {
                     duplicated.push_back(i == count - 1 ? 0 : i);
                 }
@@ -549,10 +550,11 @@ bool test_player_api()
                 ok &= check(probe.playlist_change_count.load() == playlistBase
                                 && probe.track_changed_count.load() == trackBase,
                             "Public Player drops non-permutation orders without callbacks");
-                ok &= check(player.trackCount() == count && probe.last_track_index.load() == 0,
-                            "Public Player keeps the list and the current track after a dropped order");
+                ok &= check(
+                    player.trackCount() == count && probe.last_track_index.load() == 0,
+                    "Public Player keeps the list and the current track after a dropped order");
 
-                std::vector<int> reversed;  // 合法排列
+                std::vector<int> reversed; // 合法排列
                 for (int i = count - 1; i >= 0; --i) {
                     reversed.push_back(i);
                 }
@@ -563,8 +565,8 @@ bool test_player_api()
                     std::lock_guard<std::mutex> lock(probe.mutex);
                     for (int i = 0; i < count; ++i) {
                         const auto iter = probe.track_names.find(i);
-                        namesBefore[static_cast<size_t>(i)] =
-                            iter == probe.track_names.end() ? std::string() : iter->second;
+                        namesBefore[static_cast<size_t>(i)]
+                            = iter == probe.track_names.end() ? std::string() : iter->second;
                     }
                 }
                 player.setPlaylistOrder(reversed);
@@ -596,7 +598,8 @@ bool test_player_api()
                     std::lock_guard<std::mutex> lock(probe.mutex);
                     for (int i = 0; i < count; ++i) {
                         const auto iter = probe.track_names.find(i);
-                        const std::string expected = namesBefore[static_cast<size_t>(count - 1 - i)];
+                        const std::string expected
+                            = namesBefore[static_cast<size_t>(count - 1 - i)];
                         if (iter == probe.track_names.end() || iter->second != expected) {
                             orderApplied = false;
                         }
@@ -619,37 +622,39 @@ bool test_player_api()
         player.addMusicDirectory(fixture.mediaDir());
         ok &= check(wait_for_condition([&player]() { return player.trackCount() > 0; }, 5000),
                     "Public Player loads tracks for the callback probe");
-        ok &= check(wait_for_condition([&probe]() { return probe.duration_count.load() > 0; }, 3000),
-                    "Public Player forwards onDurationChanged");
+        ok &= check(
+            wait_for_condition([&probe]() { return probe.duration_count.load() > 0; }, 3000),
+            "Public Player forwards onDurationChanged");
         ok &= check(wait_for_condition([&player]() { return player.duration() > 0; }, 3000),
                     "Public Player duration is readable after the callback");
 
         player.play();
-        ok &= check(wait_for_condition(
-                        [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-                        3000),
-                    "Public Player enters Playing through the public API");
-        ok &= check(wait_for_condition([&probe]() { return probe.position_samples.load() >= 2; },
-                                       3000),
-                    "Public Player emits at least two position callbacks");
+        ok &= check(
+            wait_for_condition(
+                [&player]() { return player.state() == soundbridge::PlayerState::Playing; }, 3000),
+            "Public Player enters Playing through the public API");
+        ok &= check(
+            wait_for_condition([&probe]() { return probe.position_samples.load() >= 2; }, 3000),
+            "Public Player emits at least two position callbacks");
         std::this_thread::sleep_for(std::chrono::milliseconds(1200));
 
-        const uint64_t callbackPosition = probe.last_position.load();
+        const uint64_t callbackPosition  = probe.last_position.load();
         const uint64_t apiPosition       = player.position();
-        ok &= check(probe.position_samples.load() >= 2,
-                    "Public Player keeps reporting position during real playback");
-        ok &= check(callbackPosition > 0, "Public Player position callback carries a positive value");
-        ok &= check(probe.duration_count.load() == 1,
-                    "Public Player reports duration exactly once per track");
-        ok &= check(probe.last_duration.load() == player.duration(),
-                    "Public Player duration callback matches the duration getter");
+        ok                              &= check(probe.position_samples.load() >= 2,
+                                                 "Public Player keeps reporting position during real playback");
+        ok                              &= check(callbackPosition > 0,
+                                                 "Public Player position callback carries a positive value");
+        ok                              &= check(probe.duration_count.load() == 1,
+                                                 "Public Player reports duration exactly once per track");
+        ok                              &= check(probe.last_duration.load() == player.duration(),
+                                                 "Public Player duration callback matches the duration getter");
         ok &= check(apiPosition >= callbackPosition && apiPosition - callbackPosition <= 50,
                     "Public Player position getter agrees with the position callback");
         player.stop();
-        ok &= check(wait_for_condition(
-                        [&player]() { return player.state() == soundbridge::PlayerState::Stopped; },
-                        3000),
-                    "Public Player stops after the callback probe");
+        ok &= check(
+            wait_for_condition(
+                [&player]() { return player.state() == soundbridge::PlayerState::Stopped; }, 3000),
+            "Public Player stops after the callback probe");
     }
 
     // #72 / P2-11：状态回调序列 play -> pause -> play -> stop 里，相邻状态不许重复。
@@ -667,25 +672,25 @@ bool test_player_api()
                     "Public Player exposes duration for the state sequence probe");
 
         player.play();
-        ok &= check(wait_for_condition(
-                        [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-                        3000),
-                    "state sequence: play reaches Playing");
+        ok &= check(
+            wait_for_condition(
+                [&player]() { return player.state() == soundbridge::PlayerState::Playing; }, 3000),
+            "state sequence: play reaches Playing");
         player.pause();
-        ok &= check(wait_for_condition(
-                        [&player]() { return player.state() == soundbridge::PlayerState::Paused; },
-                        3000),
-                    "state sequence: pause reaches Paused");
+        ok &= check(
+            wait_for_condition(
+                [&player]() { return player.state() == soundbridge::PlayerState::Paused; }, 3000),
+            "state sequence: pause reaches Paused");
         player.play();
-        ok &= check(wait_for_condition(
-                        [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-                        3000),
-                    "state sequence: resume reaches Playing");
+        ok &= check(
+            wait_for_condition(
+                [&player]() { return player.state() == soundbridge::PlayerState::Playing; }, 3000),
+            "state sequence: resume reaches Playing");
         player.stop();
-        ok &= check(wait_for_condition(
-                        [&player]() { return player.state() == soundbridge::PlayerState::Stopped; },
-                        3000),
-                    "state sequence: stop reaches Stopped");
+        ok &= check(
+            wait_for_condition(
+                [&player]() { return player.state() == soundbridge::PlayerState::Stopped; }, 3000),
+            "state sequence: stop reaches Stopped");
 
         const std::vector<soundbridge::PlayerState> states = probe.stateSequence();
         ok &= check(!states.empty(), "Public Player records state callbacks");
@@ -713,23 +718,24 @@ bool test_player_api()
         player.addMusicDirectory(fixture.mediaDir());
         ok &= check(wait_for_condition([&player]() { return player.trackCount() > 0; }, 5000),
                     "Public Player loads tracks for the playlist callback probe");
-        ok &= check(wait_for_condition([&probe]() { return probe.playlist_change_count.load() > 0; },
-                                       3000),
-                    "Public Player forwards onPlaylistChanged");
+        ok &= check(
+            wait_for_condition([&probe]() { return probe.playlist_change_count.load() > 0; }, 3000),
+            "Public Player forwards onPlaylistChanged");
         ok &= check(wait_for_condition(
                         [&probe, &player]() {
                             std::lock_guard<std::mutex> lock(probe.mutex);
-                            return static_cast<int>(probe.track_names.size()) == player.trackCount();
+                            return static_cast<int>(probe.track_names.size())
+                                == player.trackCount();
                         },
                         5000),
                     "playlist callback carries every loaded track");
 
         const int trackCount                            = player.trackCount();
         const std::map<int, std::string> playlistTracks = probe.playlistSnapshot();
-        ok &= check(static_cast<int>(playlistTracks.size()) == trackCount,
-                    "playlist callback size matches trackCount");
-        bool consecutive = true;
-        int expectedIndex = 0;
+        ok                &= check(static_cast<int>(playlistTracks.size()) == trackCount,
+                                   "playlist callback size matches trackCount");
+        bool consecutive   = true;
+        int expectedIndex  = 0;
         for (std::map<int, std::string>::const_iterator it = playlistTracks.begin();
              it != playlistTracks.end(); ++it) {
             if (it->first != expectedIndex) {

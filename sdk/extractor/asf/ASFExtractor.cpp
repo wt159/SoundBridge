@@ -5,8 +5,8 @@
 #include "LogWrapper.h"
 #include <climits>
 #include <cstdio>
-#include <vector>
 #include <cstring>
+#include <vector>
 
 #define LOG_TAG "ASFExtractor"
 
@@ -352,7 +352,7 @@ status_t ASFExtractor::parseHeaderObject(off64_t startOffset, ASF::HeaderObject 
 // stopLoop = true 表示流尾部读不到首字节，调用方按原语义退出扫描循环。
 status_t ASFExtractor::readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt, bool &stopLoop)
 {
-    uint8_t firstByte   = 0;
+    uint8_t firstByte = 0;
     if (m_dataSource->readAt(offset, &firstByte, 1) < 1) {
         stopLoop = true;
         return OK;
@@ -429,7 +429,7 @@ status_t ASFExtractor::readDataPacketHeader(off64_t &offset, ASF::DataPacket &pk
     int sequenceTypeByte      = pkt.info.getSequenceTypeByte();
     int paddingLengthTypeByte = pkt.info.getPaddingLengthTypeByte();
     int packetLengthTypeByte  = pkt.info.getPacketLengthTypeByte();
-    int infoSize = sequenceTypeByte + paddingLengthTypeByte + packetLengthTypeByte + 6;
+    int infoSize              = sequenceTypeByte + paddingLengthTypeByte + packetLengthTypeByte + 6;
     if (infoSize < 6) {
         return NO_INIT;
     }
@@ -553,20 +553,23 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
 
         uint32_t mediaObjectNumber = 0;
         int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
-        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber, mediaObjNumLenTypeByte)) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber,
+                                mediaObjNumLenTypeByte)) {
             return NO_INIT;
         }
 
         uint32_t offsetIntoMediaObject = 0;
         int offsetIntoMediaObjLenTypeByte
             = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
-        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject,
+                                offsetIntoMediaObjLenTypeByte)) {
             return NO_INIT;
         }
 
         uint32_t replicatedDataLength = 0;
         int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
-        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength, replicatedDataLenTypeByte)) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength,
+                                replicatedDataLenTypeByte)) {
             return NO_INIT;
         }
         if (replicatedDataLength > 0) {
@@ -579,7 +582,8 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
 
         uint32_t payloadLen = 0;
         if (payloadLengthTypeByte > 0) {
-            if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, payloadLen, payloadLengthTypeByte)) {
+            if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, payloadLen,
+                                    payloadLengthTypeByte)) {
                 return NO_INIT;
             }
         } else {
@@ -589,9 +593,8 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
             }
             if (i != payloadCount - 1) {
                 int remainingPayloads = payloadCount - i;
-                payloadLen            = remainingPayloads > 0
-                               ? static_cast<uint32_t>(remain / remainingPayloads)
-                               : 0;
+                payloadLen
+                    = remainingPayloads > 0 ? static_cast<uint32_t>(remain / remainingPayloads) : 0;
             } else {
                 payloadLen = static_cast<uint32_t>(remain);
             }
@@ -621,8 +624,7 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
 // 单负载分支（原 parsePayloadData 内联段，纯搬运）。
 status_t ASFExtractor::appendSinglePayload(off64_t &offset, off64_t packetEnd,
                                            ASF::DataPacket &dataPacket,
-                                           std::vector<uint8_t> &audioData,
-                                           bool &skipExitLog)
+                                           std::vector<uint8_t> &audioData, bool &skipExitLog)
 {
     skipExitLog = false;
     if (offset + 1 > packetEnd) {
@@ -637,20 +639,22 @@ status_t ASFExtractor::appendSinglePayload(off64_t &offset, off64_t packetEnd,
 
     uint32_t mediaObjectNumber = 0;
     int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
-    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber, mediaObjNumLenTypeByte)) {
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber,
+                            mediaObjNumLenTypeByte)) {
         return NO_INIT;
     }
 
-    uint32_t offsetIntoMediaObject = 0;
-    int offsetIntoMediaObjLenTypeByte
-        = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
-    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
+    uint32_t offsetIntoMediaObject    = 0;
+    int offsetIntoMediaObjLenTypeByte = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject,
+                            offsetIntoMediaObjLenTypeByte)) {
         return NO_INIT;
     }
 
     uint32_t replicatedDataLength = 0;
     int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
-    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength, replicatedDataLenTypeByte)) {
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength,
+                            replicatedDataLenTypeByte)) {
         return NO_INIT;
     }
     if (replicatedDataLength > 0) {
@@ -713,7 +717,7 @@ status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dat
     while (offset + 1 <= dataEnd) {
         off64_t packetStart = offset;
         DataPacket pkt;
-        bool stopLoop = false;
+        bool stopLoop               = false;
         const status_t headerStatus = readDataPacketHeader(offset, pkt, stopLoop);
         if (headerStatus != OK) {
             return headerStatus;
@@ -809,8 +813,7 @@ sdk_utils::status_t ASFExtractor::parsePayloadData(off64_t stOffset, ASF::DataPa
     } else {
         LOGD("Single Payload Present");
         bool skipExitLog = false;
-        status_t ret
-            = appendSinglePayload(offset, packetEnd, dataPacket, audioData, skipExitLog);
+        status_t ret = appendSinglePayload(offset, packetEnd, dataPacket, audioData, skipExitLog);
         if (ret != OK) {
             return NO_INIT;
         }

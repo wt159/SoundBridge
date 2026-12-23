@@ -23,63 +23,63 @@ namespace sdk {
 
 namespace {
 
-// 当前播放会话：唯一持有当前曲目（加锁）并回答「当前曲目 / 属于它的任务 / uid 是否当前」。
-// 取代散落在 Impl 里的环境锁拷贝与各处手写的 task->trackUid == cur->uid 判据。
-class CurrentPlayback {
-public:
-    CurrentPlayback()
-        : m_mutex()
-        , m_track()
-    {
-    }
+    // 当前播放会话：唯一持有当前曲目（加锁）并回答「当前曲目 / 属于它的任务 / uid 是否当前」。
+    // 取代散落在 Impl 里的环境锁拷贝与各处手写的 task->trackUid == cur->uid 判据。
+    class CurrentPlayback {
+    public:
+        CurrentPlayback()
+            : m_mutex()
+            , m_track()
+        {
+        }
 
-    // 取当前曲目快照；无当前曲目返回空指针。
-    MusicPropertiesPtr track() const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_track;
-    }
+        // 取当前曲目快照；无当前曲目返回空指针。
+        MusicPropertiesPtr track() const
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_track;
+        }
 
-    // 发布点写入当前曲目（空指针等价清空）。
-    void publish(const MusicPropertiesPtr &track)
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_track = track;
-    }
+        // 发布点写入当前曲目（空指针等价清空）。
+        void publish(const MusicPropertiesPtr &track)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_track = track;
+        }
 
-    void clear() { publish(MusicPropertiesPtr()); }
+        void clear() { publish(MusicPropertiesPtr()); }
 
-    // 当前曲目 uid；无当前曲目返回 0（uid 从 1 起分配）。
-    uint64_t currentUid() const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_track != nullptr ? m_track->uid : 0;
-    }
+        // 当前曲目 uid；无当前曲目返回 0（uid 从 1 起分配）。
+        uint64_t currentUid() const
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_track != nullptr ? m_track->uid : 0;
+        }
 
-    // 任务是否属于当前曲目：只比 uid（index 会被压缩重排就地改掉）。
-    bool ownsTask(const PlaybackTaskPtr &task) const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_track != nullptr && task != nullptr && task->trackUid == m_track->uid;
-    }
+        // 任务是否属于当前曲目：只比 uid（index 会被压缩重排就地改掉）。
+        bool ownsTask(const PlaybackTaskPtr &task) const
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_track != nullptr && task != nullptr && task->trackUid == m_track->uid;
+        }
 
-    // 取属于当前曲目的任务；不属于或为空时返回空。
-    PlaybackTaskPtr ownedTask(const PlaybackTaskPtr &task) const
-    {
-        return ownsTask(task) ? task : PlaybackTaskPtr();
-    }
+        // 取属于当前曲目的任务；不属于或为空时返回空。
+        PlaybackTaskPtr ownedTask(const PlaybackTaskPtr &task) const
+        {
+            return ownsTask(task) ? task : PlaybackTaskPtr();
+        }
 
-    // uid 是否仍是当前曲目。
-    bool isCurrentTrack(uint64_t uid) const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_track != nullptr && m_track->uid == uid;
-    }
+        // uid 是否仍是当前曲目。
+        bool isCurrentTrack(uint64_t uid) const
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_track != nullptr && m_track->uid == uid;
+        }
 
-private:
-    mutable std::mutex m_mutex;
-    MusicPropertiesPtr m_track;
-};
+    private:
+        mutable std::mutex m_mutex;
+        MusicPropertiesPtr m_track;
+    };
 
 } // namespace
 
@@ -154,8 +154,7 @@ protected:
 
 private:
     void updatePlayState(MusicPlayerState state);
-    void reportPosition(uint64_t positionMs, uint64_t trackUid, bool resetFloor,
-                        uint64_t epoch);
+    void reportPosition(uint64_t positionMs, uint64_t trackUid, bool resetFloor, uint64_t epoch);
     std::string newTraceId();
     void bumpTraceId(const char *reason);
     bool shouldAutoSkipOnError() const;
@@ -321,7 +320,7 @@ void MusicPlayer::Impl::play()
     }
     if (m_musicList != nullptr && m_musicList->switchPending()) {
         // ADR 0020 决策 3：等待期 play 只记「就绪后起播」意图——不能作用于旧任务
-        //（那会变成「点了下一首、又点了播放，结果继续播上一首」），也不取消切换。
+        // （那会变成「点了下一首、又点了播放，结果继续播上一首」），也不取消切换。
         // commit 时兑现、失败丢弃（见 onPendingSwitchSettled）。
         m_pendingPlayIntent.store(true);
         return;
@@ -589,7 +588,8 @@ void MusicPlayer::Impl::_play()
     const PlaybackTaskPtr gateTask         = m_musicList->currentTask();
     const sdk_utils::PrefillResult prefill = waitForPrefill(gateTask, cur->signalProperties.spec);
     if (prefill == sdk_utils::PrefillResult::Aborted && gateTask != nullptr
-        && gateTask->decoder != nullptr && gateTask->decoder->state() == StreamDecoderState::ERROR) {
+        && gateTask->decoder != nullptr
+        && gateTask->decoder->state() == StreamDecoderState::ERROR) {
         // 等待期解码线程已进 ERROR：设备不必起，交给既有失败分支（§2.3）。
         handleDecodeError();
         return;
@@ -651,7 +651,7 @@ void MusicPlayer::Impl::_setPosition(uint64_t pos)
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
     MusicPropertiesPtr cur = m_currentPlayback.track();
-    PlaybackTaskPtr task = m_musicList->currentTask();
+    PlaybackTaskPtr task   = m_musicList->currentTask();
     if (cur == nullptr || task == nullptr || task->decoder == nullptr) {
         // 停止 / 切歌窗口里没有可 seek 的任务：显式丢弃这一次 seek（规格 4.1 seek 行），
         // 不能让它在下一个任务上「迟到生效」。
@@ -739,7 +739,7 @@ void MusicPlayer::Impl::_removeTrack(int index)
     MusicPropertiesPtr cur = m_currentPlayback.track();
     // index 是就地重写的字段（compaction 会改同一个 shared_ptr 指向的对象），
     // 所以「删前」的值必须在调用列表层之前取。
-    const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
+    const int indexBefore  = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
 
     const PlaylistEditOutcome outcome = m_musicList->removeTrackSync(index);
     if (outcome == PlaylistEditOutcome::Dropped) {
@@ -760,7 +760,7 @@ void MusicPlayer::Impl::_removeTrack(int index)
     // Paused / Stopped 一律不调 _play()：那会把暂停变成擅自恢复播放（#264 §2）。
     if (m_musicList->switchPending()) {
         // ADR 0020 决策 2/4：补位重开进入等待期——旧任务继续出声；Playing 的接管
-        //（净空 + _play）记为 play 意图，延后到 onPendingSwitchSettled(Committed)。
+        // （净空 + _play）记为 play 意图，延后到 onPendingSwitchSettled(Committed)。
         if (m_state.load() == MusicPlayerState::PlayingState) {
             m_pendingPlayIntent.store(true);
         }
@@ -788,7 +788,7 @@ void MusicPlayer::Impl::_moveTrack(int from, int to)
 {
     MusicPropertiesPtr cur = m_currentPlayback.track();
     // compaction 就地重写 index：before 值必须在调用列表层之前取（同 _removeTrack）。
-    const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
+    const int indexBefore  = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
     if (!m_musicList->moveTrackSync(from, to)) {
         return; // 丢弃：零回调
     }
@@ -800,7 +800,7 @@ void MusicPlayer::Impl::_moveTrack(int from, int to)
 void MusicPlayer::Impl::_setPlaylistOrder(const std::vector<int> &order)
 {
     MusicPropertiesPtr cur = m_currentPlayback.track();
-    const int indexBefore = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
+    const int indexBefore  = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
     if (!m_musicList->setPlaylistOrderSync(order)) {
         return;
     }
@@ -879,11 +879,11 @@ sdk_utils::PrefillResult MusicPlayer::Impl::waitForPrefill(const PlaybackTaskPtr
         return sdk_utils::PrefillResult::Reached;
     }
     const size_t target = prefillTargetBytes(sourceSpec);
-    const sdk_utils::PrefillResult result = sdk_utils::waitForPrefill(
-        *task->ring, target, 300, [&task]() {
-            const StreamDecoderState st = task->decoder->state();
-            return st == StreamDecoderState::ERROR || st == StreamDecoderState::IDLE;
-        });
+    const sdk_utils::PrefillResult result
+        = sdk_utils::waitForPrefill(*task->ring, target, 300, [&task]() {
+              const StreamDecoderState st = task->decoder->state();
+              return st == StreamDecoderState::ERROR || st == StreamDecoderState::IDLE;
+          });
     if (result == sdk_utils::PrefillResult::TimedOut) {
         // 每个任务最多记一次：上面的身份标记保证同一任务不会走进这里第二次。
         task->decoder->notePrefillTimeout();
@@ -929,7 +929,7 @@ void MusicPlayer::Impl::consumeAudioData()
         // 观测点（规格第 5 节 / 票面 #56）：静音填充次数记在当前曲目的解码器上。
         // 只记账、不改任何分支；解码器只统计静默窗口内的调用，
         // 所以稳态播放期间这个数恒为 0（判据的口径是「稳态窗口静音填充为零」）。
-        PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
+        PlaybackTaskPtr task      = m_currentPlayback.ownedTask(m_musicList->currentTask());
         if (task != nullptr && task->decoder != nullptr) {
             task->decoder->noteSilenceFill();
             if (silenceWriteRet < 0) {
@@ -942,7 +942,7 @@ void MusicPlayer::Impl::consumeAudioData()
     }
 
     MusicPropertiesPtr cur = m_currentPlayback.track();
-    PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
+    PlaybackTaskPtr task   = m_currentPlayback.ownedTask(m_musicList->currentTask());
     if (cur == nullptr || task == nullptr || task->ring == nullptr || task->decoder == nullptr) {
         return;
     }
@@ -1047,8 +1047,8 @@ void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSki
                                          uint64_t guardUid)
 {
     const MusicPlayerState terminalState = kind == ErrorRecoveryKind::Decode
-                                               ? MusicPlayerState::PausedState
-                                               : MusicPlayerState::StoppedState;
+        ? MusicPlayerState::PausedState
+        : MusicPlayerState::StoppedState;
     if (!canAutoSkip) {
         // 不跳轨：落到恢复终态（解码错误停在坏处 Paused，播放列表错误 Stopped）；
         // 原因事件已由入口先于本调用发出（error → state，契约 §3 / #87）。
@@ -1093,7 +1093,7 @@ void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSki
 void MusicPlayer::Impl::handleDecodeError()
 {
     MusicPropertiesPtr cur = m_currentPlayback.track();
-    PlaybackTaskPtr task = m_currentPlayback.ownedTask(m_musicList->currentTask());
+    PlaybackTaskPtr task   = m_currentPlayback.ownedTask(m_musicList->currentTask());
     if (cur == nullptr || task == nullptr || task->decoder == nullptr) {
         return;
     }
@@ -1185,13 +1185,11 @@ void MusicPlayer::Impl::updateMusicList(std::vector<MusicPropertiesPtr> &list)
            终值；下游 PlayerCallbacksAdapter 原样收下，供 Player::trackDuration() 读。 */
         index.durationMs = property->signalProperties.durationMs;
         /* 目录快照与时长同批（契约 §4.4）：URL 来源的 fileDir 是 URL 前缀，置空。 */
-        index.directory  = property->fileProperties.urlSource
-                             ? std::string()
-                             : property->fileProperties.fileDir;
+        index.directory
+            = property->fileProperties.urlSource ? std::string() : property->fileProperties.fileDir;
         /* 内嵌歌词快照与时长 / 目录同批（契约 §4.6）：探测期已解析归一化；
            网络源内嵌歌词恒空串（规格 §8.12 注记），此处按同一来源标记纵深门控。 */
-        index.lyrics     = property->fileProperties.urlSource ? std::string()
-                                                              : property->lyrics;
+        index.lyrics = property->fileProperties.urlSource ? std::string() : property->lyrics;
         snapshot.push_back(index);
     }
     m_listener->onMusicPlayerMusicListChanged(std::move(snapshot));
@@ -1231,8 +1229,7 @@ void MusicPlayer::Impl::onPendingSwitchSettled(SwitchSettlement settlement, Swit
         const bool needPlay = playIntent || origin == SwitchOrigin::AutoSkip
             || (origin == SwitchOrigin::SeatReplacement
                 && m_state.load() == MusicPlayerState::PlayingState);
-        if ((origin == SwitchOrigin::User || origin == SwitchOrigin::SeatReplacement
-             || playIntent)
+        if ((origin == SwitchOrigin::User || origin == SwitchOrigin::SeatReplacement || playIntent)
             && m_audioDev != nullptr && m_audioDev->isOpen()) {
             m_audioDev->clearQueue();
         }
@@ -1293,7 +1290,7 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
     if (m_listener != nullptr) {
         m_listener->onMusicPlayerError(code, detail, index, path, m_traceId);
     }
-    const bool canAutoSkip = canAutoSkipError(code);
+    const bool canAutoSkip  = canAutoSkipError(code);
     const uint64_t guardUid = m_currentPlayback.currentUid();
     recoverFromError(ErrorRecoveryKind::Playlist, canAutoSkip, guardUid);
 }

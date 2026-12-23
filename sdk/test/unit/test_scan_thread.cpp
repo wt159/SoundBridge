@@ -34,8 +34,7 @@ using sb_test::writeBytes;
 std::vector<char> readBytes(const std::string &path)
 {
     std::ifstream in(path.c_str(), std::ios::binary);
-    return std::vector<char>(std::istreambuf_iterator<char>(in),
-                             std::istreambuf_iterator<char>());
+    return std::vector<char>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
 // 把 WAV 头清零：扩展名仍注册，createExtractor 会拒绝文件头（ExtractorInitFailed），
@@ -72,8 +71,7 @@ bool waitFor(const std::function<bool()> &predicate, int timeoutMs, int stepMs =
 // 起播时刻的列表长度探针：在 PlayingState 回调内即时取样。
 // 不能在 waitFor 之外另取一次 getMusicCount()——那时扫描可能已经结束，读到的
 // 长度与「play() 何时生效」无关（规格 A-T4：不得用他量猜阶段）。
-class ScanPlayProbeListener : public MockMusicPlayerListener
-{
+class ScanPlayProbeListener : public MockMusicPlayerListener {
 public:
     void attach(MusicPlayer *player) { player_ = player; }
 
@@ -376,10 +374,9 @@ TEST_SUITE("Scan Thread Model")
         const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
         playlist->scanDirectory(nextDir.dir());
         REQUIRE_MESSAGE(waitForCount(*playlist, 1, 5000), "取消后执行器没有接下一次扫描");
-        const long long elapsedMs
-            = std::chrono::duration_cast<std::chrono::milliseconds>(
-                  std::chrono::steady_clock::now() - begin)
-                  .count();
+        const long long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::steady_clock::now() - begin)
+                                        .count();
         CHECK_MESSAGE(elapsedMs < 800, "取消后执行器被上一次扫描拖住了 " << elapsedMs << " ms");
     }
 
@@ -431,8 +428,7 @@ TEST_SUITE("Scan Thread Model")
 
         player.play();
         REQUIRE_MESSAGE(
-            waitFor([&player]() { return player.state() == MusicPlayerState::PlayingState; },
-                    5000),
+            waitFor([&player]() { return player.state() == MusicPlayerState::PlayingState; }, 5000),
             "扫描期 play() 没有起播已入列的曲目");
         REQUIRE_MESSAGE(
             waitFor([&listener]() { return listener.count_at_playing.load() >= 0; }, 3000),

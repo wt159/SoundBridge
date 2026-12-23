@@ -5,10 +5,10 @@
 #include <AudioStreamDecoder.h>
 #include <ExtractorHelper.hpp>
 #include <PositionSession.h>
-#include <doctest/doctest.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <doctest/doctest.h>
 #include <memory>
 #include <thread>
 
@@ -24,7 +24,7 @@
 // 2400 字节正好 25 ms，作为消费步长。
 namespace {
 
-constexpr size_t kChunkBytes  = 2400; // 25 ms
+constexpr size_t kChunkBytes   = 2400; // 25 ms
 constexpr uint64_t kBytesPerMs = 96;
 
 using sb_test::makeSpec;
@@ -82,7 +82,8 @@ TEST_SUITE("PlaybackPosition")
             CHECK_MESSAGE(position == step * 25,
                           "已消费 " << step * kChunkBytes << " 字节，位置应为 " << step * 25
                                     << " ms，实际 " << position << " ms");
-            CHECK_MESSAGE(position >= lastPosition, "位置回退：" << lastPosition << " -> " << position);
+            CHECK_MESSAGE(position >= lastPosition,
+                          "位置回退：" << lastPosition << " -> " << position);
             lastPosition = position;
         }
 
@@ -174,8 +175,7 @@ TEST_SUITE("PlaybackPosition")
         CHECK_MESSAGE(decoder.durationMs() == 0, "未知时长必须如实报 0，不许凭空推算");
 
         REQUIRE(drainBytes(ring, kChunkBytes) == kChunkBytes);
-        CHECK_MESSAGE(decoder.positionMs() == 25,
-                      "时长未知不影响位置：位置只由已消费 PCM 决定");
+        CHECK_MESSAGE(decoder.positionMs() == 25, "时长未知不影响位置：位置只由已消费 PCM 决定");
 
         decoder.stop();
     }
@@ -188,7 +188,7 @@ TEST_SUITE("PlaybackPosition")
     TEST_CASE("seek with unknown duration degrades without a new rejection")
     {
         AudioRingBuffer ring(AudioRingBuffer::kDefaultCapacity);
-        AudioSpec spec = makeSpec(0); // 0 = 未知时长
+        AudioSpec spec          = makeSpec(0); // 0 = 未知时长
         // PCM 远大于 ring：解码线程在整段写完之前不会走到 EOS，seek 一定能被取走，
         // 不依赖「抢在 EOS 之前」的时序运气（SEEKING 窗口只有 12 ms）。
         const size_t totalBytes = pcmBytesForMs(30000);
@@ -251,11 +251,11 @@ TEST_SUITE("PositionSession")
         sdk::PositionSession session;
         const uint64_t epoch = session.begin();
         CHECK(epoch == 1);
-        CHECK(session.commit(epoch, 7, 100, true));        // 新会话首报
+        CHECK(session.commit(epoch, 7, 100, true)); // 新会话首报
         CHECK(session.commit(epoch, 7, 125, false));
-        CHECK(session.commit(epoch, 7, 125, false));       // 相等仍是单调
+        CHECK(session.commit(epoch, 7, 125, false)); // 相等仍是单调
         CHECK_FALSE(session.commit(epoch, 7, 120, false)); // 同刻回投乱序的旧值
-        CHECK(session.commit(epoch, 7, 150, false));       // 丢弃旧值不破坏基准
+        CHECK(session.commit(epoch, 7, 150, false)); // 丢弃旧值不破坏基准
     }
 
     TEST_CASE("starting a new session invalidates in-flight samples")
@@ -266,7 +266,7 @@ TEST_SUITE("PositionSession")
         const uint64_t second = session.begin(); // seek 或换曲
         CHECK(second == first + 1);
         CHECK_FALSE(session.commit(first, 3, 600, false)); // 旧会话迟到样本
-        CHECK(session.commit(second, 3, 50, true));        // seek 允许合法回退
+        CHECK(session.commit(second, 3, 50, true)); // seek 允许合法回退
         CHECK(session.commit(second, 3, 75, false));
         CHECK_FALSE(session.commit(second, 3, 60, false)); // 新基准建立后继续单调
     }
@@ -277,7 +277,7 @@ TEST_SUITE("PositionSession")
         const uint64_t epoch = session.begin();
         REQUIRE(session.commit(epoch, 1, 400, true));
         CHECK_FALSE(session.commit(epoch, 2, 410, false)); // 旧曲迟到不得写进本曲
-        CHECK(session.commit(epoch, 1, 425, false));       // 拒绝不污染当前基准
+        CHECK(session.commit(epoch, 1, 425, false)); // 拒绝不污染当前基准
         // 换曲首报（resetFloor）：开新会话后归属与基准一起换到新曲。
         const uint64_t next = session.begin();
         CHECK(session.commit(next, 2, 0, true));

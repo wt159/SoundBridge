@@ -35,8 +35,7 @@ protected:
 
     // 停止并回收线程（幂等）：置 stopping，持 state.mutex 调用 abandonLocked 丢弃
     // 尚未执行的作业（可空），唤醒线程，至多等 graceMs；超时 detach（见类注释）。
-    void stopThread(std::chrono::milliseconds graceMs,
-                    const std::function<void()> &abandonLocked);
+    void stopThread(std::chrono::milliseconds graceMs, const std::function<void()> &abandonLocked);
 
     std::shared_ptr<State> m_state;
 

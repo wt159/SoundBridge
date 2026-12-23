@@ -1,8 +1,8 @@
 #include "WAVExtractor.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -59,7 +59,7 @@ void scanWavLyricsAfterData(DataSourceBase *source, off64_t offset, size_t remai
             return;
         }
         remainingSize -= sizeof(chunkHeader);
-        offset += static_cast<off64_t>(sizeof(chunkHeader));
+        offset        += static_cast<off64_t>(sizeof(chunkHeader));
 
         const uint32_t chunkSize = U32_LE_AT(&chunkHeader[4]);
         if (chunkSize > remainingSize) {
@@ -150,8 +150,7 @@ status_t WAVExtractor::parseFmtChunk(off64_t offset, uint32_t chunkSize)
 
     if (m_waveFormat != WAVE_FORMAT_EXTENSIBLE) {
         if (m_audioSpec.numChannel != 1 && m_audioSpec.numChannel != 2) {
-            LOG_WARNING(LOG_TAG,
-                        "More than 2 channels (%d) in non-WAVE_EXT, unknown channel mask",
+            LOG_WARNING(LOG_TAG, "More than 2 channels (%d) in non-WAVE_EXT, unknown channel mask",
                         m_audioSpec.numChannel);
         }
     }
@@ -244,16 +243,15 @@ status_t WAVExtractor::parseDataChunk(off64_t offset, uint32_t chunkSize)
     if (m_dataSource->getSize(&fileSize) != OK || fileSize < 0) {
         fileSize = 0;
     }
-    uint64_t available
-        = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(m_dataOffset))
-        ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(m_dataOffset)
-        : 0;
+    uint64_t available    = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(m_dataOffset))
+           ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(m_dataOffset)
+           : 0;
     uint64_t declaredSize = static_cast<uint64_t>(chunkSize);
     m_dataTruncated       = declaredSize > available;
     m_dataSize            = static_cast<size_t>(std::min(declaredSize, available));
-    LOG_INFO(LOG_TAG, "dataOffset=%lu, dataSize=%lu (declared %lu%s)",
-             (long unsigned)m_dataOffset, (long unsigned)m_dataSize,
-             (long unsigned)declaredSize, m_dataTruncated ? ", truncated" : "");
+    LOG_INFO(LOG_TAG, "dataOffset=%lu, dataSize=%lu (declared %lu%s)", (long unsigned)m_dataOffset,
+             (long unsigned)m_dataSize, (long unsigned)declaredSize,
+             m_dataTruncated ? ", truncated" : "");
 
     if (m_waveFormat == WAVE_FORMAT_MSGSM) {
         // 65 bytes decode to 320 8kHz samples
@@ -264,10 +262,8 @@ status_t WAVExtractor::parseDataChunk(off64_t offset, uint32_t chunkSize)
 
         // durationMs 仍报头里声明的值：文件确实声称那么长，「实测短于标称」
         // 才是可判定的信号（T2）。samples 反映真正解得出的部分。
-        size_t declaredSamples
-            = chunkSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
-        m_audioSpec.samples = m_dataSize
-            / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
+        size_t declaredSamples = chunkSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
+        m_audioSpec.samples    = m_dataSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
         if (!m_audioSpec.sampleRate)
             return ERROR_MALFORMED;
 
@@ -329,8 +325,8 @@ status_t WAVExtractor::init()
                 const status_t dataStatus = parseDataChunk(offset, chunkSize);
                 // #660 P2：`data` 之后继续只读扫描定位 tag（允许 id3 chunk 出现在 data 之后）。
                 // data 的状态与边界已定，尾部扫描只影响歌词，不影响 initCheck。
-                off64_t tailOffset       = offset + static_cast<off64_t>(chunkSize);
-                size_t tailRemaining     = remainingSize - chunkSize;
+                off64_t tailOffset        = offset + static_cast<off64_t>(chunkSize);
+                size_t tailRemaining      = remainingSize - chunkSize;
                 if ((chunkSize & 1u) != 0) {
                     tailOffset += 1;
                     if (tailRemaining > 0) {

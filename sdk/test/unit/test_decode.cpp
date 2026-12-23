@@ -233,7 +233,7 @@ static AudioBuffer::AudioBufferPtr concatenatePacketPayload(ExtractorHelper *ext
         total += part->size();
     }
     AudioBuffer::AudioBufferPtr merged = std::make_shared<AudioBuffer>(total);
-    off64_t offset                    = 0;
+    off64_t offset                     = 0;
     for (const auto &part : packets) {
         merged->setData(offset, part->size(), part->data());
         offset += part->size();
@@ -403,12 +403,9 @@ TEST_SUITE("AudioDecode")
     {
         RealMediaFixture fixture;
         const MediaDecodeCase cases[] = {
-            { "小镇姑娘-陶喆.128.mp3", ".mp3" },
-            { "48000_fltp_1.aac", ".aac" },
-            { "摇滚乐_Freesound.m4a", ".m4a" },
-            { "萨克斯机.asf", ".asf" },
-            { "music-ape.ape", ".ape" },
-            { "music-mkv.mkv", ".mkv" },
+            { "小镇姑娘-陶喆.128.mp3", ".mp3" }, { "48000_fltp_1.aac", ".aac" },
+            { "摇滚乐_Freesound.m4a", ".m4a" },  { "萨克斯机.asf", ".asf" },
+            { "music-ape.ape", ".ape" },         { "music-mkv.mkv", ".mkv" },
             { "十七岁-陶喆.96.wma", ".wma" },
         };
 
@@ -417,9 +414,8 @@ TEST_SUITE("AudioDecode")
             REQUIRE(fixture.exists(media.fileName));
 
             std::shared_ptr<FileSource> source;
-            std::unique_ptr<ExtractorHelper> extractor
-                = createRealMediaExtractorForProcess(fixture, media.fileName, media.extension,
-                                                     source);
+            std::unique_ptr<ExtractorHelper> extractor = createRealMediaExtractorForProcess(
+                fixture, media.fileName, media.extension, source);
             REQUIRE(source != nullptr);
             REQUIRE(extractor != nullptr);
             REQUIRE(extractor->initCheck() == sdk_utils::OK);
@@ -718,8 +714,8 @@ TEST_SUITE("FLACDecode")
         REQUIRE(result < 0);
     }
 
-    // 能红变异：删掉 initFromDataSource 的 src == nullptr || audioOffset < 0 || dataSize < audioOffset
-    // 校验 → 非法参数返回 true，CHECK_FALSE 断言红。
+    // 能红变异：删掉 initFromDataSource 的 src == nullptr || audioOffset < 0 || dataSize <
+    // audioOffset 校验 → 非法参数返回 true，CHECK_FALSE 断言红。
     TEST_CASE("initFromDataSource rejects null source and invalid ranges")
     {
         RealMediaFixture fixture;
@@ -1143,10 +1139,10 @@ TEST_CASE("Chunked decode consistency with full file decode - AAC")
     REQUIRE(bufferFull != nullptr);
     REQUIRE(bufferFull->size() > 0);
 
-    AudioBuffer::AudioBufferPtr payload  = concatenatePacketPayload(extractor.get());
+    AudioBuffer::AudioBufferPtr payload = concatenatePacketPayload(extractor.get());
     REQUIRE(payload != nullptr);
-    const char *data                     = payload->data();
-    size_t totalSize                     = payload->size();
+    const char *data = payload->data();
+    size_t totalSize = payload->size();
 
     std::vector<AudioBuffer::AudioBufferPtr> chunkFrames;
 
@@ -1203,10 +1199,10 @@ TEST_CASE("Chunked decode consistency with full file decode - MP3")
     REQUIRE(bufferFull != nullptr);
     REQUIRE(bufferFull->size() > 0);
 
-    AudioBuffer::AudioBufferPtr payload  = concatenatePacketPayload(extractor.get());
+    AudioBuffer::AudioBufferPtr payload = concatenatePacketPayload(extractor.get());
     REQUIRE(payload != nullptr);
-    const char *data                     = payload->data();
-    size_t totalSize                     = payload->size();
+    const char *data = payload->data();
+    size_t totalSize = payload->size();
 
     std::vector<AudioBuffer::AudioBufferPtr> chunkFrames;
 
@@ -1263,10 +1259,10 @@ TEST_CASE("Chunked decode consistency with full file decode - M4A")
     REQUIRE(bufferFull != nullptr);
     REQUIRE(bufferFull->size() > 0);
 
-    AudioBuffer::AudioBufferPtr payload  = concatenatePacketPayload(extractor.get());
+    AudioBuffer::AudioBufferPtr payload = concatenatePacketPayload(extractor.get());
     REQUIRE(payload != nullptr);
-    const char *data                     = payload->data();
-    size_t totalSize                     = payload->size();
+    const char *data = payload->data();
+    size_t totalSize = payload->size();
 
     std::vector<AudioBuffer::AudioBufferPtr> chunkFrames;
 

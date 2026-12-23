@@ -28,13 +28,16 @@ struct MemorySource : public DataSourceBase, public NonCopyable {
 
     virtual ssize_t readAt(off64_t offset, void *data, size_t size)
     {
-        if (data == nullptr || offset < 0 || size == 0) return 0;
-        if (offset >= static_cast<off64_t>(mSize)) return 0;
+        if (data == nullptr || offset < 0 || size == 0)
+            return 0;
+        if (offset >= static_cast<off64_t>(mSize))
+            return 0;
         const size_t pos = static_cast<size_t>(offset);
 
         const size_t available = mSize - pos;
         const size_t copy      = (available > size) ? size : available;
-        if (mData == nullptr || copy == 0) return 0;
+        if (mData == nullptr || copy == 0)
+            return 0;
         memcpy(data, mData + pos, copy);
 
         return static_cast<ssize_t>(copy);
@@ -115,8 +118,7 @@ bool ID3::ParseSyncsafeInteger(const uint8_t encoded[4], size_t *x)
 }
 
 // ID3v2 头读取与合法性校验（原 parseV2 内联段，纯搬运）。
-bool ID3::parseID3V2Header(DataSourceBase *source, off64_t offset, ID3Header &header,
-                            size_t &size)
+bool ID3::parseID3V2Header(DataSourceBase *source, off64_t offset, ID3Header &header, size_t &size)
 {
     if (source->readAt(offset, &header, sizeof(header)) != (ssize_t)sizeof(header)) {
         return false;

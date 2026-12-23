@@ -146,7 +146,8 @@ status_t APEExtractor::initWithFFmpegDemux()
     // 实测（ffmpeg 4.4.4）：ape 的 pkt->duration 恒为 0，标称时长总是落到容器声明值兜底。
     ApeProbeHooks hooks;
     // 段起点 0；seekTo 的结果透传给调用方（失败即 false / packetAt(0) 返回 nullptr）。
-    const status_t status = initAvformatExtractor<APEPacketReader>(m_dataSource, &hooks, m_initState);
+    const status_t status
+        = initAvformatExtractor<APEPacketReader>(m_dataSource, &hooks, m_initState);
     if (status == OK) {
         m_sequence.setSeek(0);
     }

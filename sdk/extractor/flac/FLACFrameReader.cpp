@@ -53,8 +53,8 @@ bool parseFrameHeader(const uint8_t *data, size_t available, bool atEndOfStream,
     const uint8_t sampleRateCode = static_cast<uint8_t>(data[2] & 0x0F);
     const uint8_t channelMode    = static_cast<uint8_t>(data[3] >> 4);
     const uint8_t sampleSizeCode = static_cast<uint8_t>((data[3] >> 1) & 0x07);
-    if (blockSizeCode == 0 || sampleRateCode == 0x0F || sampleSizeCode == 3
-        || sampleSizeCode == 7 || channelMode > 10) {
+    if (blockSizeCode == 0 || sampleRateCode == 0x0F || sampleSizeCode == 3 || sampleSizeCode == 7
+        || channelMode > 10) {
         return false; // 非法 / 保留编码
     }
 
@@ -154,8 +154,8 @@ bool FLACFrameReader::nextPacket(AudioBuffer::AudioBufferPtr &packet)
     // MD5 校验。流头按 kHeaderChunk 切包——大封面（PICTURE）可以到几百 KB，整块吞进来
     // 会让常驻峰值随文件元数据大小跳一档；切片之后每个包仍是 O(1) 有界。
     if (m_nextOffset < m_streamHeaderEnd) {
-        const size_t length = std::min(static_cast<size_t>(m_streamHeaderEnd - m_nextOffset),
-                                       kHeaderChunk);
+        const size_t length
+            = std::min(static_cast<size_t>(m_streamHeaderEnd - m_nextOffset), kHeaderChunk);
         ensureBytes(length);
         if (m_buf.empty()) {
             return false;
@@ -208,8 +208,7 @@ bool FLACFrameReader::produceFrame(AudioBuffer::AudioBufferPtr &packet)
             continue;
         }
         if (candidate >= 2 && candidate <= m_buf.size()
-            && crc16(m_buf.data(), candidate - 2)
-                == readBe16(m_buf.data() + candidate - 2)) {
+            && crc16(m_buf.data(), candidate - 2) == readBe16(m_buf.data() + candidate - 2)) {
             return emit(candidate, packet);
         }
         searchFrom = candidate + 1;
@@ -236,9 +235,8 @@ bool FLACFrameReader::appendChunk(size_t want)
     if (m_source == nullptr || atEnd()) {
         return false;
     }
-    const size_t loaded = m_buf.size();
-    const off64_t remain
-        = m_endOffset - (m_nextOffset + static_cast<off64_t>(loaded));
+    const size_t loaded  = m_buf.size();
+    const off64_t remain = m_endOffset - (m_nextOffset + static_cast<off64_t>(loaded));
     if (remain <= 0) {
         return false;
     }

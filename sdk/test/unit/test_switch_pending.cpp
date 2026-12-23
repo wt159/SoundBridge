@@ -11,8 +11,8 @@
 #include <MusicPlayList.h>
 #include <MusicPlayer.h>
 #include <chrono>
-#include <doctest/doctest.h>
 #include <cstdio>
+#include <doctest/doctest.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -36,8 +36,8 @@ public:
 // 控制队列线程到达（pending 回投），加锁后读。
 struct SwitchRecordingCallback : public MusicPlayListCallback {
     mutable std::mutex mutex;
-    std::vector<int> currentIndexes;             // 每次 TC 的载荷 index
-    std::vector<ErrorCode> openFailures;         // onPlaybackOpenFailed 的错误码
+    std::vector<int> currentIndexes; // 每次 TC 的载荷 index
+    std::vector<ErrorCode> openFailures; // onPlaybackOpenFailed 的错误码
     std::vector<int> openFailureIndexes;
     std::vector<SwitchSettlement> settlements;
     std::vector<SwitchOrigin> settlementOrigins;
@@ -51,9 +51,7 @@ struct SwitchRecordingCallback : public MusicPlayListCallback {
         currentIndexes.push_back(static_cast<int>(property->index));
     }
     void updateMusicList(std::vector<MusicPropertiesPtr> &) override { }
-    void onMusicPlayListError(ErrorCode, const std::string &, int, const std::string &) override
-    {
-    }
+    void onMusicPlayListError(ErrorCode, const std::string &, int, const std::string &) override { }
     void onPlaybackOpenFailed(ErrorCode code, const std::string &, int index,
                               const std::string &) override
     {
@@ -85,8 +83,7 @@ struct SwitchRecordingCallback : public MusicPlayListCallback {
     }
 };
 
-template <typename Predicate>
-bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
+template <typename Predicate> bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
 {
     for (int waited = 0; waited < timeoutMs; waited += stepMs) {
         if (predicate()) {
@@ -152,8 +149,8 @@ TEST_SUITE("MusicPlayList Pending Switch")
         CHECK(duringWait->trackUid == playlist->trackUidForTest(0));
 
         // commit 后恰好一次 TC、指向新曲、任务已接管。
-        REQUIRE(waitFor([&]() { return callback.snapshotIndexes().size() == tcBaseline + 1; },
-                        2000));
+        REQUIRE(
+            waitFor([&]() { return callback.snapshotIndexes().size() == tcBaseline + 1; }, 2000));
         CHECK(playlist->switchPending() == false);
         CHECK(callback.snapshotIndexes().back() == 1);
         PlaybackTaskPtr committed = playlist->currentTask();
@@ -170,7 +167,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     {
         TempMediaDir temp("pendFail");
         const std::vector<char> tone = makeToneWavBytes(1);
-        const std::string t1 = temp.file("t1.wav");
+        const std::string t1         = temp.file("t1.wav");
         REQUIRE(writeBytes(temp.file("t0.wav"), tone));
         REQUIRE(writeBytes(t1, tone));
 
@@ -267,9 +264,8 @@ TEST_SUITE("MusicPlayList Pending Switch")
         CHECK(playlist->setCurrentIndexSync(2) == true);
         CHECK(playlist->switchPending() == true);
 
-        REQUIRE(waitFor([&]() {
-            return callback.snapshotIndexes().size() == tcBaseline + 1;
-        }, 3000));
+        REQUIRE(
+            waitFor([&]() { return callback.snapshotIndexes().size() == tcBaseline + 1; }, 3000));
         CHECK(playlist->switchPending() == false);
         CHECK(callback.snapshotIndexes().back() == 2);
         // 一次命令一个最终结果：被顶替者静默，只有 t2 的 Committed。
@@ -283,7 +279,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     {
         TempMediaDir temp("pendRm");
         const std::vector<char> tone = makeToneWavBytes(1);
-        const std::string t1 = temp.file("t1.wav");
+        const std::string t1         = temp.file("t1.wav");
         REQUIRE(writeBytes(temp.file("t0.wav"), tone));
         REQUIRE(writeBytes(t1, tone));
 
@@ -340,9 +336,8 @@ TEST_SUITE("MusicPlayList Pending Switch")
         CHECK(playlist->removeTrackSync(0) == PlaylistEditOutcome::CurrentReplaced);
         CHECK(playlist->switchPending() == true);
 
-        REQUIRE(waitFor([&]() {
-            return callback.snapshotIndexes().size() == tcBaseline + 1;
-        }, 3000));
+        REQUIRE(
+            waitFor([&]() { return callback.snapshotIndexes().size() == tcBaseline + 1; }, 3000));
         CHECK(playlist->switchPending() == false);
         // 两次结算：删 P1 目标作废（Cancelled），重新补位 t2 的 pending 完成（Committed）。
         REQUIRE(callback.settlementCount() == 2);
@@ -386,7 +381,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     {
         TempMediaDir temp("pendSkip");
         const std::vector<char> tone = makeToneWavBytes(1);
-        const std::string t1 = temp.file("t1.wav");
+        const std::string t1         = temp.file("t1.wav");
         REQUIRE(writeBytes(temp.file("t0.wav"), tone));
         REQUIRE(writeBytes(t1, tone));
         REQUIRE(writeBytes(temp.file("t2.wav"), tone));
@@ -408,10 +403,12 @@ TEST_SUITE("MusicPlayList Pending Switch")
 
         // t1 失败（300 ms 后）→ 从 t2 续做 → t2 也转 pending（执行器串行）→
         // 再 300 ms 后 commit。总计约 600 ms，判据超时给 4 s。
-        REQUIRE(waitFor([&]() {
-            const std::vector<int> idx = callback.snapshotIndexes();
-            return idx.size() >= 2 && idx.back() == 2;
-        }, 4000));
+        REQUIRE(waitFor(
+            [&]() {
+                const std::vector<int> idx = callback.snapshotIndexes();
+                return idx.size() >= 2 && idx.back() == 2;
+            },
+            4000));
         CHECK(playlist->switchPending() == false);
         // 中间候选恰好一次 FileOpenFailed；终态只有一个 Committed。
         REQUIRE(callback.openFailureCount() == 1);

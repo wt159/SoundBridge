@@ -61,24 +61,24 @@ public:
 
     void addMusicDirectory(const std::string &path) override
     {
-        calls.append(FakeCall{"addMusicDirectory", {QString::fromStdString(path)}});
+        calls.append(FakeCall { "addMusicDirectory", { QString::fromStdString(path) } });
     }
 
     void addTrack(const std::string &path) override
     {
-        calls.append(FakeCall{"addTrack", {QString::fromStdString(path)}});
+        calls.append(FakeCall { "addTrack", { QString::fromStdString(path) } });
     }
 
     void removeTrack(int index) override
     {
-        calls.append(FakeCall{"removeTrack", {QString::number(index)}});
+        calls.append(FakeCall { "removeTrack", { QString::number(index) } });
     }
 
-    void clearPlaylist() override { calls.append(FakeCall{"clearPlaylist", {}}); }
+    void clearPlaylist() override { calls.append(FakeCall { "clearPlaylist", {} }); }
 
     void moveTrack(int from, int to) override
     {
-        calls.append(FakeCall{"moveTrack", {QString::number(from), QString::number(to)}});
+        calls.append(FakeCall { "moveTrack", { QString::number(from), QString::number(to) } });
     }
 
     /* 整序：把排列拼成单个逗号分隔的参数，便于断言「发给 SDK 的就是这一串」。 */
@@ -88,29 +88,29 @@ public:
         for (int index : order) {
             parts.append(QString::number(index));
         }
-        calls.append(FakeCall{"setPlaylistOrder", {parts.join(',')}});
+        calls.append(FakeCall { "setPlaylistOrder", { parts.join(',') } });
     }
 
-    void playPause() override { calls.append(FakeCall{"playPause", {}}); }
+    void playPause() override { calls.append(FakeCall { "playPause", {} }); }
 
-    void nextTrack() override { calls.append(FakeCall{"nextTrack", {}}); }
+    void nextTrack() override { calls.append(FakeCall { "nextTrack", {} }); }
 
-    void previousTrack() override { calls.append(FakeCall{"previousTrack", {}}); }
+    void previousTrack() override { calls.append(FakeCall { "previousTrack", {} }); }
 
     void selectTrack(int index) override
     {
-        calls.append(FakeCall{"selectTrack", {QString::number(index)}});
+        calls.append(FakeCall { "selectTrack", { QString::number(index) } });
     }
 
     void seekSeconds(int seconds) override
     {
-        calls.append(FakeCall{"seekSeconds", {QString::number(seconds)}});
+        calls.append(FakeCall { "seekSeconds", { QString::number(seconds) } });
     }
 
     void setPlaybackMode(soundbridge::PlaybackMode mode) override
     {
         state.playbackMode = static_cast<int>(mode);
-        calls.append(FakeCall{"setPlaybackMode", {QString::number(static_cast<int>(mode))}});
+        calls.append(FakeCall { "setPlaybackMode", { QString::number(static_cast<int>(mode)) } });
     }
 
     soundbridge::PlaybackMode playbackMode() const override
@@ -121,7 +121,7 @@ public:
     void setAutoSkipOnError(bool enabled) override
     {
         state.autoSkipOnError = enabled;
-        calls.append(FakeCall{"setAutoSkipOnError", {enabled ? "1" : "0"}});
+        calls.append(FakeCall { "setAutoSkipOnError", { enabled ? "1" : "0" } });
     }
 
     bool autoSkipOnError() const override { return state.autoSkipOnError; }
@@ -129,7 +129,7 @@ public:
     void setVolume(int percent) override
     {
         m_volume = percent;
-        calls.append(FakeCall{"setVolume", {QString::number(percent)}});
+        calls.append(FakeCall { "setVolume", { QString::number(percent) } });
     }
 
     int volume() const override
@@ -141,7 +141,7 @@ public:
     void setMuted(bool muted) override
     {
         m_muted = muted;
-        calls.append(FakeCall{"setMuted", {muted ? "1" : "0"}});
+        calls.append(FakeCall { "setMuted", { muted ? "1" : "0" } });
     }
 
     bool muted() const override { return m_muted; }

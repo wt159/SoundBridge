@@ -11,9 +11,8 @@ SwitchOpenExecutor::SwitchOpenExecutor()
             std::shared_ptr<Job> job;
             {
                 std::unique_lock<std::mutex> lock(shared->mutex);
-                shared->wake.wait(lock, [&shared]() {
-                    return shared->stopping || !shared->jobs.empty();
-                });
+                shared->wake.wait(
+                    lock, [&shared]() { return shared->stopping || !shared->jobs.empty(); });
                 if (shared->stopping && shared->jobs.empty()) {
                     shared->exited = true;
                     shared->idle.notify_all();

@@ -1,9 +1,9 @@
 #pragma once
 #include "AudioDecode.h"
+#include "AvformatInitProbe.h"
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
 #include "MKVPacketReader.h"
-#include "AvformatInitProbe.h"
 #include "NonCopyable.hpp"
 #include "SequentialPacketSource.hpp"
 #include <memory>
@@ -39,7 +39,10 @@ public:
     // 总数事先未知（kUnknownPacketCount = 读到为止）：边界按 offset 现场重算，
     // 任何「先把整份文件数一遍再建表」的做法都会把常驻内存按包数放大。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
     virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
     virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 

@@ -199,8 +199,8 @@ void M4APacketReader::collectLyrics(lyrics_tag::Collector &collector) const
             if (payloadSize > lyrics_tag::kMaxRawBytes) {
                 lyrics_tag::Candidate candidate;
                 candidate.normalized.reason = lyrics_tag::Reason::Oversize;
-                candidate.rawBytes          = static_cast<size_t>(std::min<uint64_t>(
-                    payloadSize, static_cast<uint64_t>(SIZE_MAX)));
+                candidate.rawBytes          = static_cast<size_t>(
+                    std::min<uint64_t>(payloadSize, static_cast<uint64_t>(SIZE_MAX)));
                 collector.consider(candidate);
                 return;
             }
@@ -236,10 +236,9 @@ AudioBuffer::AudioBufferPtr M4APacketReader::deliverCurrentPacket()
     if (!m_useAdts) {
         return AvformatPacketReader::deliverCurrentPacket();
     }
-    const size_t payload = static_cast<size_t>(m_pkt->size);
-    const size_t prefix  = 7u;
-    AudioBuffer::AudioBufferPtr out
-        = std::make_shared<AudioBuffer>(payload + prefix);
+    const size_t payload            = static_cast<size_t>(m_pkt->size);
+    const size_t prefix             = 7u;
+    AudioBuffer::AudioBufferPtr out = std::make_shared<AudioBuffer>(payload + prefix);
     uint8_t adts[7];
     buildAdtsHeader(adts, m_adtsProfile, m_adtsSampleRateIndex, m_adtsChannelConfig,
                     static_cast<int>(payload + prefix));
@@ -260,9 +259,8 @@ int M4APacketReader::sampleRateToIndex(int sampleRate)
     return -1;
 }
 
-bool M4APacketReader::parseAudioSpecificConfig(const uint8_t *data, int size,
-                                               int &audioObjectType, int &sampleRateIndex,
-                                               int &channelConfig)
+bool M4APacketReader::parseAudioSpecificConfig(const uint8_t *data, int size, int &audioObjectType,
+                                               int &sampleRateIndex, int &channelConfig)
 {
     if (!data || size < 2) {
         return false;
@@ -333,10 +331,10 @@ void M4APacketReader::buildAdtsHeader(uint8_t *out, int profile, int sampleRateI
 
 void M4APacketReader::prepareAdts()
 {
-    m_useAdts              = false;
-    m_adtsProfile          = 1;
-    m_adtsSampleRateIndex  = 0;
-    m_adtsChannelConfig    = 0;
+    m_useAdts             = false;
+    m_adtsProfile         = 1;
+    m_adtsSampleRateIndex = 0;
+    m_adtsChannelConfig   = 0;
     if (m_fmt == nullptr || m_audioIndex < 0
         || m_audioIndex >= static_cast<int>(m_fmt->nb_streams)) {
         return;
@@ -369,8 +367,8 @@ void M4APacketReader::prepareAdts()
         return;
     }
 
-    m_useAdts             = true;
-    int profile           = aot - 1;
+    m_useAdts   = true;
+    int profile = aot - 1;
     if (aot == 5 || aot == 29) {
         profile = 1;
     }

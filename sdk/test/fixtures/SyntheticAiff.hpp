@@ -53,11 +53,11 @@ inline void putBE80(std::vector<char> &bytes, size_t offset, uint32_t value)
 }
 
 struct AiffLayout {
-    int seconds                = 1;
-    uint32_t sampleRate        = 16000;
-    uint16_t channels          = 1;
-    uint16_t bitsPerSample     = 16; // 16 或 24；24 用来压 #520 的「3 字节紧凑打包」分支
-    int16_t amplitude          = 8000; // 以 16-bit 幅度表述，24-bit 时左移 8 位写入
+    int seconds         = 1;
+    uint32_t sampleRate = 16000;
+    uint16_t channels   = 1;
+    uint16_t bitsPerSample = 16; // 16 或 24；24 用来压 #520 的「3 字节紧凑打包」分支
+    int16_t amplitude       = 8000; // 以 16-bit 幅度表述，24-bit 时左移 8 位写入
     // 0 = 由 sampleRate × seconds 推出；非 0 时直接用它。24-bit 单声道配奇数帧可造出
     // 奇数长度的 SSND（chunkSize = 8 + 3 × frames），用来覆盖「已知块也要补 padding」。
     uint32_t framesOverride = 0;
@@ -67,11 +67,11 @@ struct AiffLayout {
     // 解析器对块序不敏感，但判据应当照真实形状建，别把「CHAN 一定在 COMM 之后」写进假设。
     std::size_t unknownChunksBeforeComm = 0;
     // false = 故意不写奇数长度块的 padding 字节（对照素材，不该被当成正常路径）。
-    bool padUnknownChunks = true;
+    bool padUnknownChunks               = true;
     // true = FORM 的 size 字段写成「body − 1」，复刻 TagLib `noise.aif` 的写法（4391 vs 4392：
     // 它没把尾部 padding 算进去）。解析器不读 formSize，这条用来证明「不依赖它」，
     // 同时让「FORM 例外」那条规则变得可判——真按 chunkSize 奇偶给 FORM 补字节，头就错位。
-    bool formSizeShortByOne = false;
+    bool formSizeShortByOne             = false;
 };
 
 // 一个 chunk 在文件里占的字节数：8 字节头 + payload + （奇数长度时的 1 字节 padding）。
@@ -99,14 +99,14 @@ inline std::vector<char> makeAiffBytes(const AiffLayout &layout)
     const uint32_t bytesEach  = bits / 8u;
     const uint32_t frameBytes = static_cast<uint32_t>(layout.channels) * bytesEach;
     const uint32_t frames     = layout.framesOverride != 0
-        ? layout.framesOverride
-        : layout.sampleRate * static_cast<uint32_t>(seconds);
+            ? layout.framesOverride
+            : layout.sampleRate * static_cast<uint32_t>(seconds);
     const uint32_t dataSize   = frames * frameBytes;
     const uint32_t ssndSize   = 8 + dataSize; // offset + blockSize 各 4 字节
     const uint32_t ssndPad    = ssndSize & 1u;
     const size_t beforeComm   = layout.unknownChunksBeforeComm < layout.unknownChunkSizes.size()
-        ? layout.unknownChunksBeforeComm
-        : layout.unknownChunkSizes.size();
+          ? layout.unknownChunksBeforeComm
+          : layout.unknownChunkSizes.size();
 
     uint32_t body = 4; // formType 'AIFF'
     for (size_t i = 0; i < beforeComm; ++i) {
@@ -142,7 +142,7 @@ inline std::vector<char> makeAiffBytes(const AiffLayout &layout)
 
     std::memcpy(&bytes[offset], "SSND", 4);
     putBE32(bytes, offset + 4, ssndSize);
-    putBE32(bytes, offset + 8, 0);  // offset
+    putBE32(bytes, offset + 8, 0); // offset
     putBE32(bytes, offset + 12, 0); // blockSize
     offset += 16;
 

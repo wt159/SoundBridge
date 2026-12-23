@@ -39,216 +39,215 @@ using namespace sdk_utils;
 
 namespace {
 
-// 打开失败的分级文案（#278）：错误码面维持既有 FileOpenFailed，成因只落文本。
-inline const char *openFailureDetailForStatus(status_t status)
-{
-    switch (status) {
-    case NO_MEMORY:
-        return "open failed: too many open files";
-    case PERMISSION_DENIED:
-        return "open failed: permission denied";
-    case NO_INIT:
-        return "open failed: not found";
-    default:
-        return "open failed";
+    // 打开失败的分级文案（#278）：错误码面维持既有 FileOpenFailed，成因只落文本。
+    inline const char *openFailureDetailForStatus(status_t status)
+    {
+        switch (status) {
+        case NO_MEMORY:
+            return "open failed: too many open files";
+        case PERMISSION_DENIED:
+            return "open failed: permission denied";
+        case NO_INIT:
+            return "open failed: not found";
+        default:
+            return "open failed";
+        }
     }
-}
 
-// 句柄预算的两个 L2 gauge（observability-contract.md §5.1）：只在扫描汇总 / 切歌完成
-// 两个边界记录，避免千曲扫描产生 O(n) 条仪表日志。
-inline void recordHandleGauges(const MetricTags &tags)
-{
-    Metrics::RecordGauge("datasource_open_handles",
-                         static_cast<double>(FileSource::openHandleCount()), tags, "count");
-    Metrics::RecordGauge("datasource_open_peak",
-                         static_cast<double>(FileSource::peakOpenHandleCount()), tags, "count");
-}
+    // 句柄预算的两个 L2 gauge（observability-contract.md §5.1）：只在扫描汇总 / 切歌完成
+    // 两个边界记录，避免千曲扫描产生 O(n) 条仪表日志。
+    inline void recordHandleGauges(const MetricTags &tags)
+    {
+        Metrics::RecordGauge("datasource_open_handles",
+                             static_cast<double>(FileSource::openHandleCount()), tags, "count");
+        Metrics::RecordGauge("datasource_open_peak",
+                             static_cast<double>(FileSource::peakOpenHandleCount()), tags, "count");
+    }
 
-inline bool looksLikeHttpUrl(const std::string &path)
-{
-    return path.compare(0, 7, "http://") == 0 || path.compare(0, 8, "https://") == 0;
-}
+    inline bool looksLikeHttpUrl(const std::string &path)
+    {
+        return path.compare(0, 7, "http://") == 0 || path.compare(0, 8, "https://") == 0;
+    }
 
-inline bool isSeparator(wchar_t ch)
-{
-    return ch == L'/' || ch == L'\\';
-}
+    inline bool isSeparator(wchar_t ch)
+    {
+        return ch == L'/' || ch == L'\\';
+    }
 
-inline bool isSeparator(char ch)
-{
-    return ch == '/'
+    inline bool isSeparator(char ch)
+    {
+        return ch == '/'
 #ifdef _WIN32
-        || ch == '\\'
+            || ch == '\\'
 #endif
-        ;
-}
-
-// 归一化的公共尾段：按分隔符切分 → 消 `.` / `..` → 用 `/` 重连。
-// 前缀（前导分隔符 / UNC 双分隔符）由调用方保留在 `prefix` 里。
-template <typename CharT, typename SepFn>
-std::basic_string<CharT> normalizeSegments(const std::basic_string<CharT> &path, SepFn isSep,
-                                           const std::basic_string<CharT> &prefix)
-{
-    std::vector<std::basic_string<CharT>> segments;
-    std::basic_string<CharT> current;
-    for (CharT ch : path) {
-        if (isSep(ch)) {
-            if (!current.empty()) {
-                segments.push_back(current);
-                current.clear();
-            }
-        } else {
-            current.push_back(ch);
-        }
-    }
-    if (!current.empty()) {
-        segments.push_back(current);
+            ;
     }
 
-    std::vector<std::basic_string<CharT>> normalized;
-    for (const std::basic_string<CharT> &segment : segments) {
-        if (segment.size() == 1 && segment[0] == static_cast<CharT>('.')) {
-            continue;
-        }
-        if (segment.size() == 2 && segment[0] == static_cast<CharT>('.')
-            && segment[1] == static_cast<CharT>('.')) {
-            const bool backIsParent = !normalized.empty() && normalized.back().size() == 2
-                                   && normalized.back()[0] == static_cast<CharT>('.')
-                                   && normalized.back()[1] == static_cast<CharT>('.');
-            if (!normalized.empty() && !backIsParent) {
-                normalized.pop_back();
-            } else if (prefix.empty()) {
-                // 相对路径（兜底）：`..` 保留。实际调用前都已绝对化，这里只是兜底。
-                normalized.push_back(segment);
-            }
-            // 绝对路径且已在根：`..` 越根丢弃，与 lexically_normal 一致。
-            continue;
-        }
-        normalized.push_back(segment);
-    }
-
-    std::basic_string<CharT> joined = prefix;
-    for (size_t i = 0; i < normalized.size(); ++i) {
-        if (i != 0) {
-            joined.push_back(static_cast<CharT>('/'));
-        }
-        joined += normalized[i];
-    }
-    return joined;
-}
-
-template <typename CharT>
-std::basic_string<CharT> leadingPrefix(const std::basic_string<CharT> &path)
-{
-    if (path.size() >= 2 && isSeparator(path[0]) && isSeparator(path[1])) {
-        // UNC（`\\server\share`）与 POSIX 的双斜杠前缀都按两个分隔符保留。
-        return std::basic_string<CharT>(2, static_cast<CharT>('/'));
-    }
-    if (!path.empty() && isSeparator(path[0])) {
-        return std::basic_string<CharT>(1, static_cast<CharT>('/'));
-    }
-    return std::basic_string<CharT>();
-}
-
-// `addTrack` 的「传目录即丢弃」判据（契约 §4.1）。必须在队列线程调用。
-// Windows 走 `_wstat`：路径可能含非 ASCII，窄字符 API 会按 CP_ACP 解释而失效。
-bool pathIsDirectory(const std::string &path)
-{
-    if (path.empty()) {
-        return false;
-    }
-#ifdef _WIN32
-    const std::wstring wide = sdk_utils::toWideString(path.c_str());
-    if (wide.empty()) {
-        return false;
-    }
-    struct _stat info;
-    if (_wstat(wide.c_str(), &info) != 0) {
-        return false;
-    }
-    return (info.st_mode & _S_IFDIR) != 0;
-#else
-    struct stat info;
-    if (stat(path.c_str(), &info) != 0) {
-        return false;
-    }
-    return S_ISDIR(info.st_mode);
-#endif
-}
-
-struct ProbeSourceSelection {
-    std::shared_ptr<DataSource> source;
-    std::string extension;
-    ErrorCode errorCode;
-    std::string detail;
-};
-
-// probeMusicFile 的数据源分派单点（P2-1→P3，#144/#152）：成功返回 true 并给出
-// source / 按内容判定的扩展名；失败返回 false 并填 errorCode / detail。
-bool selectProbeSource(const std::string &musicPath, const std::string &extensionName,
-                       ProbeSourceSelection &sel)
-{
-    // P2-1→P3（issue #144/#152 / 规格 §9）：http(s) 分派加一级清单内容判定。
-    // .m3u8 与其余 http URL 由 UrlSource 构造期一次性头部嗅探做内容层判定：
-    //   VOD 特征（ENDLIST / PLAYLIST-TYPE:VOD）→ UrlSource 直通路径（现状不动）；
-    //   LIVE 正面特征（#EXTM3U + 无 ENDLIST/VOD + 至少一条分片/variant 行，
-    //   EVENT 归 LIVE，D17/D18）→ UrlSource 直通路径放行，durationMs==0；
-    //   伪清单 / 坏清单 → 分派失败明确拒绝，不回退；
-    //   嗅探失败 / 非清单内容 → P0 二选一（HttpSource 探测层），探测命中 Icy-*
-    //   时改走原生 URL 层直通（D19：明确拒绝自定义 AVIO 路径，不静默回退）。
-    // .mpd（P4 未重开）与 https:// 维持 P0 网络外拒绝（requestCount()==0 判据不动）。
-    sel.extension = extensionName;
-    const bool isHttp = musicPath.rfind("http://", 0) == 0;
-    const bool isHttps = musicPath.rfind("https://", 0) == 0;
-    if (isHttp && !UrlSource::isMpdExtensionUrl(musicPath)) {
-        UrlSource *urlSource = new UrlSource(musicPath.c_str());
-        if (urlSource->initCheck() == OK && urlSource->headLooksLikePlaylist()) {
-            if (urlSource->headHasVodFeatures() || urlSource->headLooksLikeLivePlaylist()) {
-                sel.source.reset(urlSource);
-                // 清单内容已确认为 m3u8（VOD 或 LIVE/EVENT 直通）：按内容走注册表，
-                // 不用 URL 上的扩展名；LIVE 的无限流语义由解码线程状态机承接。
-                sel.extension = "m3u8";
+    // 归一化的公共尾段：按分隔符切分 → 消 `.` / `..` → 用 `/` 重连。
+    // 前缀（前导分隔符 / UNC 双分隔符）由调用方保留在 `prefix` 里。
+    template <typename CharT, typename SepFn>
+    std::basic_string<CharT> normalizeSegments(const std::basic_string<CharT> &path, SepFn isSep,
+                                               const std::basic_string<CharT> &prefix)
+    {
+        std::vector<std::basic_string<CharT>> segments;
+        std::basic_string<CharT> current;
+        for (CharT ch : path) {
+            if (isSep(ch)) {
+                if (!current.empty()) {
+                    segments.push_back(current);
+                    current.clear();
+                }
             } else {
-                // 伪清单 / 坏清单（#EXTM3U 起始但不满足 VOD 或 LIVE 正面特征集）：
-                // 明确拒绝不回退（规格 §9.1：防止空清单无限重试）。
-                delete urlSource;
-                sel.errorCode   = ErrorCode::FileOpenFailed;
-                sel.detail      = "playlist content has neither VOD nor LIVE features";
-                return false;
+                current.push_back(ch);
             }
-        } else {
-            delete urlSource;
-            HttpSource *httpSource = new HttpSource(musicPath.c_str());
-            if (httpSource->initCheck() != OK && httpSource->icyDetected()) {
-                // P3 ICY（#152 D19）：探测命中 Icy-* → 这是无限直播流，明确拒绝
-                // 自定义 AVIO 路径（要求已知长度 + Range/206），改走原生 URL 层
-                // 直通提取器（avformat_open_input 自动探测 demuxer，复用同一
-                // 诊断旁路），不静默回退。
-                delete httpSource;
-                UrlSource *icySource = new UrlSource(musicPath.c_str());
-                if (icySource->initCheck() == OK) {
-                    sel.source.reset(icySource);
-                    // 按内容映射注册键：ICY 不带 .m3u8 扩展名，直通提取器靠
-                    // 自动探测承载（HlsExtractor 的 P3 直通职能）。
+        }
+        if (!current.empty()) {
+            segments.push_back(current);
+        }
+
+        std::vector<std::basic_string<CharT>> normalized;
+        for (const std::basic_string<CharT> &segment : segments) {
+            if (segment.size() == 1 && segment[0] == static_cast<CharT>('.')) {
+                continue;
+            }
+            if (segment.size() == 2 && segment[0] == static_cast<CharT>('.')
+                && segment[1] == static_cast<CharT>('.')) {
+                const bool backIsParent = !normalized.empty() && normalized.back().size() == 2
+                    && normalized.back()[0] == static_cast<CharT>('.')
+                    && normalized.back()[1] == static_cast<CharT>('.');
+                if (!normalized.empty() && !backIsParent) {
+                    normalized.pop_back();
+                } else if (prefix.empty()) {
+                    // 相对路径（兜底）：`..` 保留。实际调用前都已绝对化，这里只是兜底。
+                    normalized.push_back(segment);
+                }
+                // 绝对路径且已在根：`..` 越根丢弃，与 lexically_normal 一致。
+                continue;
+            }
+            normalized.push_back(segment);
+        }
+
+        std::basic_string<CharT> joined = prefix;
+        for (size_t i = 0; i < normalized.size(); ++i) {
+            if (i != 0) {
+                joined.push_back(static_cast<CharT>('/'));
+            }
+            joined += normalized[i];
+        }
+        return joined;
+    }
+
+    template <typename CharT>
+    std::basic_string<CharT> leadingPrefix(const std::basic_string<CharT> &path)
+    {
+        if (path.size() >= 2 && isSeparator(path[0]) && isSeparator(path[1])) {
+            // UNC（`\\server\share`）与 POSIX 的双斜杠前缀都按两个分隔符保留。
+            return std::basic_string<CharT>(2, static_cast<CharT>('/'));
+        }
+        if (!path.empty() && isSeparator(path[0])) {
+            return std::basic_string<CharT>(1, static_cast<CharT>('/'));
+        }
+        return std::basic_string<CharT>();
+    }
+
+    // `addTrack` 的「传目录即丢弃」判据（契约 §4.1）。必须在队列线程调用。
+    // Windows 走 `_wstat`：路径可能含非 ASCII，窄字符 API 会按 CP_ACP 解释而失效。
+    bool pathIsDirectory(const std::string &path)
+    {
+        if (path.empty()) {
+            return false;
+        }
+#ifdef _WIN32
+        const std::wstring wide = sdk_utils::toWideString(path.c_str());
+        if (wide.empty()) {
+            return false;
+        }
+        struct _stat info;
+        if (_wstat(wide.c_str(), &info) != 0) {
+            return false;
+        }
+        return (info.st_mode & _S_IFDIR) != 0;
+#else
+        struct stat info;
+        if (stat(path.c_str(), &info) != 0) {
+            return false;
+        }
+        return S_ISDIR(info.st_mode);
+#endif
+    }
+
+    struct ProbeSourceSelection {
+        std::shared_ptr<DataSource> source;
+        std::string extension;
+        ErrorCode errorCode;
+        std::string detail;
+    };
+
+    // probeMusicFile 的数据源分派单点（P2-1→P3，#144/#152）：成功返回 true 并给出
+    // source / 按内容判定的扩展名；失败返回 false 并填 errorCode / detail。
+    bool selectProbeSource(const std::string &musicPath, const std::string &extensionName,
+                           ProbeSourceSelection &sel)
+    {
+        // P2-1→P3（issue #144/#152 / 规格 §9）：http(s) 分派加一级清单内容判定。
+        // .m3u8 与其余 http URL 由 UrlSource 构造期一次性头部嗅探做内容层判定：
+        //   VOD 特征（ENDLIST / PLAYLIST-TYPE:VOD）→ UrlSource 直通路径（现状不动）；
+        //   LIVE 正面特征（#EXTM3U + 无 ENDLIST/VOD + 至少一条分片/variant 行，
+        //   EVENT 归 LIVE，D17/D18）→ UrlSource 直通路径放行，durationMs==0；
+        //   伪清单 / 坏清单 → 分派失败明确拒绝，不回退；
+        //   嗅探失败 / 非清单内容 → P0 二选一（HttpSource 探测层），探测命中 Icy-*
+        //   时改走原生 URL 层直通（D19：明确拒绝自定义 AVIO 路径，不静默回退）。
+        // .mpd（P4 未重开）与 https:// 维持 P0 网络外拒绝（requestCount()==0 判据不动）。
+        sel.extension      = extensionName;
+        const bool isHttp  = musicPath.rfind("http://", 0) == 0;
+        const bool isHttps = musicPath.rfind("https://", 0) == 0;
+        if (isHttp && !UrlSource::isMpdExtensionUrl(musicPath)) {
+            UrlSource *urlSource = new UrlSource(musicPath.c_str());
+            if (urlSource->initCheck() == OK && urlSource->headLooksLikePlaylist()) {
+                if (urlSource->headHasVodFeatures() || urlSource->headLooksLikeLivePlaylist()) {
+                    sel.source.reset(urlSource);
+                    // 清单内容已确认为 m3u8（VOD 或 LIVE/EVENT 直通）：按内容走注册表，
+                    // 不用 URL 上的扩展名；LIVE 的无限流语义由解码线程状态机承接。
                     sel.extension = "m3u8";
                 } else {
-                    delete icySource;
-                    sel.errorCode   = ErrorCode::FileOpenFailed;
-                    sel.detail      = "icy source native url open failed";
+                    // 伪清单 / 坏清单（#EXTM3U 起始但不满足 VOD 或 LIVE 正面特征集）：
+                    // 明确拒绝不回退（规格 §9.1：防止空清单无限重试）。
+                    delete urlSource;
+                    sel.errorCode = ErrorCode::FileOpenFailed;
+                    sel.detail    = "playlist content has neither VOD nor LIVE features";
                     return false;
                 }
             } else {
-                sel.source.reset(httpSource);
+                delete urlSource;
+                HttpSource *httpSource = new HttpSource(musicPath.c_str());
+                if (httpSource->initCheck() != OK && httpSource->icyDetected()) {
+                    // P3 ICY（#152 D19）：探测命中 Icy-* → 这是无限直播流，明确拒绝
+                    // 自定义 AVIO 路径（要求已知长度 + Range/206），改走原生 URL 层
+                    // 直通提取器（avformat_open_input 自动探测 demuxer，复用同一
+                    // 诊断旁路），不静默回退。
+                    delete httpSource;
+                    UrlSource *icySource = new UrlSource(musicPath.c_str());
+                    if (icySource->initCheck() == OK) {
+                        sel.source.reset(icySource);
+                        // 按内容映射注册键：ICY 不带 .m3u8 扩展名，直通提取器靠
+                        // 自动探测承载（HlsExtractor 的 P3 直通职能）。
+                        sel.extension = "m3u8";
+                    } else {
+                        delete icySource;
+                        sel.errorCode = ErrorCode::FileOpenFailed;
+                        sel.detail    = "icy source native url open failed";
+                        return false;
+                    }
+                } else {
+                    sel.source.reset(httpSource);
+                }
             }
+        } else if (isHttp || isHttps) {
+            sel.source.reset(new HttpSource(musicPath.c_str()));
+        } else {
+            sel.source.reset(new FileSource(musicPath.c_str()));
         }
-    } else if (isHttp || isHttps) {
-        sel.source.reset(new HttpSource(musicPath.c_str()));
-    } else {
-        sel.source.reset(new FileSource(musicPath.c_str()));
+        return true;
     }
-    return true;
-
-}
 
 } // namespace
 
@@ -266,7 +265,7 @@ struct MusicPlayList::PendingSwitch {
     std::vector<size_t> order;
     size_t nextCandidate = 0;
     // Random 的续做不走冻结的 order（ADR 0022 决策 3）：失败后「再取 1 条」即可。
-    bool randomBag = false;
+    bool randomBag       = false;
     std::chrono::steady_clock::time_point begin;
     // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新。
     std::string traceId;
@@ -280,7 +279,7 @@ struct MusicPlayList::PendingSwitch {
 struct MusicPlayList::ScanProbeOutcome {
     std::string path;
     MusicPropertiesPtr properties;
-    bool ok = false;
+    bool ok        = false;
     ErrorCode code = ErrorCode::FileOpenFailed;
     std::string detail;
     // 打开失败的成因（#278）；只在 initCheck 失败时非空，其余失败不记成因。
@@ -307,7 +306,7 @@ struct MusicPlayList::ScanRequest {
     // **ready.size() 就是决策 3 的「已回投未插入」条数**（outstandingInserts）：
     // 不再另放一个原子镜像，避免两处真源分叉；读它一律持 mutex。
     std::deque<ScanProbeOutcome> ready;
-    bool scanFinished = false;
+    bool scanFinished    = false;
     // 汇总只发一次（只在控制线程读写）。
     bool summaryReported = false;
     // 请求级拒绝计数（ADR 0021 决策 6）：随请求一起丢弃，不会串到下一批。
@@ -342,7 +341,7 @@ std::string deriveMusicId(const std::string &path)
         return path;
     }
     const bool absolute = (wide.size() >= 3 && wide[1] == L':' && isSeparator(wide[2]))
-                       || (!wide.empty() && isSeparator(wide[0]));
+        || (!wide.empty() && isSeparator(wide[0]));
     if (!absolute) {
         wchar_t cwdBuffer[4096];
         if (_wgetcwd(cwdBuffer, static_cast<int>(sizeof(cwdBuffer) / sizeof(wchar_t))) != nullptr) {
@@ -548,8 +547,7 @@ bool MusicPlayList::previousSync()
     if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
         return false;
     }
-    return selectTrack((m_selectMusicProperties->index + m_count.load() - 1)
-                       % m_count.load());
+    return selectTrack((m_selectMusicProperties->index + m_count.load() - 1) % m_count.load());
 }
 
 bool MusicPlayList::setCurrentIndexSync(int index)
@@ -679,7 +677,7 @@ void MusicPlayList::reshuffleRandomBag()
     } else {
         std::shuffle(m_randomBag.begin(), m_randomBag.end(), m_randomEngine);
     }
-    m_randomBagBuilt = true;
+    m_randomBagBuilt      = true;
     // 记录模式快照与代次快照（决策 5/7）：两者任一失配即视为失效。
     m_randomBagMode       = m_playbackMode.load();
     m_randomBagGeneration = m_modeGeneration.load();
@@ -757,7 +755,7 @@ bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
     uint64_t uid        = 0;
     while (takeRandomCandidate(uid, allowReshuffle)) {
         // 失败续取不再重洗：袋空即「本轮全部条目均已提供」，中途重洗只会制造本轮内重复。
-        allowReshuffle = false;
+        allowReshuffle               = false;
         MusicPropertiesPtr candidate = findTrackByUid(uid);
         if (candidate == nullptr) {
             continue; // 防御：同线程内不会发生
@@ -880,12 +878,11 @@ std::vector<uint64_t> MusicPlayList::randomBagForTest() const
     if (m_randomBagCursor >= m_randomBag.size()) {
         return std::vector<uint64_t>();
     }
-    return std::vector<uint64_t>(m_randomBag.begin() + static_cast<std::ptrdiff_t>(m_randomBagCursor),
-                                 m_randomBag.end());
+    return std::vector<uint64_t>(
+        m_randomBag.begin() + static_cast<std::ptrdiff_t>(m_randomBagCursor), m_randomBag.end());
 }
 
-void MusicPlayList::recordScanRejection(const std::shared_ptr<ScanRequest> &request,
-                                        ErrorCode code)
+void MusicPlayList::recordScanRejection(const std::shared_ptr<ScanRequest> &request, ErrorCode code)
 {
     if (request == nullptr) {
         return;
@@ -926,9 +923,8 @@ void MusicPlayList::reportScanSummaryFor(const std::shared_ptr<ScanRequest> &req
         detail << it->second
                << ((it->second == 1) ? " file cannot be played" : " files cannot be played");
         std::string traceId = currentTraceId();
-        LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, traceId,
-                           "scan summary code=%d detail=%s", static_cast<int>(it->first),
-                           detail.str().c_str());
+        LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, traceId, "scan summary code=%d detail=%s",
+                           static_cast<int>(it->first), detail.str().c_str());
         if (m_callback != nullptr) {
             m_callback->onMusicPlayListError(it->first, detail.str(), -1, "");
         }
@@ -988,8 +984,8 @@ MusicPlayList::ScanProbeOutcome MusicPlayList::probeMusicFile(const std::string 
         outcome.detail = selection.detail;
         return outcome;
     }
-    std::shared_ptr<DataSource> source     = selection.source;
-    const std::string extractorExtension   = selection.extension;
+    std::shared_ptr<DataSource> source   = selection.source;
+    const std::string extractorExtension = selection.extension;
     if (source == nullptr) {
         outcome.code   = ErrorCode::FileOpenFailed;
         outcome.detail = "new DataSource failed";
@@ -1004,12 +1000,11 @@ MusicPlayList::ScanProbeOutcome MusicPlayList::probeMusicFile(const std::string 
         outcome.cause             = detail;
         return outcome;
     }
-    processProperties.source = source;
+    processProperties.source       = source;
     // 规格 5.4 H3：拒绝的唯一出口是 createExtractor 返回空，错误码按「扩展名是否注册」分，
     // 不按「解析失败」分——注册过却被拒说明头坏了，没注册且魔数认不出才是格式不支持。
     // P2-1 直通路径按清单内容判定的扩展名（extractorExtension）参与同一出口。
-    const bool extensionRegistered
-        = ExtractorFactory::isSupportedExtension(extractorExtension);
+    const bool extensionRegistered = ExtractorFactory::isSupportedExtension(extractorExtension);
     std::shared_ptr<ExtractorHelper> extractor(
         ExtractorFactory::createExtractor(source.get(), extractorExtension, true));
     if (extractor == nullptr) {
@@ -1023,11 +1018,9 @@ MusicPlayList::ScanProbeOutcome MusicPlayList::probeMusicFile(const std::string 
         outcome.detail = detail;
         return outcome;
     }
-    auto openEnd = std::chrono::steady_clock::now();
-    outcome.openMs
-        = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(openEnd
-                                                                                     - openStart)
-                                    .count());
+    auto openEnd   = std::chrono::steady_clock::now();
+    outcome.openMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(openEnd - openStart).count());
     processProperties.extractor    = extractor;
     signalProperties.curPositionMs = 0;
     signalProperties.spec          = extractor->getAudioSpec();
@@ -1035,8 +1028,7 @@ MusicPlayList::ScanProbeOutcome MusicPlayList::probeMusicFile(const std::string 
     signalProperties.dataSize      = 0;
     // 内嵌歌词与 spec / durationMs 同批（#655 / 执行票 #659）：探测期已解析并归一化。
     // 网络源内嵌歌词恒空串（规格 §8.12 P1/P2 注记）：*不允许*读出并暴露给列表快照。
-    musicProperties->lyrics        = fileProperties.urlSource ? std::string()
-                                                              : extractor->getLyrics();
+    musicProperties->lyrics = fileProperties.urlSource ? std::string() : extractor->getLyrics();
     // 探测结束即释放构造租约（streaming-playback-spec.md §4.5）：条目只留数据源对象、
     // extractor 与已解析元数据，常驻句柄数不再随条目数增长。播放前由 PlaybackTask 重开。
     processProperties.source->release();
@@ -1128,7 +1120,7 @@ void MusicPlayList::runScanRequest(const std::weak_ptr<MusicPlayList> &weakSelf,
 }
 
 // 把「有结果可取了」投回控制队列（扫描线程调用）。目标存活 ⇒ 其 WorkQueue 也存活
-//（Impl 先 shut down 队列再释放列表）；队列已停时 asyncRunTask 是空操作。
+// （Impl 先 shut down 队列再释放列表）；队列已停时 asyncRunTask 是空操作。
 void MusicPlayList::postScanResultsReady(const std::weak_ptr<MusicPlayList> &weakSelf,
                                          const std::shared_ptr<ScanRequest> &request)
 {
@@ -1236,7 +1228,7 @@ PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
                            m_musicListProperties.size());
         return PlaylistEditOutcome::Dropped;
     }
-    const size_t position = static_cast<size_t>(index);
+    const size_t position      = static_cast<size_t>(index);
     MusicPropertiesPtr removed = m_musicListProperties[position];
     const bool isCurrent       = (removed == m_selectMusicProperties);
 
@@ -1266,7 +1258,7 @@ PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
             && (m_selectMusicProperties == nullptr
                 || findTrackByUid(m_selectMusicProperties->uid) == nullptr)) {
             // 被作废的补位 pending 意味着旧当前曲目已删、新落点未落地：重新补位
-            //（可能同步 commit，也可能又转 pending），与 isCurrent 分支同构。
+            // （可能同步 commit，也可能又转 pending），与 isCurrent 分支同构。
             if (selectSeatReplacement(position)) {
                 return PlaylistEditOutcome::CurrentReplaced;
             }
@@ -1298,7 +1290,7 @@ bool MusicPlayList::clearPlaylistSync()
     // 不取消就会在清空之后继续插入——旧路径里探测全部排在清空之前，语义是「清空胜」。
     cancelScan();
     // 清空是终态命令：在途切换作废（ADR 0020 决策 3）。不经播放器的直接调用
-    //（测试）也要保证门闩被清、晚到结果被代际挡住。
+    // （测试）也要保证门闩被清、晚到结果被代际挡住。
     cancelPendingSwitch();
     if (m_musicListProperties.empty()) {
         // 幂等：零回调、零查询值变化（契约 §4.1）。
@@ -1328,8 +1320,8 @@ bool MusicPlayList::moveTrackSync(int from, int to)
                            "moveTrack dropped: from=%d to=%d (size=%zu)", from, to, count);
         return false;
     }
-    const size_t src = static_cast<size_t>(from);
-    const size_t dst = static_cast<size_t>(to);
+    const size_t src         = static_cast<size_t>(from);
+    const size_t dst         = static_cast<size_t>(to);
     MusicPropertiesPtr moved = m_musicListProperties[src];
     m_musicListProperties.erase(m_musicListProperties.begin() + src);
     m_musicListProperties.insert(m_musicListProperties.begin() + dst, moved);
@@ -1594,9 +1586,8 @@ bool MusicPlayList::installSwitchTask(const MusicPropertiesPtr &musicProperties,
     }
 
     const auto switchEnd = std::chrono::steady_clock::now();
-    const auto switchMs  = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              switchEnd - switchStart)
-                              .count();
+    const auto switchMs
+        = std::chrono::duration_cast<std::chrono::milliseconds>(switchEnd - switchStart).count();
     Metrics::RecordTiming("track_switch_ms", static_cast<uint64_t>(switchMs),
                           MetricTags { traceId, musicProperties->fileProperties.fullPath,
                                        static_cast<int>(musicProperties->index) });
@@ -1629,22 +1620,22 @@ MusicPlayList::SwitchStart MusicPlayList::beginSwitch(const MusicPropertiesPtr &
     joinRetiredTask();
 
     std::shared_ptr<PendingSwitch> state = std::make_shared<PendingSwitch>();
-    state->generation = m_switchGeneration;
-    state->uid        = musicProperties->uid;
-    state->properties = musicProperties;
-    state->origin     = origin;
-    state->begin      = std::chrono::steady_clock::now();
+    state->generation                    = m_switchGeneration;
+    state->uid                           = musicProperties->uid;
+    state->properties                    = musicProperties;
+    state->origin                        = origin;
+    state->begin                         = std::chrono::steady_clock::now();
     // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新（ADR 0020）。
-    state->traceId    = currentTraceId();
-    state->path       = musicProperties->fileProperties.fullPath;
-    state->index      = static_cast<int>(musicProperties->index);
+    state->traceId                       = currentTraceId();
+    state->path                          = musicProperties->fileProperties.fullPath;
+    state->index                         = static_cast<int>(musicProperties->index);
 
     // 有界等待：open 在 IO 执行器线程上执行，控制线程至多等 kSwitchOpenWaitMs。
     // job 只写 lease / status；回投与 commit 都在控制队列上做。捕获一律用弱引用：
     // 目标析构后 job 不得再碰 MusicPlayList 的任何成员（决策 5）。
     std::weak_ptr<PendingSwitch> weakState = state;
     // shared_ptr 临时量立刻转存为弱引用：弱引用只延长控制块引用，不延长寿命。
-    std::weak_ptr<MusicPlayList> weakSelf = shared_from_this();
+    std::weak_ptr<MusicPlayList> weakSelf  = shared_from_this();
     SwitchOpenExecutor::WaitResult wait    = m_openExecutor->runBounded(
         std::chrono::milliseconds(kSwitchOpenWaitMs), [weakState, weakSelf]() {
             std::shared_ptr<PendingSwitch> s = weakState.lock();
@@ -1658,9 +1649,9 @@ MusicPlayList::SwitchStart MusicPlayList::beginSwitch(const MusicPropertiesPtr &
                                     .count();
             // 切歌 open 段单独计时（#290，L2 只记录不设阈值）：等待窗口与收尾拆开看。
             Metrics::RecordTiming("switch_open_ms", static_cast<uint64_t>(openMs),
-                                  MetricTags { s->traceId, s->path, s->index });
-            s->lease  = std::make_shared<SourceLease>(std::move(lease));
-            s->status = s->lease->status();
+                                     MetricTags { s->traceId, s->path, s->index });
+            s->lease                            = std::make_shared<SourceLease>(std::move(lease));
+            s->status                           = s->lease->status();
             // 结果回投控制队列。lock 失败 = MusicPlayList 已在析构：结果丢弃，
             // 租约随 s 的栈引用在函数尾释放（决策 5：不碰已析构对象）。
             std::shared_ptr<MusicPlayList> self = weakSelf.lock();
@@ -1854,11 +1845,10 @@ void MusicPlayList::reportPlaybackOpenFailure(const MusicPropertiesPtr &musicPro
     const char *detail = openFailureDetailForStatus(status);
     // 一次失败即记账：本次播放会话内不再重试，补位序与 skipToNextPlayable 自然跳过。
     markTrackFailed(musicProperties->uid);
-    LogPrintfWithTrace(SdkLogLevel::Error, LOG_TAG, currentTraceId(),
-                       "error=%d detail=%s index=%d path=%s",
-                       static_cast<int>(ErrorCode::FileOpenFailed), detail,
-                       static_cast<int>(musicProperties->index),
-                       musicProperties->fileProperties.fullPath.c_str());
+    LogPrintfWithTrace(
+        SdkLogLevel::Error, LOG_TAG, currentTraceId(), "error=%d detail=%s index=%d path=%s",
+        static_cast<int>(ErrorCode::FileOpenFailed), detail,
+        static_cast<int>(musicProperties->index), musicProperties->fileProperties.fullPath.c_str());
     // 播放期失败必须可见：绕过 reportError 的批量扫描降噪门槛（用户正在等这次切歌）。
     // 走独立回调而不是 onMusicPlayListError：播放器层对入列失败的处置是「停设备 + 置
     // Stopped」，而本失败要求不改播放状态（旧任务仍在播）。
@@ -1887,7 +1877,7 @@ void MusicPlayList::reportError(ErrorCode code, const std::string &detail,
     // 批量扫描的降噪门槛（已有当前曲目时不逐文件报错）不适用于用户显式命令：
     // 那条门槛会让一次 `addTrack` 的失败完全不可见（契约 §4.1「失败三类」）。
     bool shouldNotify = userInitiated || m_selectMusicProperties == nullptr
-                        || musicProperties == m_selectMusicProperties;
+        || musicProperties == m_selectMusicProperties;
     if (m_callback != nullptr && shouldNotify) {
         m_callback->onMusicPlayListError(code, detail, index, path);
     }

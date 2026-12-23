@@ -44,7 +44,7 @@ std::vector<char> readAiffSoundData(const std::string &path)
     size_t offset = 12;
     while (offset + 8 <= file.size()) {
         const unsigned char *head = reinterpret_cast<const unsigned char *>(file.data() + offset);
-        const uint32_t chunkSize = (static_cast<uint32_t>(head[4]) << 24)
+        const uint32_t chunkSize  = (static_cast<uint32_t>(head[4]) << 24)
             | (static_cast<uint32_t>(head[5]) << 16) | (static_cast<uint32_t>(head[6]) << 8)
             | static_cast<uint32_t>(head[7]);
         if (std::memcmp(head, "SSND", 4) == 0 && offset + 16 <= file.size()) {
@@ -142,8 +142,8 @@ void checkWavAiffPacketFactoryCase(const RealMediaFixture &fixture, const std::s
     REQUIRE(spec.sampleRate > 0);
     REQUIRE(spec.numChannel > 0);
     REQUIRE(spec.bytesPerSample > 0);
-    const size_t frameBytes = static_cast<size_t>(spec.numChannel)
-        * static_cast<size_t>(spec.bytesPerSample);
+    const size_t frameBytes
+        = static_cast<size_t>(spec.numChannel) * static_cast<size_t>(spec.bytesPerSample);
     const size_t payloadBytes = static_cast<size_t>(spec.samples) * frameBytes;
     REQUIRE(payloadBytes > 0);
 
@@ -167,7 +167,7 @@ void checkWavAiffPacketFactoryCase(const RealMediaFixture &fixture, const std::s
         REQUIRE(packet != nullptr);
         REQUIRE(packet->size() > 0);
         // 切片首尾相接：本包的起点就是上一包的终点（位置只增不减，O(1) 一个偏移）。
-        const off64_t end = extractor->packetBytePosition();
+        const off64_t end   = extractor->packetBytePosition();
         const off64_t start = end - static_cast<off64_t>(packet->size());
         if (expectedStart >= 0 && start != expectedStart) {
             contiguous = false;
@@ -178,8 +178,8 @@ void checkWavAiffPacketFactoryCase(const RealMediaFixture &fixture, const std::s
             heldAfterFirst = extractor->heldPayloadBytes();
         }
         ++count;
-        totalBytes += packet->size();
-        maxPacketBytes = std::max(maxPacketBytes, packet->size());
+        totalBytes     += packet->size();
+        maxPacketBytes  = std::max(maxPacketBytes, packet->size());
         if (packet->size() % frameBytes != 0) {
             wholeFrames = false;
         }
@@ -213,8 +213,8 @@ void checkWavAiffPacketFactoryCase(const RealMediaFixture &fixture, const std::s
         const std::vector<char> raw = readAiffSoundData(fixture.mediaPath(name));
         REQUIRE(raw.size() >= firstPacket.size());
         bool hostEndian = true;
-        for (size_t k = 0; k + static_cast<size_t>(spec.bytesPerSample) <= firstPacket.size();
-             k += static_cast<size_t>(spec.bytesPerSample)) {
+        for (size_t k  = 0; k + static_cast<size_t>(spec.bytesPerSample) <= firstPacket.size();
+             k        += static_cast<size_t>(spec.bytesPerSample)) {
             for (int b = 0; b < spec.bytesPerSample; ++b) {
                 if (firstPacket[k + static_cast<size_t>(b)]
                     != raw[k + static_cast<size_t>(spec.bytesPerSample - 1 - b)]) {
@@ -226,9 +226,8 @@ void checkWavAiffPacketFactoryCase(const RealMediaFixture &fixture, const std::s
     }
 
     MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
-                 << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
+                              << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
 }
-
 
 // 顺序包序列外壳（SequentialPacketSource）的契约探针（ADR 0003 / #57）：
 // 九个顺序包提取器共用这一份状态机；真实素材上的行为由本套件其余格式用例覆盖。
@@ -458,8 +457,8 @@ TEST_SUITE("PacketFactory")
             REQUIRE(packet->size() > 0);
             const off64_t packetStart = nextOffset;
             ++count;
-            totalBytes += packet->size();
-            maxPacketBytes = std::max(maxPacketBytes, packet->size());
+            totalBytes     += packet->size();
+            maxPacketBytes  = std::max(maxPacketBytes, packet->size());
 
             // 包首尾相接、覆盖整段负载：本包从上一包的结束处开始，位置只增不减。
             if (nextOffset + static_cast<off64_t>(packet->size())
@@ -469,15 +468,15 @@ TEST_SUITE("PacketFactory")
             nextOffset = extractor->packetBytePosition();
 
             if (count == 1) {
-                firstIsStreamHeader = packet->size() >= 4
-                    && std::memcmp(packet->data(), "fLaC", 4) == 0;
+                firstIsStreamHeader
+                    = packet->size() >= 4 && std::memcmp(packet->data(), "fLaC", 4) == 0;
             }
             // 流头之后每包一帧：起点在音频数据区里的包必须以帧同步码开头。
             // （流头本身按 64 KB 切片，大封面不会把峰值抬起来。）
             if (packetStart >= extractor->getAudioDataOffset()) {
                 const unsigned char *head = reinterpret_cast<const unsigned char *>(packet->data());
                 const bool sync           = head[0] == 0xFF && (head[1] & 0xFE) == 0xF8;
-                allFramesStartWithSync = allFramesStartWithSync && sync;
+                allFramesStartWithSync    = allFramesStartWithSync && sync;
             }
             if (count == 1000) {
                 heldAfterMuchLater = extractor->heldPayloadBytes();
@@ -498,8 +497,8 @@ TEST_SUITE("PacketFactory")
         CHECK(heldAtEnd <= maxPacketBytes * 2 + 16 * 1024);
 
         MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
-                     << ", maxPacketBytes " << maxPacketBytes << ", held "
-                     << heldAfterMuchLater);
+                                  << ", maxPacketBytes " << maxPacketBytes << ", held "
+                                  << heldAfterMuchLater);
     }
 
     // mp3 的增量包面（票面 #62 / 规格第 9 节 E9）。
@@ -528,21 +527,21 @@ TEST_SUITE("PacketFactory")
 
         PacketCursor cursor(extractor.get());
         AudioBuffer::AudioBufferPtr packet;
-        size_t count              = 0;
-        size_t totalBytes         = 0;
-        size_t maxPacketBytes     = 0;
-        size_t heldAfterMuchLater = 0;
-        size_t heldAtEnd          = 0;
-        bool contiguous           = true;
+        size_t count                = 0;
+        size_t totalBytes           = 0;
+        size_t maxPacketBytes       = 0;
+        size_t heldAfterMuchLater   = 0;
+        size_t heldAtEnd            = 0;
+        bool contiguous             = true;
         bool allFramesStartWithSync = true;
-        off64_t nextOffset        = extractor->getAudioDataOffset();
+        off64_t nextOffset          = extractor->getAudioDataOffset();
 
         while (cursor.nextPacket(packet)) {
             REQUIRE(packet != nullptr);
             REQUIRE(packet->size() > 0);
             ++count;
-            totalBytes += packet->size();
-            maxPacketBytes = std::max(maxPacketBytes, packet->size());
+            totalBytes     += packet->size();
+            maxPacketBytes  = std::max(maxPacketBytes, packet->size());
 
             if (nextOffset + static_cast<off64_t>(packet->size())
                 != extractor->packetBytePosition()) {
@@ -574,7 +573,8 @@ TEST_SUITE("PacketFactory")
               >= extractor->getDataSize() - extractor->getAudioDataOffset() - 128);
 
         MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
-                     << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
+                                  << ", maxPacketBytes " << maxPacketBytes << ", held "
+                                  << heldAtEnd);
     }
 
     // mkv 的增量包面（票面 #63 / 规格第 9 节 E10）。
@@ -621,8 +621,8 @@ TEST_SUITE("PacketFactory")
             REQUIRE(packet != nullptr);
             REQUIRE(packet->size() > 0);
             ++count;
-            totalBytes += packet->size();
-            maxPacketBytes = std::max(maxPacketBytes, packet->size());
+            totalBytes     += packet->size();
+            maxPacketBytes  = std::max(maxPacketBytes, packet->size());
 
             // 边界在播放期按 offset 推进：位置只增不减，且不回读已交出的块。
             const off64_t position = extractor->packetBytePosition();
@@ -660,7 +660,8 @@ TEST_SUITE("PacketFactory")
         CHECK(secondBytes == totalBytes);
 
         MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
-                     << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
+                                  << ", maxPacketBytes " << maxPacketBytes << ", held "
+                                  << heldAtEnd);
     }
 
     // aac 的增量包面（票面 #62）：每个 ADTS 帧是一个包，帧长写在头里。
@@ -685,21 +686,21 @@ TEST_SUITE("PacketFactory")
 
         PacketCursor cursor(extractor.get());
         AudioBuffer::AudioBufferPtr packet;
-        size_t count              = 0;
-        size_t totalBytes         = 0;
-        size_t maxPacketBytes     = 0;
-        size_t heldAfterMuchLater = 0;
-        size_t heldAtEnd          = 0;
-        bool contiguous           = true;
+        size_t count                = 0;
+        size_t totalBytes           = 0;
+        size_t maxPacketBytes       = 0;
+        size_t heldAfterMuchLater   = 0;
+        size_t heldAtEnd            = 0;
+        bool contiguous             = true;
         bool allFramesStartWithSync = true;
-        off64_t nextOffset        = extractor->getAudioDataOffset();
+        off64_t nextOffset          = extractor->getAudioDataOffset();
 
         while (cursor.nextPacket(packet)) {
             REQUIRE(packet != nullptr);
             REQUIRE(packet->size() > 0);
             ++count;
-            totalBytes += packet->size();
-            maxPacketBytes = std::max(maxPacketBytes, packet->size());
+            totalBytes     += packet->size();
+            maxPacketBytes  = std::max(maxPacketBytes, packet->size());
 
             if (nextOffset + static_cast<off64_t>(packet->size())
                 != extractor->packetBytePosition()) {
@@ -727,7 +728,8 @@ TEST_SUITE("PacketFactory")
         CHECK(static_cast<off64_t>(totalBytes) == extractor->getDataSize());
 
         MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
-                     << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
+                                  << ", maxPacketBytes " << maxPacketBytes << ", held "
+                                  << heldAtEnd);
     }
 
     // ogg 的 init 扫描（票面 #62）：只留标称时长与 codec/spec 摘要，不留页表。
@@ -768,7 +770,7 @@ TEST_SUITE("PacketFactory")
     //
     // 原始 PCM 没有帧头可认，包边界只能是「定长切片」，长度对齐到帧（声道 × 字节宽）：
     // 每包都是整数帧，逐包拼接与旧整块视图逐位一致。init 期只留 O(1) 摘要
-    //（spec / 标称时长 / 数据起点与长度 / 截断标志），不读负载、不建索引；
+    // （spec / 标称时长 / 数据起点与长度 / 截断标志），不读负载、不建索引；
     // 总数事先未知（读到为止），与 FLAC 一样用 kUnknownPacketCount 表示。
     TEST_CASE("wav and aiff packet factory yields pcm slices without holding the payload")
     {
@@ -790,7 +792,7 @@ TEST_SUITE("PacketFactory")
     // packetBytePosition 不触发懒建。九个格式提取器共用这一份实现。
     TEST_CASE("sequential packet source builds its reader lazily and guards the cursor")
     {
-        int factoryCalls = 0;
+        int factoryCalls      = 0;
         bool preconditionsMet = false;
         SequentialPacketSource<FakePacketReader> source(
             [&]() -> std::unique_ptr<FakePacketReader> {
@@ -815,7 +817,7 @@ TEST_SUITE("PacketFactory")
         CHECK(factoryCalls == 1);
         CHECK(source.reader() == nullptr);
 
-        preconditionsMet = true;
+        preconditionsMet                   = true;
         AudioBuffer::AudioBufferPtr packet = source.packetAt(0);
         REQUIRE(packet != nullptr);
         CHECK(factoryCalls == 2);
@@ -888,7 +890,8 @@ TEST_SUITE("PacketFactory")
         CHECK(source.packetBytePosition() == 110);
     }
 
-    TEST_CASE("sequential packet source rewinds when seek is unsupported and post-processes packets")
+    TEST_CASE(
+        "sequential packet source rewinds when seek is unsupported and post-processes packets")
     {
         int postProcessed = 0;
         SequentialPacketSource<FakePacketReader> source(

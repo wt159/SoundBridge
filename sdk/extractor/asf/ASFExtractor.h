@@ -1,8 +1,8 @@
 #pragma once
 
 #include "ASFPacketReader.h"
-#include "AvformatInitProbe.h"
 #include "AudioDecode.h"
+#include "AvformatInitProbe.h"
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
 #include "NonCopyable.hpp"
@@ -233,7 +233,10 @@ public:
     // 包工厂的单包面（#64 / ADR 0003）：总数事先未知，边界按 offset 现场重算，
     // 任何「先把整份文件数一遍再建表」的做法都会把常驻内存按包数放大。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
     virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
     virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
@@ -260,15 +263,13 @@ private:
     sdk_utils::status_t parsePayloadData(off64_t offset, ASF::DataPacket &dataPacket,
                                          off64_t packetStart, uint32_t packetLen,
                                          std::vector<uint8_t> &audioData);
-    sdk_utils::status_t readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt,
-                                             bool &stopLoop);
+    sdk_utils::status_t readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt, bool &stopLoop);
     sdk_utils::status_t appendMultiplePayloads(off64_t &offset, off64_t packetEnd,
                                                ASF::DataPacket &dataPacket,
                                                std::vector<uint8_t> &audioData);
     sdk_utils::status_t appendSinglePayload(off64_t &offset, off64_t packetEnd,
                                             ASF::DataPacket &dataPacket,
-                                            std::vector<uint8_t> &audioData,
-                                            bool &skipExitLog);
+                                            std::vector<uint8_t> &audioData, bool &skipExitLog);
 
 private:
     DataSourceBase *m_dataSource;
@@ -283,6 +284,7 @@ private:
     AvformatInitState m_initState;
     // 顺序包序列外壳：Reader 懒建（数据源有效且探测到文件大小）、游标守卫、段起点与
     // seek 下限都在这里；demux 面在播放期才创建（规格 4.3 所有权清单）。
-    // 手写回退路径不设置 seek（m_initState.fileSize 保持 0 → 播放期 reader 不被懒建），与迁移前等价。
+    // 手写回退路径不设置 seek（m_initState.fileSize 保持 0 → 播放期 reader
+    // 不被懒建），与迁移前等价。
     SequentialPacketSource<ASFPacketReader> m_sequence;
 };

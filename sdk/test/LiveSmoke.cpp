@@ -49,7 +49,7 @@ struct LogInit {
         constexpr int k20InCounts  = 20;
         std::string logDir         = "./log";
         // 文件名带进程号：与 UnitTests 并发跑时共用 ./log 不撞车（TestProcess.hpp）。
-        std::string logFileName = "livesmoke_" + std::to_string(sb_test::processId());
+        std::string logFileName    = "livesmoke_" + std::to_string(sb_test::processId());
         sb_test::ensureDirectory(logDir);
         LogWrapper::getInstanceInitialize(logDir, logFileName, k10MBInBytes, k20InCounts);
     }
@@ -71,10 +71,7 @@ struct DispatchCallback : public MusicPlayListCallback {
     std::vector<MusicPropertiesPtr> currentBufs;
     std::vector<ErrorCode> errors;
 
-    void putMusicPlayListCurBuf(MusicPropertiesPtr p) override
-    {
-        currentBufs.push_back(p);
-    }
+    void putMusicPlayListCurBuf(MusicPropertiesPtr p) override { currentBufs.push_back(p); }
     void updateMusicList(std::vector<MusicPropertiesPtr> &) override { }
     void onMusicPlayListError(ErrorCode code, const std::string &, int,
                               const std::string &) override
@@ -102,8 +99,7 @@ std::shared_ptr<MusicPlayList> loadPlayList(DispatchCallback &callback,
         playlist->addMusicWithNotify(*it, [&done]() { done.set_value(); });
         const std::future_status status = future.wait_for(std::chrono::seconds(15));
         if (status != std::future_status::ready) {
-            std::fprintf(stderr, "[smoke]   FATAL: addMusicWithNotify timeout: %s\n",
-                         it->c_str());
+            std::fprintf(stderr, "[smoke]   FATAL: addMusicWithNotify timeout: %s\n", it->c_str());
             std::exit(2);
         }
     }
@@ -115,7 +111,7 @@ std::shared_ptr<MusicPlayList> loadPlayList(DispatchCallback &callback,
 #pragma push_macro("ERROR")
 #undef ERROR
 namespace {
-const StreamDecoderState kDecoderErrorState = StreamDecoderState::ERROR;
+    const StreamDecoderState kDecoderErrorState = StreamDecoderState::ERROR;
 }
 #pragma pop_macro("ERROR")
 
@@ -125,24 +121,29 @@ struct SmokeWatch {
     AudioRingBuffer &ring;
     AudioStreamDecoder &decoder;
 
-    bool sawError = false;
+    bool sawError        = false;
     bool sawEosOrSeeking = false;
-    bool posRegressed = false;
-    uint64_t maxPosMs = 0;
-    std::vector<std::string> stateLog;   // 观察到的状态迁移序列（去重连续重复项）
-    int errorCodeAtError = -1;           // 首次进入 ERROR 时的错误码值
+    bool posRegressed    = false;
+    uint64_t maxPosMs    = 0;
+    std::vector<std::string> stateLog; // 观察到的状态迁移序列（去重连续重复项）
+    int errorCodeAtError = -1; // 首次进入 ERROR 时的错误码值
 
-    SmokeWatch(AudioRingBuffer &r, AudioStreamDecoder &d) : ring(r), decoder(d) { }
+    SmokeWatch(AudioRingBuffer &r, AudioStreamDecoder &d)
+        : ring(r)
+        , decoder(d)
+    {
+    }
 
     void sample()
     {
         while (ring.availableRead() > 0) {
             char buf[4096];
             const size_t once = std::min<size_t>(sizeof(buf), ring.availableRead());
-            if (ring.read(buf, once) == 0) break;
+            if (ring.read(buf, once) == 0)
+                break;
         }
         const StreamDecoderState st = decoder.state();
-        const char *name = "ERROR";
+        const char *name            = "ERROR";
         if (st == kDecoderErrorState) {
             sawError = true;
             if (errorCodeAtError < 0) {
@@ -151,18 +152,21 @@ struct SmokeWatch {
         } else if (st == StreamDecoderState::DECODING) {
             name = "DECODING";
         } else if (st == StreamDecoderState::SEEKING) {
-            name = "SEEKING";
+            name            = "SEEKING";
             sawEosOrSeeking = true;
         } else if (st == StreamDecoderState::EOS) {
-            name = "EOS";
+            name            = "EOS";
             sawEosOrSeeking = true;
         } else {
             name = "IDLE";
         }
-        if (stateLog.empty() || stateLog.back() != name) stateLog.push_back(name);
+        if (stateLog.empty() || stateLog.back() != name)
+            stateLog.push_back(name);
         const uint64_t p = decoder.positionMs();
-        if (p < maxPosMs) posRegressed = true;
-        if (p > maxPosMs) maxPosMs = p;
+        if (p < maxPosMs)
+            posRegressed = true;
+        if (p > maxPosMs)
+            maxPosMs = p;
     }
 };
 
@@ -200,8 +204,8 @@ void printCounts(const char *scenario, const AudioStreamDecoder &decoder,
 {
     std::fprintf(stderr,
                  "[smoke]   counts(%s): reconnectAttempts=%d liveFetches=%lld failCount=%lld\n",
-                 scenario, decoder.liveReconnectAttempts(),
-                 server.requestCountFor(livePath), server.failCount());
+                 scenario, decoder.liveReconnectAttempts(), server.requestCountFor(livePath),
+                 server.failCount());
 }
 
 } // namespace
@@ -233,7 +237,8 @@ int main()
         AudioSpec devSpec = cb.currentBufs.front()->signalProperties.spec;
         AudioStreamDecoder decoder(&ring, devSpec);
         check(decoder.start(cb.currentBufs.front()->processProperties.extractor.get())
-                  == sdk_utils::OK, "decoder started");
+                  == sdk_utils::OK,
+              "decoder started");
 
         SmokeWatch watch = steadyPlay(ring, decoder, 8);
         check(watch.sawError == false, "no ERROR during 8s steady play");
@@ -250,9 +255,8 @@ int main()
         // ── 场景 3 前置：就用这条稳态流做 stop() 有限时间返回（D20 终止路径）。
         std::fprintf(stderr, "[smoke] scenario 3: stop() returns within bounded time\n");
         const uint64_t posAtStop = watch.maxPosMs;
-        std::future<void> stopDone = std::async(std::launch::async, [&decoder]() {
-            decoder.stop();
-        });
+        std::future<void> stopDone
+            = std::async(std::launch::async, [&decoder]() { decoder.stop(); });
         const std::future_status stopStatus = stopDone.wait_for(std::chrono::seconds(5));
         check(stopStatus == std::future_status::ready, "stop() returned within 5s guard");
         check(decoder.state() == StreamDecoderState::IDLE, "state IDLE after stop()");
@@ -278,7 +282,8 @@ int main()
         AudioSpec devSpec = cb.currentBufs.front()->signalProperties.spec;
         AudioStreamDecoder decoder(&ring, devSpec);
         check(decoder.start(cb.currentBufs.front()->processProperties.extractor.get())
-                  == sdk_utils::OK, "decoder started");
+                  == sdk_utils::OK,
+              "decoder started");
 
         SmokeWatch watch = steadyPlay(ring, decoder, 8);
         check(watch.sawError == false, "no ERROR during 8s steady play");

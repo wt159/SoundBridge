@@ -15,7 +15,7 @@ enum {
     kChunkID_COMM = 0x434F4D4D, /* 'COMM' */
     kChunkID_SSND = 0x53534E44, /* 'SSND' */
     kChunkID_FVER = 0x46564552, /* 'FVER' */
-    kChunkID_ID3 = 0x49443320, /* 'ID3 ' */
+    kChunkID_ID3  = 0x49443320, /* 'ID3 ' */
 };
 
 struct Chunk {
@@ -49,7 +49,10 @@ public:
     // 负载在播放期按 offset 现场切片读出。总数事先未知，用 kUnknownPacketCount 表示「读到为止」；
     // 一包 = 一段对齐到帧的定长 PCM 切片，交出之前换成主机字节序（AIFF 的 PCM 是大端）。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
     virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：init 只留 O(1) 标量摘要，不持 payload；

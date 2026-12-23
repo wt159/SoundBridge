@@ -9,31 +9,30 @@ namespace sdk {
 
 namespace detail {
 
-// 整数样本的增益渐变：按 gain 缩放、四舍五入、钳到类型端点。
-//
-// `offset` 是编码零点（U8 为 128，其余为 0）——缩放必须围绕零点做，
-// 否则「静音」会变成半个直流偏置而不是无声。
-template <typename Sample>
-inline void applyGainRampInteger(char *data, size_t bytes, float fromGain, float toGain,
-                                 double offset, double low, double high)
-{
-    Sample *samples    = reinterpret_cast<Sample *>(data);
-    const size_t count = bytes / sizeof(Sample);
-    float gain         = fromGain;
-    const float step
-        = (count > 1) ? (toGain - fromGain) / static_cast<float>(count - 1) : 0.0f;
-    for (size_t i = 0; i < count; ++i) {
-        double value
-            = offset + (static_cast<double>(samples[i]) - offset) * static_cast<double>(gain);
-        if (value > high) {
-            value = high;
-        } else if (value < low) {
-            value = low;
+    // 整数样本的增益渐变：按 gain 缩放、四舍五入、钳到类型端点。
+    //
+    // `offset` 是编码零点（U8 为 128，其余为 0）——缩放必须围绕零点做，
+    // 否则「静音」会变成半个直流偏置而不是无声。
+    template <typename Sample>
+    inline void applyGainRampInteger(char *data, size_t bytes, float fromGain, float toGain,
+                                     double offset, double low, double high)
+    {
+        Sample *samples    = reinterpret_cast<Sample *>(data);
+        const size_t count = bytes / sizeof(Sample);
+        float gain         = fromGain;
+        const float step = (count > 1) ? (toGain - fromGain) / static_cast<float>(count - 1) : 0.0f;
+        for (size_t i = 0; i < count; ++i) {
+            double value
+                = offset + (static_cast<double>(samples[i]) - offset) * static_cast<double>(gain);
+            if (value > high) {
+                value = high;
+            } else if (value < low) {
+                value = low;
+            }
+            samples[i]  = static_cast<Sample>(std::floor(value + 0.5));
+            gain       += step;
         }
-        samples[i] = static_cast<Sample>(std::floor(value + 0.5));
-        gain += step;
     }
-}
 
 } // namespace detail
 
@@ -62,8 +61,8 @@ inline bool applyGainRamp(char *data, size_t bytes, AudioFormat format, float fr
                                               32767.0);
         return true;
     case AudioFormatS32:
-        detail::applyGainRampInteger<int32_t>(data, bytes, fromGain, toGain, 0.0,
-                                              -2147483648.0, 2147483647.0);
+        detail::applyGainRampInteger<int32_t>(data, bytes, fromGain, toGain, 0.0, -2147483648.0,
+                                              2147483647.0);
         return true;
     case AudioFormatS8:
         detail::applyGainRampInteger<int8_t>(data, bytes, fromGain, toGain, 0.0, -128.0, 127.0);
@@ -76,8 +75,7 @@ inline bool applyGainRamp(char *data, size_t bytes, AudioFormat format, float fr
         float *samples     = reinterpret_cast<float *>(data);
         const size_t count = bytes / sizeof(float);
         float gain         = fromGain;
-        const float step
-            = (count > 1) ? (toGain - fromGain) / static_cast<float>(count - 1) : 0.0f;
+        const float step = (count > 1) ? (toGain - fromGain) / static_cast<float>(count - 1) : 0.0f;
         for (size_t i = 0; i < count; ++i) {
             float value = samples[i] * gain;
             if (value > 1.0f) {
@@ -85,8 +83,8 @@ inline bool applyGainRamp(char *data, size_t bytes, AudioFormat format, float fr
             } else if (value < -1.0f) {
                 value = -1.0f;
             }
-            samples[i] = value;
-            gain += step;
+            samples[i]  = value;
+            gain       += step;
         }
         return true;
     }

@@ -12,7 +12,8 @@ ScanExecutor::ScanExecutor()
             Job job;
             {
                 std::unique_lock<std::mutex> lock(shared->mutex);
-                shared->wake.wait(lock, [&shared]() { return shared->stopping || shared->hasPending; });
+                shared->wake.wait(lock,
+                                  [&shared]() { return shared->stopping || shared->hasPending; });
                 // 停止优先于待执行作业：调用方在 shutdown 前已把请求置为 cancelled，
                 // 未开始的作业再跑一遍只会白读盘。
                 if (shared->stopping) {
@@ -20,8 +21,8 @@ ScanExecutor::ScanExecutor()
                     shared->idle.notify_all();
                     return;
                 }
-                job = std::move(shared->pending);
-                shared->pending = Job();
+                job                = std::move(shared->pending);
+                shared->pending    = Job();
                 shared->hasPending = false;
             }
             if (job) {

@@ -165,7 +165,7 @@ public:
     }
 
 protected:
-    std::atomic<const std::atomic<bool> *> m_abortFlag{nullptr};
+    std::atomic<const std::atomic<bool> *> m_abortFlag { nullptr };
 
     virtual ~DataSourceBase() { }
 
@@ -265,6 +265,6 @@ private:
     SourceLease &operator=(const SourceLease &);
 
     std::shared_ptr<DataSource> m_source;
-    sdk_utils::status_t m_status     = sdk_utils::OK;
-    bool m_acquired                  = false;
+    sdk_utils::status_t m_status = sdk_utils::OK;
+    bool m_acquired              = false;
 };

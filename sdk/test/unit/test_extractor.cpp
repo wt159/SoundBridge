@@ -302,8 +302,8 @@ TEST_SUITE("FileSource")
     // → Linux 上截断短读返回负错误码（而非 4），REQUIRE(tail == 4) 红。
     TEST_CASE("Truncated file returns short read for tail and then zero")
     {
-        const std::string name = "file_source_truncated_tail_"
-            + std::to_string(sb_test::processId()) + ".bin";
+        const std::string name
+            = "file_source_truncated_tail_" + std::to_string(sb_test::processId()) + ".bin";
         const std::string path = createUnitFilePath(name);
         {
             std::ofstream output(path.c_str(), std::ios::binary | std::ios::trunc);
@@ -324,7 +324,7 @@ TEST_SUITE("FileSource")
             trunc.write("ABCD", 4);
         }
 
-        char buffer[8] = { 0 };
+        char buffer[8]     = { 0 };
         const ssize_t tail = source->readAt(0, buffer, sizeof(buffer));
         REQUIRE(tail == 4);
         CHECK(std::string(buffer, static_cast<size_t>(tail)) == "ABCD");
@@ -899,16 +899,11 @@ TEST_SUITE("ExtractorRealMedia")
             const char *extension;
         };
         const SpecCase cases[] = {
-            { "music.wav", ".wav" },
-            { "ring.wav", ".wav" },
-            { "48000_fltp_1.aac", ".aac" },
-            { "WavinFlag.aac", ".aac" },
-            { "music-ape.ape", ".ape" },
-            { "music-mkv.mkv", ".mkv" },
-            { "小镇姑娘-陶喆.flac", ".flac" },
-            { "摇滚乐_Freesound.m4a", ".m4a" },
-            { "萨克斯机.asf", ".asf" },
-            { "十七岁-陶喆.96.wma", ".wma" },
+            { "music.wav", ".wav" },           { "ring.wav", ".wav" },
+            { "48000_fltp_1.aac", ".aac" },    { "WavinFlag.aac", ".aac" },
+            { "music-ape.ape", ".ape" },       { "music-mkv.mkv", ".mkv" },
+            { "小镇姑娘-陶喆.flac", ".flac" }, { "摇滚乐_Freesound.m4a", ".m4a" },
+            { "萨克斯机.asf", ".asf" },        { "十七岁-陶喆.96.wma", ".wma" },
         };
 
         RealMediaFixture fixture;
@@ -977,10 +972,9 @@ TEST_SUITE("ExtractorRealMedia")
     // 别的用例会往里塞测试替身（`.dup_unit_test_ext` 之类），所以只断言「覆盖」不比对全等。
     TEST_CASE("supported extensions match the registry")
     {
-        const std::vector<std::string> expected = { ".aac", ".aif", ".aiff", ".amr", ".ape",
-                                                    ".asf", ".au",  ".flac", ".m4a", ".mka",
-                                                    ".mkv", ".mp3", ".nsp",  ".ogg", ".opus",
-                                                    ".w64", ".wav", ".wma" };
+        const std::vector<std::string> expected
+            = { ".aac", ".aif", ".aiff", ".amr", ".ape", ".asf",  ".au",  ".flac", ".m4a",
+                ".mka", ".mkv", ".mp3",  ".nsp", ".ogg", ".opus", ".w64", ".wav",  ".wma" };
 
         std::vector<std::string> documented;
         documented.reserve(defaultExtractorMap.size());
@@ -1087,7 +1081,7 @@ TEST_SUITE("ExtractorRealMedia")
 
         std::vector<char> sink(64 * 1024);
         unsigned long long decodedBytes = 0;
-        const auto drainRing = [&ring, &sink, &decodedBytes]() {
+        const auto drainRing            = [&ring, &sink, &decodedBytes]() {
             while (ring.availableRead() > 0) {
                 const size_t once = std::min(sink.size(), ring.availableRead());
                 const size_t got  = ring.read(sink.data(), once);
@@ -1113,14 +1107,13 @@ TEST_SUITE("ExtractorRealMedia")
         decoder.stop();
         REQUIRE(reachedEos);
 
-        const unsigned long long decodedMs
-            = decodedBytes / frameBytes * 1000ULL
-              / static_cast<unsigned long long>(spec.sampleRate);
+        const unsigned long long decodedMs = decodedBytes / frameBytes * 1000ULL
+            / static_cast<unsigned long long>(spec.sampleRate);
 
         // 双向判据（#16）：这个格式的解码输出就是 s16，直接用提取器 spec 换算才成立；
         // 全格式矩阵统一改取「解码后 spec」，见 test_media_coverage.cpp。
         const uint64_t tolerance = RealMediaFixture::coverageToleranceMs(spec.durationMs);
-        const uint64_t lower = spec.durationMs > tolerance ? spec.durationMs - tolerance : 0;
+        const uint64_t lower     = spec.durationMs > tolerance ? spec.durationMs - tolerance : 0;
         CHECK(decodedMs >= lower);
         CHECK(decodedMs <= spec.durationMs + tolerance);
     }

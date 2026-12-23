@@ -1,7 +1,7 @@
 ﻿#include "FLACExtractor.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include <cstring>
 
 #define LOG_TAG "FLACExtractor"
@@ -46,32 +46,27 @@ static status_t readFlacStreamInfo(DataSourceBase *source, off64_t offset, Audio
 {
     const size_t kStreamInfoSize = 34;
     std::vector<uint8_t> data(kStreamInfoSize);
-    if (source->readAt(offset, data.data(), data.size())
-        < static_cast<ssize_t>(data.size())) {
+    if (source->readAt(offset, data.data(), data.size()) < static_cast<ssize_t>(data.size())) {
         return NO_INIT;
     }
     MetaDataBlock_StreamInfo streamInfo;
     streamInfo.minBlockSize = ((data[0] & 0xff) << 8) | (data[1] & 0xff);
     streamInfo.maxBlockSize = ((data[2] & 0xff) << 8) | (data[3] & 0xff);
-    streamInfo.minFrameSize
-        = ((data[4] & 0xff) << 16) | ((data[5] & 0xff) << 8) | (data[6] & 0xff);
-    streamInfo.maxFrameSize
-        = ((data[7] & 0xff) << 16) | ((data[8] & 0xff) << 8) | (data[9] & 0xff);
-    streamInfo.sampleRate = ((data[10] & 0xff) << 12)
-        | ((data[11] & 0xff) << 4) | ((data[12] & 0xff) >> 4);
-    streamInfo.channels = ((data[12] & 0x0e) >> 1) + 1;
-    streamInfo.bitsPerSample
-        = (((data[12] & 0x01) << 4) | ((data[13] & 0xff) >> 4)) + 1;
-    streamInfo.totalSamples = ((uint64_t)(data[13] & 0x0f) << 32)
-        | ((data[14] & 0xff) << 24) | ((data[15] & 0xff) << 16)
-        | ((data[16] & 0xff) << 8) | (data[17] & 0xff);
+    streamInfo.minFrameSize = ((data[4] & 0xff) << 16) | ((data[5] & 0xff) << 8) | (data[6] & 0xff);
+    streamInfo.maxFrameSize = ((data[7] & 0xff) << 16) | ((data[8] & 0xff) << 8) | (data[9] & 0xff);
+    streamInfo.sampleRate
+        = ((data[10] & 0xff) << 12) | ((data[11] & 0xff) << 4) | ((data[12] & 0xff) >> 4);
+    streamInfo.channels      = ((data[12] & 0x0e) >> 1) + 1;
+    streamInfo.bitsPerSample = (((data[12] & 0x01) << 4) | ((data[13] & 0xff) >> 4)) + 1;
+    streamInfo.totalSamples  = ((uint64_t)(data[13] & 0x0f) << 32) | ((data[14] & 0xff) << 24)
+        | ((data[15] & 0xff) << 16) | ((data[16] & 0xff) << 8) | (data[17] & 0xff);
     memcpy(streamInfo.md5, &data[18], 16);
     LOGD("minBlockSize: %d, maxBlockSize: %d, minFrameSize: %d, maxFrameSize: %d, "
          "sampleRate: %d, channels: %d, bitsPerSample: %d, totalSamples: %d",
          streamInfo.minBlockSize, streamInfo.maxBlockSize, streamInfo.minFrameSize,
          streamInfo.maxFrameSize, streamInfo.sampleRate, streamInfo.channels,
          streamInfo.bitsPerSample, streamInfo.totalSamples);
-    maxFrameBytes      = streamInfo.maxFrameSize;
+    maxFrameBytes       = streamInfo.maxFrameSize;
     spec.sampleRate     = streamInfo.sampleRate;
     spec.numChannel     = streamInfo.channels;
     spec.bitsPerSample  = streamInfo.bitsPerSample;
@@ -80,7 +75,7 @@ static status_t readFlacStreamInfo(DataSourceBase *source, off64_t offset, Audio
     spec.samples        = streamInfo.totalSamples;
     // sampleRate > 0 是硬不变量（规格 5.4 H2）：只有它成立才做除法，
     // 否则 durationMs 保持 0 并且这份头判为坏，不许把 sr=0 带出去。
-    spec.durationMs = 0;
+    spec.durationMs     = 0;
     if (spec.sampleRate > 0) {
         spec.durationMs = ((uint64_t)spec.samples * 1000) / spec.sampleRate;
     } else {

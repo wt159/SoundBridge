@@ -37,7 +37,7 @@ struct Entry {
     QString text;
 };
 
-}  // namespace
+} // namespace
 
 int Lyrics::lineIndexAt(qulonglong positionMs) const
 {
@@ -81,9 +81,9 @@ Lyrics parseLrc(const QString &content)
            （[ti:] / [ar:] / 未知键）就整行丢弃——构造成本低的猜测只会把元数据
            混进歌词。 */
         QStringList tags;
-        int pos         = 0;
-        bool sawGroup   = false;
-        bool allParsed  = true;
+        int pos        = 0;
+        bool sawGroup  = false;
+        bool allParsed = true;
         while (pos < line.size() && line.at(pos) == QLatin1Char('[')) {
             const int close = line.indexOf(QLatin1Char(']'), pos + 1);
             if (close < 0) {
@@ -93,7 +93,7 @@ Lyrics parseLrc(const QString &content)
             const QString group = line.mid(pos + 1, close - pos - 1).trimmed();
             sawGroup            = true;
             if (group.startsWith(QStringLiteral("offset:"), Qt::CaseInsensitive)) {
-                bool ok      = false;
+                bool ok            = false;
                 const qint64 value = group.mid(7).trimmed().toLongLong(&ok);
                 if (ok) {
                     offsetMs = value;
@@ -134,7 +134,7 @@ Lyrics parseLrc(const QString &content)
         out.reserve(entries.size());
         for (const Entry &entry : entries) {
             if (entry.tags.isEmpty()) {
-                out.push_back(LyricLine{-1, entry.text});
+                out.push_back(LyricLine { -1, entry.text });
             }
         }
         lyrics.lines = out;
@@ -149,14 +149,13 @@ Lyrics parseLrc(const QString &content)
             if (timeMs < 0) {
                 timeMs = 0;
             }
-            out.push_back(LyricLine{timeMs, entry.text});
+            out.push_back(LyricLine { timeMs, entry.text });
         }
     }
     /* 稳定排序：同一时间点的多行保持文件内顺序。 */
-    std::stable_sort(out.begin(), out.end(),
-                     [](const LyricLine &left, const LyricLine &right) {
-                         return left.timeMs < right.timeMs;
-                     });
+    std::stable_sort(out.begin(), out.end(), [](const LyricLine &left, const LyricLine &right) {
+        return left.timeMs < right.timeMs;
+    });
     lyrics.lines = out;
     lyrics.timed = true;
     return lyrics;

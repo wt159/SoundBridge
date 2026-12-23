@@ -1,8 +1,8 @@
 #pragma once
 
 #include "APEPacketReader.h"
-#include "AvformatInitProbe.h"
 #include "AudioDecode.h"
+#include "AvformatInitProbe.h"
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
 #include "NonCopyable.hpp"
@@ -13,7 +13,8 @@
 //
 // init 期只做一次只读扫描：逐包累加标称时长（包时间轴优先，容器声明只兜底），
 // 扫描结束就把 demux 关掉，只留 O(1) 定长摘要：spec、标称时长、codec id、extradata、
-// 文件大小（存在 AvformatInitState 里）。APE 头与帧索引只在扫描时被读一遍，不缓存整首索引、不建 seek 表。
+// 文件大小（存在 AvformatInitState 里）。APE 头与帧索引只在扫描时被读一遍，不缓存整首索引、不建
+// seek 表。
 //
 // 播放期的包边界由 APEPacketReader 现场重算：APE 没有 ffmpeg parser，边界只能由提取器
 // 逐包给出，解码侧按包解码才能覆盖标称时长（整块送进去只解出第一帧）。
@@ -32,7 +33,10 @@ public:
 
     // 包工厂的单包面（#64 / ADR 0003）：总数事先未知，边界按 offset 现场重算。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
     virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
     virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 

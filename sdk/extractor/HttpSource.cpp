@@ -1,8 +1,8 @@
 #include "HttpSource.h"
-#include "LogWrapper.h"
 #include "AbortInterrupt.hpp"
-#include <cerrno>
+#include "LogWrapper.h"
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -75,13 +75,19 @@ void wsaRelease()
 }
 
 #ifdef _WIN32
-using Socket = SOCKET;
+using Socket                = SOCKET;
 const Socket kInvalidSocket = INVALID_SOCKET;
-inline void closeSocket(Socket s) { closesocket(s); }
+inline void closeSocket(Socket s)
+{
+    closesocket(s);
+}
 #else
-using Socket = int;
+using Socket                = int;
 const Socket kInvalidSocket = -1;
-inline void closeSocket(Socket s) { ::close(s); }
+inline void closeSocket(Socket s)
+{
+    ::close(s);
+}
 #endif
 
 // socket 层读/写超时：只防测试挂死，不是 P1 播放任务级取消/超时。
@@ -93,7 +99,7 @@ void setSocketTimeout(Socket s)
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&ms, sizeof(ms));
 #else
     struct timeval tv;
-    tv.tv_sec = 3;
+    tv.tv_sec  = 3;
     tv.tv_usec = 0;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
@@ -105,7 +111,8 @@ bool sendAll(Socket s, const char *data, size_t len)
     size_t sent = 0;
     while (sent < len) {
         const int n = ::send(s, data + sent, (int)(len - sent), 0);
-        if (n <= 0) return false;
+        if (n <= 0)
+            return false;
         sent += (size_t)n;
     }
     return true;
@@ -116,11 +123,13 @@ bool sendAll(Socket s, const char *data, size_t len)
 // sendAll / ::recv 因非阻塞立即 EAGAIN 而破坏既有 HttpSource 用例。
 class BlockingModeRestore {
 public:
-    explicit BlockingModeRestore(Socket s) : m_sock(s), m_active(false)
+    explicit BlockingModeRestore(Socket s)
+        : m_sock(s)
+        , m_active(false)
     {
 #ifdef _WIN32
         u_long mode = 1;
-        m_active = (ioctlsocket(m_sock, FIONBIO, &mode) == 0);
+        m_active    = (ioctlsocket(m_sock, FIONBIO, &mode) == 0);
 #else
         m_flags = fcntl(m_sock, F_GETFL, 0);
         if (m_flags >= 0) {
@@ -133,7 +142,8 @@ public:
 
     ~BlockingModeRestore()
     {
-        if (!m_active) return;
+        if (!m_active)
+            return;
 #ifdef _WIN32
         u_long mode = 0;
         ioctlsocket(m_sock, FIONBIO, &mode);
@@ -154,10 +164,10 @@ private:
 void logReadFailure(const DataSourceBase *owner)
 {
 #ifdef _WIN32
-    const int code = WSAGetLastError();
+    const int code      = WSAGetLastError();
     const bool timedOut = (code == WSAETIMEDOUT);
 #else
-    const int code = errno;
+    const int code      = errno;
     const bool timedOut = (code == EAGAIN || code == EWOULDBLOCK);
 #endif
     if (sbAbortRequested(owner)) {
@@ -181,15 +191,16 @@ bool connectWithTimeout(Socket sock, const struct sockaddr *addr, int addrlen,
         return false;
     }
 
-    if (::connect(sock, addr, addrlen) == 0) return true;
+    if (::connect(sock, addr, addrlen) == 0)
+        return true;
 
     bool inProgress = false;
-    int code = 0;
+    int code        = 0;
 #ifdef _WIN32
-    code = WSAGetLastError();
+    code       = WSAGetLastError();
     inProgress = (code == WSAEWOULDBLOCK || code == WSAEINPROGRESS);
 #else
-    code = errno;
+    code       = errno;
     inProgress = (code == EINPROGRESS);
 #endif
     if (!inProgress) {
@@ -199,7 +210,7 @@ bool connectWithTimeout(Socket sock, const struct sockaddr *addr, int addrlen,
 
     const int totalMs = 3000;
     const int sliceMs = 100;
-    int waitedMs = 0;
+    int waitedMs      = 0;
     while (waitedMs < totalMs) {
         if (sbAbortRequested(owner)) {
             LOG_ERROR(LOG_TAG, "http request cancelled by abort flag");
@@ -209,7 +220,7 @@ bool connectWithTimeout(Socket sock, const struct sockaddr *addr, int addrlen,
         FD_ZERO(&writeSet);
         FD_SET(sock, &writeSet);
         struct timeval tv;
-        tv.tv_sec = 0;
+        tv.tv_sec  = 0;
         tv.tv_usec = sliceMs * 1000;
 #ifdef _WIN32
         const int nfds = 0;
@@ -220,17 +231,14 @@ bool connectWithTimeout(Socket sock, const struct sockaddr *addr, int addrlen,
         if (ready > 0) {
             int soError = 0;
 #ifdef _WIN32
-            int len = sizeof(soError);
-            const int got = getsockopt(sock, SOL_SOCKET, SO_ERROR,
-                                       (char *)&soError, &len);
+            int len       = sizeof(soError);
+            const int got = getsockopt(sock, SOL_SOCKET, SO_ERROR, (char *)&soError, &len);
 #else
             socklen_t len = sizeof(soError);
-            const int got = getsockopt(sock, SOL_SOCKET, SO_ERROR,
-                                       &soError, &len);
+            const int got = getsockopt(sock, SOL_SOCKET, SO_ERROR, &soError, &len);
 #endif
             if (got != 0 || soError != 0) {
-                LOG_ERROR(LOG_TAG, "http connect failed: %d",
-                          got == 0 ? soError : got);
+                LOG_ERROR(LOG_TAG, "http connect failed: %d", got == 0 ? soError : got);
                 return false;
             }
             return true;
@@ -248,30 +256,35 @@ bool connectWithTimeout(Socket sock, const struct sockaddr *addr, int addrlen,
 struct Url {
     std::string host;
     std::string port;
-    std::string path;   // 含 query，已去 fragment
+    std::string path; // 含 query，已去 fragment
 };
 
 bool parseUrl(const std::string &url, Url &out)
 {
     const std::string scheme = "http://";
-    if (url.compare(0, scheme.size(), scheme) != 0) return false;
-    const size_t rest = scheme.size();
+    if (url.compare(0, scheme.size(), scheme) != 0)
+        return false;
+    const size_t rest  = scheme.size();
     const size_t slash = url.find('/', rest);
-    const std::string authority = (slash == std::string::npos)
-        ? url.substr(rest) : url.substr(rest, slash - rest);
-    std::string path = (slash == std::string::npos) ? "/" : url.substr(slash);
+    const std::string authority
+        = (slash == std::string::npos) ? url.substr(rest) : url.substr(rest, slash - rest);
+    std::string path  = (slash == std::string::npos) ? "/" : url.substr(slash);
     const size_t frag = path.find('#');
-    if (frag != std::string::npos) path = path.substr(0, frag);
-    if (path.empty()) path = "/";
-    std::string host = authority;
-    std::string port = "80";
+    if (frag != std::string::npos)
+        path = path.substr(0, frag);
+    if (path.empty())
+        path = "/";
+    std::string host   = authority;
+    std::string port   = "80";
     const size_t colon = authority.rfind(':');
     if (colon != std::string::npos) {
         host = authority.substr(0, colon);
         port = authority.substr(colon + 1);
-        if (port.empty()) port = "80";
+        if (port.empty())
+            port = "80";
     }
-    if (host.empty()) return false;
+    if (host.empty())
+        return false;
     out.host = host;
     out.port = port;
     out.path = path;
@@ -280,15 +293,19 @@ bool parseUrl(const std::string &url, Url &out)
 
 bool isPlaylistExtension(const std::string &path)
 {
-    std::string p = path;
+    std::string p     = path;
     const size_t frag = p.find('#');
-    if (frag != std::string::npos) p = p.substr(0, frag);
+    if (frag != std::string::npos)
+        p = p.substr(0, frag);
     const size_t q = p.find('?');
-    if (q != std::string::npos) p = p.substr(0, q);
+    if (q != std::string::npos)
+        p = p.substr(0, q);
     const size_t slash = p.rfind('/');
-    const size_t dot = p.rfind('.');
-    if (dot == std::string::npos) return false;
-    if (slash != std::string::npos && dot < slash) return false;
+    const size_t dot   = p.rfind('.');
+    if (dot == std::string::npos)
+        return false;
+    if (slash != std::string::npos && dot < slash)
+        return false;
     std::string ext;
     for (size_t i = dot; i < p.size(); ++i) {
         ext += (char)std::tolower((unsigned char)p[i]);
@@ -299,9 +316,11 @@ bool isPlaylistExtension(const std::string &path)
 std::string trim(const std::string &s)
 {
     size_t b = 0;
-    while (b < s.size() && (s[b] == ' ' || s[b] == '\t')) ++b;
+    while (b < s.size() && (s[b] == ' ' || s[b] == '\t'))
+        ++b;
     size_t e = s.size();
-    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t')) --e;
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t'))
+        --e;
     return s.substr(b, e - b);
 }
 
@@ -316,14 +335,17 @@ std::string lowerCopy(const std::string &s)
 
 bool parseInt64(const std::string &s, off64_t &out)
 {
-    if (s.empty()) return false;
+    if (s.empty())
+        return false;
     off64_t v = 0;
     for (size_t i = 0; i < s.size(); ++i) {
         const char c = s[i];
-        if (c < '0' || c > '9') return false;
+        if (c < '0' || c > '9')
+            return false;
         const int d = c - '0';
         // 有符号移位/乘法溢出是 UB：每位累加前先判断是否越过 off64_t 上界。
-        if (v > (INT64_MAX - d) / 10) return false;
+        if (v > (INT64_MAX - d) / 10)
+            return false;
         v = v * 10 + d;
     }
     out = v;
@@ -334,7 +356,10 @@ struct Response {
     int status;
     std::vector<std::string> headers;
     std::vector<uint8_t> body;
-    Response() : status(0) { }
+    Response()
+        : status(0)
+    {
+    }
 };
 
 bool findHeader(const std::vector<std::string> &headers, const std::string &name,
@@ -343,7 +368,8 @@ bool findHeader(const std::vector<std::string> &headers, const std::string &name
     const std::string lowerName = lowerCopy(name);
     for (size_t i = 0; i < headers.size(); ++i) {
         const size_t colon = headers[i].find(':');
-        if (colon == std::string::npos) continue;
+        if (colon == std::string::npos)
+            continue;
         if (lowerCopy(trim(headers[i].substr(0, colon))) == lowerName) {
             value = trim(headers[i].substr(colon + 1));
             return true;
@@ -362,25 +388,26 @@ std::string headerValue(const std::vector<std::string> &headers, const std::stri
 bool hasIcyHeader(const std::vector<std::string> &headers)
 {
     for (size_t i = 0; i < headers.size(); ++i) {
-        const size_t colon = headers[i].find(':');
-        const std::string key = lowerCopy(trim(headers[i].substr(
-            0, (colon == std::string::npos) ? headers[i].size() : colon)));
-        if (key.compare(0, 4, "icy-") == 0) return true;
+        const size_t colon    = headers[i].find(':');
+        const std::string key = lowerCopy(
+            trim(headers[i].substr(0, (colon == std::string::npos) ? headers[i].size() : colon)));
+        if (key.compare(0, 4, "icy-") == 0)
+            return true;
     }
     return false;
 }
 
 bool hasAcceptRangesBytes(const std::vector<std::string> &headers)
 {
-    return lowerCopy(headerValue(headers, "Accept-Ranges")).find("bytes")
-        != std::string::npos;
+    return lowerCopy(headerValue(headers, "Accept-Ranges")).find("bytes") != std::string::npos;
 }
 
 bool parseTotal(const std::vector<std::string> &headers, off64_t &total)
 {
     const std::string cr = headerValue(headers, "Content-Range");
-    const size_t slash = cr.rfind('/');
-    if (slash == std::string::npos) return false;
+    const size_t slash   = cr.rfind('/');
+    if (slash == std::string::npos)
+        return false;
     return parseInt64(trim(cr.substr(slash + 1)), total);
 }
 
@@ -389,15 +416,15 @@ void parseHead(const std::string &head, Response &out)
     size_t pos = 0;
     bool first = true;
     while (pos < head.size()) {
-        const size_t eol = head.find("\r\n", pos);
-        const size_t end = (eol == std::string::npos) ? head.size() : eol;
+        const size_t eol       = head.find("\r\n", pos);
+        const size_t end       = (eol == std::string::npos) ? head.size() : eol;
         const std::string line = head.substr(pos, end - pos);
-        pos = (eol == std::string::npos) ? head.size() : eol + 2;
+        pos                    = (eol == std::string::npos) ? head.size() : eol + 2;
         if (first) {
-            first = false;
+            first           = false;
             const size_t sp = line.find(' ');
             if (sp != std::string::npos) {
-                const size_t sp2 = line.find(' ', sp + 1);
+                const size_t sp2       = line.find(' ', sp + 1);
                 const std::string code = line.substr(
                     sp + 1, (sp2 == std::string::npos) ? std::string::npos : sp2 - sp - 1);
                 out.status = std::atoi(code.c_str());
@@ -408,42 +435,43 @@ void parseHead(const std::string &head, Response &out)
     }
 }
 
-bool doRequest(const std::string &host, const std::string &port,
-               const std::string &path, off64_t start, off64_t end,
-               Response &out, const DataSourceBase *owner)
+bool doRequest(const std::string &host, const std::string &port, const std::string &path,
+               off64_t start, off64_t end, Response &out, const DataSourceBase *owner)
 {
     struct addrinfo hints;
     std::memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_family         = AF_UNSPEC;
+    hints.ai_socktype       = SOCK_STREAM;
     struct addrinfo *result = nullptr;
-    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &result) != 0) return false;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &result) != 0)
+        return false;
 
     Socket sock = kInvalidSocket;
     for (struct addrinfo *ai = result; ai != nullptr; ai = ai->ai_next) {
         sock = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (sock == kInvalidSocket) continue;
+        if (sock == kInvalidSocket)
+            continue;
         setSocketTimeout(sock);
-        if (connectWithTimeout(sock, ai->ai_addr, (int)ai->ai_addrlen, owner)) break;
+        if (connectWithTimeout(sock, ai->ai_addr, (int)ai->ai_addrlen, owner))
+            break;
         closeSocket(sock);
         sock = kInvalidSocket;
     }
     freeaddrinfo(result);
-    if (sock == kInvalidSocket) return false;
+    if (sock == kInvalidSocket)
+        return false;
 
     std::string hostHeader = host;
-    if (port != "80") hostHeader += ":" + port;
-    const std::string req = "GET " + path + " HTTP/1.1\r\n"
-                          + "Host: " + hostHeader + "\r\n"
-                          + "Range: bytes=" + std::to_string((long long)start) + "-"
-                          + std::to_string((long long)end) + "\r\n"
-                          // P3（#152 D19）：嗅探请求主动带 Icy-MetaData: 1（与 FFmpeg
-                          // icy=1 默认一致），消除「服务端只在收到该头才回 Icy-* →
-                          // 被当静态点播」的漏网面。静态点播服务器忽略该头，
-                          // P0 三次探测 / 206 / Accept-Ranges / 总长判据一字不动。
-                          + "Icy-MetaData: 1\r\n"
-                          + "Connection: close\r\n"
-                          + "\r\n";
+    if (port != "80")
+        hostHeader += ":" + port;
+    const std::string req = "GET " + path + " HTTP/1.1\r\n" + "Host: " + hostHeader + "\r\n"
+        + "Range: bytes=" + std::to_string((long long)start) + "-" + std::to_string((long long)end)
+        + "\r\n"
+        // P3（#152 D19）：嗅探请求主动带 Icy-MetaData: 1（与 FFmpeg
+        // icy=1 默认一致），消除「服务端只在收到该头才回 Icy-* →
+        // 被当静态点播」的漏网面。静态点播服务器忽略该头，
+        // P0 三次探测 / 206 / Accept-Ranges / 总长判据一字不动。
+        + "Icy-MetaData: 1\r\n" + "Connection: close\r\n" + "\r\n";
     if (!sendAll(sock, req.data(), req.size())) {
         closeSocket(sock);
         return false;
@@ -486,11 +514,10 @@ bool doRequest(const std::string &host, const std::string &port,
 
     // 带 Content-Length 的响应体也必须有体积上限：请求的 Range 段长度 + 64 KB 余量。
     // 探测只需头 16 B / 尾 1 B；超限直接失败，避免恶意或错误端点把响应体读爆内存。
-    const off64_t rangeLen = (end >= start) ? (end - start + 1) : 0;
+    const off64_t rangeLen          = (end >= start) ? (end - start + 1) : 0;
     const off64_t kResponseCapSlack = 64 * 1024;
-    const off64_t responseCap = (rangeLen > INT64_MAX - kResponseCapSlack)
-        ? INT64_MAX
-        : (rangeLen + kResponseCapSlack);
+    const off64_t responseCap
+        = (rangeLen > INT64_MAX - kResponseCapSlack) ? INT64_MAX : (rangeLen + kResponseCapSlack);
     if (contentLength >= 0 && contentLength > responseCap) {
         closeSocket(sock);
         LOG_ERROR(LOG_TAG, "Content-Length %lld exceeds response cap %lld",
@@ -508,7 +535,10 @@ bool doRequest(const std::string &host, const std::string &port,
                 return false;
             }
             const int n = ::recv(sock, buf, sizeof(buf), 0);
-            if (n <= 0) { logReadFailure(owner); break; }
+            if (n <= 0) {
+                logReadFailure(owner);
+                break;
+            }
             out.body.insert(out.body.end(), buf, buf + n);
         }
     } else {
@@ -525,12 +555,16 @@ bool doRequest(const std::string &host, const std::string &port,
                 return false;
             }
             const int n = ::recv(sock, buf, sizeof(buf), 0);
-            if (n <= 0) { logReadFailure(owner); break; }
+            if (n <= 0) {
+                logReadFailure(owner);
+                break;
+            }
             out.body.insert(out.body.end(), buf, buf + n);
         }
     }
     closeSocket(sock);
-    if (contentLength >= 0 && (off64_t)out.body.size() != contentLength) return false;
+    if (contentLength >= 0 && (off64_t)out.body.size() != contentLength)
+        return false;
     return true;
 }
 
@@ -540,34 +574,38 @@ bool isRedirect(int status)
 }
 
 // Location 可能是绝对 URL 或相对路径；P0 只接 http，简单处理同 host 拼接。
-bool resolveLocation(const std::string &loc,
-                     const std::string &curHost, const std::string &curPort,
-                     const std::string &curPath,
-                     std::string &host, std::string &port, std::string &path)
+bool resolveLocation(const std::string &loc, const std::string &curHost, const std::string &curPort,
+                     const std::string &curPath, std::string &host, std::string &port,
+                     std::string &path)
 {
-    if (loc.empty()) return false;
+    if (loc.empty())
+        return false;
     if (loc.compare(0, 7, "http://") == 0) {
         Url u;
-        if (!parseUrl(loc, u)) return false;
+        if (!parseUrl(loc, u))
+            return false;
         host = u.host;
         port = u.port;
         path = u.path;
         return true;
     }
-    if (loc.compare(0, 8, "https://") == 0) return false;
+    if (loc.compare(0, 8, "https://") == 0)
+        return false;
     host = curHost;
     port = curPort;
     if (loc[0] == '/') {
         path = loc;
     } else {
         const size_t slash = curPath.rfind('/');
-        const std::string dir = (slash == std::string::npos)
-            ? std::string("/") : curPath.substr(0, slash + 1);
+        const std::string dir
+            = (slash == std::string::npos) ? std::string("/") : curPath.substr(0, slash + 1);
         path = dir + loc;
     }
     const size_t frag = path.find('#');
-    if (frag != std::string::npos) path = path.substr(0, frag);
-    if (path.empty()) path = "/";
+    if (frag != std::string::npos)
+        path = path.substr(0, frag);
+    if (path.empty())
+        path = "/";
     return true;
 }
 
@@ -584,58 +622,66 @@ bool looksLikePlaylist(const Response &resp)
         return true;
     }
     size_t i = 0;
-    if (resp.body.size() >= 3
-        && (unsigned char)resp.body[0] == 0xEF
-        && (unsigned char)resp.body[1] == 0xBB
-        && (unsigned char)resp.body[2] == 0xBF) {
-        i = 3;   // 跳过 UTF-8 BOM
+    if (resp.body.size() >= 3 && (unsigned char)resp.body[0] == 0xEF
+        && (unsigned char)resp.body[1] == 0xBB && (unsigned char)resp.body[2] == 0xBF) {
+        i = 3; // 跳过 UTF-8 BOM
     }
     while (i < resp.body.size()
-           && (resp.body[i] == ' ' || resp.body[i] == '\t'
-               || resp.body[i] == '\r' || resp.body[i] == '\n')) {
+           && (resp.body[i] == ' ' || resp.body[i] == '\t' || resp.body[i] == '\r'
+               || resp.body[i] == '\n')) {
         ++i;
     }
     std::string start;
     if (i < resp.body.size()) {
         start.assign((const char *)resp.body.data() + i, resp.body.size() - i);
     }
-    if (start.compare(0, 7, "#EXTM3U") == 0) return true;
-    if (start.compare(0, 5, "<?xml") == 0) return true;
+    if (start.compare(0, 7, "#EXTM3U") == 0)
+        return true;
+    if (start.compare(0, 5, "<?xml") == 0)
+        return true;
     return false;
 }
 
 // 伪长度二次校验：再取最后一个字节，要求 206、total 一致、body 恰好 1 字节。
-bool verifyTail(const std::string &host, const std::string &port,
-                const std::string &path, off64_t total,
-                const DataSourceBase *owner)
+bool verifyTail(const std::string &host, const std::string &port, const std::string &path,
+                off64_t total, const DataSourceBase *owner)
 {
     Response resp;
-    if (!doRequest(host, port, path, total - 1, total - 1, resp, owner)) return false;
-    if (hasIcyHeader(resp.headers) || resp.status != 206) return false;
+    if (!doRequest(host, port, path, total - 1, total - 1, resp, owner))
+        return false;
+    if (hasIcyHeader(resp.headers) || resp.status != 206)
+        return false;
     off64_t t = 0;
-    if (!parseTotal(resp.headers, t) || t != total) return false;
-    if (resp.body.size() != 1) return false;
+    if (!parseTotal(resp.headers, t) || t != total)
+        return false;
+    if (resp.body.size() != 1)
+        return false;
     return true;
 }
 
 // 伪长度三次校验：再取首字节，要求 206 且 Content-Range total 与首次一致，
 // 用于识别 declaredTotal 随请求增长的伪长度源（规格 4.3）。
-bool verifyHeadAgain(const std::string &host, const std::string &port,
-                     const std::string &path, off64_t total,
-                     const DataSourceBase *owner)
+bool verifyHeadAgain(const std::string &host, const std::string &port, const std::string &path,
+                     off64_t total, const DataSourceBase *owner)
 {
     Response resp;
-    if (!doRequest(host, port, path, 0, 0, resp, owner)) return false;
-    if (hasIcyHeader(resp.headers) || resp.status != 206) return false;
+    if (!doRequest(host, port, path, 0, 0, resp, owner))
+        return false;
+    if (hasIcyHeader(resp.headers) || resp.status != 206)
+        return false;
     off64_t t = 0;
-    if (!parseTotal(resp.headers, t) || t != total) return false;
+    if (!parseTotal(resp.headers, t) || t != total)
+        return false;
     return true;
 }
 
 } // namespace
 
 HttpSource::HttpSource(const char *url)
-    : m_total(-1), m_initCheck(NO_INIT), m_wsaHeld(false), m_icyDetected(false)
+    : m_total(-1)
+    , m_initCheck(NO_INIT)
+    , m_wsaHeld(false)
+    , m_icyDetected(false)
 {
     m_name = url ? std::string(url) : std::string("<null>");
     LOG_DEBUG(LOG_TAG, "%s", m_name.c_str());
@@ -647,7 +693,7 @@ HttpSource::HttpSource(const char *url)
     const std::string u(url);
     if (u.compare(0, 8, "https://") == 0) {
         LOG_ERROR(LOG_TAG, "https is not supported in P0: %s", u.c_str());
-        return;   // 明确拒绝且不联网
+        return; // 明确拒绝且不联网
     }
     Url parsed;
     if (!parseUrl(u, parsed)) {
@@ -656,16 +702,16 @@ HttpSource::HttpSource(const char *url)
     }
     if (isPlaylistExtension(parsed.path)) {
         LOG_ERROR(LOG_TAG, "playlist source rejected in P0: %s", u.c_str());
-        return;   // 明确拒绝且不联网
+        return; // 明确拒绝且不联网
     }
     if (!wsaAcquire()) {
         LOG_ERROR(LOG_TAG, "WSAStartup failed");
         return;
     }
     m_wsaHeld = true;
-    m_host = parsed.host;
-    m_port = parsed.port;
-    m_path = parsed.path;
+    m_host    = parsed.host;
+    m_port    = parsed.port;
+    m_path    = parsed.path;
     if (!probe()) {
         LOG_ERROR(LOG_TAG, "probe failed: %s", u.c_str());
         return;
@@ -689,22 +735,29 @@ sdk_utils::status_t HttpSource::initCheck() const
 
 ssize_t HttpSource::readAt(off64_t offset, void *data, size_t size)
 {
-    if (m_initCheck != OK) return -1;
+    if (m_initCheck != OK)
+        return -1;
     std::lock_guard<std::mutex> lock(m_lock);
-    if (offset >= m_total) return 0;
+    if (offset >= m_total)
+        return 0;
     const off64_t available = m_total - offset;
-    if ((off64_t)size > available) size = (size_t)available;
-    if (size == 0 || data == nullptr) return 0;
+    if ((off64_t)size > available)
+        size = (size_t)available;
+    if (size == 0 || data == nullptr)
+        return 0;
 
     Response resp;
     if (!doRequest(m_host, m_port, m_path, offset, offset + (off64_t)size - 1, resp, this)) {
         LOG_ERROR(LOG_TAG, "readAt request failed at %lld", (long long)offset);
         return -1;
     }
-    if (hasIcyHeader(resp.headers) || resp.status != 206) return -1;
+    if (hasIcyHeader(resp.headers) || resp.status != 206)
+        return -1;
     off64_t total = 0;
-    if (!parseTotal(resp.headers, total) || total != m_total) return -1;
-    if (resp.body.size() != size) return -1;
+    if (!parseTotal(resp.headers, total) || total != m_total)
+        return -1;
+    if (resp.body.size() != size)
+        return -1;
     std::memcpy(data, resp.body.data(), size);
     return (ssize_t)size;
 }
@@ -712,7 +765,8 @@ ssize_t HttpSource::readAt(off64_t offset, void *data, size_t size)
 sdk_utils::status_t HttpSource::getSize(off64_t *size)
 {
     std::lock_guard<std::mutex> lock(m_lock);
-    if (m_initCheck != OK) return NO_INIT;
+    if (m_initCheck != OK)
+        return NO_INIT;
     *size = m_total;
     return OK;
 }
@@ -730,7 +784,8 @@ bool HttpSource::probe()
     // 重定向后重新探测，不改形态归类。构造期共 3 次探测（首次 / 尾 / 首字节复查）。
     for (int redirects = 0; redirects <= 5; ++redirects) {
         Response resp;
-        if (!doRequest(m_host, m_port, m_path, 0, 15, resp, this)) return false;
+        if (!doRequest(m_host, m_port, m_path, 0, 15, resp, this))
+            return false;
         if (hasIcyHeader(resp.headers)) {
             // P3（#152 D19）：ICY 命中从「静默失败」改为「记录 + 失败」——返回值
             // 语义不变（probe 失败 → initCheck != OK），分派层据 icyDetected() 把
@@ -745,8 +800,8 @@ bool HttpSource::probe()
                 return false;
             }
             std::string host, port, path;
-            if (!resolveLocation(headerValue(resp.headers, "Location"),
-                                 m_host, m_port, m_path, host, port, path)) {
+            if (!resolveLocation(headerValue(resp.headers, "Location"), m_host, m_port, m_path,
+                                 host, port, path)) {
                 return false;
             }
             m_host = host;
@@ -754,8 +809,7 @@ bool HttpSource::probe()
             m_path = path;
             // 重定向更新 m_path 后复查清单类，明确拒绝，避免 P0-1 的漏检。
             if (isPlaylistExtension(m_path)) {
-                LOG_ERROR(LOG_TAG, "redirect target is a playlist, reject: %s",
-                          m_path.c_str());
+                LOG_ERROR(LOG_TAG, "redirect target is a playlist, reject: %s", m_path.c_str());
                 return false;
             }
             continue;

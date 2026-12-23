@@ -8,8 +8,8 @@
 #include <memory>
 
 class PlayerController : public QObject,
-                        public soundbridge::PlayerCallbacks,
-                        public PlayerCommandPort {
+                         public soundbridge::PlayerCallbacks,
+                         public PlayerCommandPort {
     Q_OBJECT
 
 public:

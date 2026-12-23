@@ -27,7 +27,7 @@ struct TrackInfo {
 // 发布点同批构建的 MusicIndex 快照一一对应。越界读取返回默认记录
 // （index == -1、空串、durationMs == 0）。
 struct TrackRecord {
-    int index           = -1;
+    int index = -1;
     std::string name;
     std::string id;
     uint64_t durationMs = 0;

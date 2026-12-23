@@ -164,10 +164,10 @@ sdk_utils::status_t PlaybackTaskPump::start(ExtractorHelper *extractor, bool sta
     m_stopRequest.store(false);
     m_abortDecode.store(false);
     m_seekRequestMs.store(-1);
-    m_skippedFrames         = 0;
-    m_pendingFrameSkip      = false;
+    m_skippedFrames          = 0;
+    m_pendingFrameSkip       = false;
     m_frameSkipWithDataAfter = false;
-    m_md5Mismatch           = false;
+    m_md5Mismatch            = false;
     // 这里刻意**不**清 ring：reset() 只能由解码线程发起（规格 4.4），
     // 新段的清零由 threadFunc() 的第一件事完成。
     if (startThread) {
@@ -208,8 +208,7 @@ void PlaybackTaskPump::stop()
 
 void PlaybackTaskPump::seekToMs(uint64_t targetMs)
 {
-    if (m_state.load() == StreamDecoderState::IDLE
-        || m_state.load() == StreamDecoderState::ERROR) {
+    if (m_state.load() == StreamDecoderState::IDLE || m_state.load() == StreamDecoderState::ERROR) {
         return;
     }
     // seek 的取消只由目标槽承载（#59 单槽语义）：cancelRequested() 已经把「槽内有值」
@@ -273,15 +272,13 @@ void PlaybackTaskPump::noteHeldBytes(size_t bytes)
 {
     size_t peak = m_peakHeldBytes.load(std::memory_order_relaxed);
     while (bytes > peak
-           && !m_peakHeldBytes.compare_exchange_weak(peak, bytes, std::memory_order_relaxed)) {
-    }
+           && !m_peakHeldBytes.compare_exchange_weak(peak, bytes, std::memory_order_relaxed)) { }
 }
 
 void PlaybackTaskPump::noteSilenceFill()
 {
     const StreamDecoderState current = m_state.load();
-    if (current != StreamDecoderState::SEEKING && !m_stopRequest.load()
-        && !m_abortDecode.load()) {
+    if (current != StreamDecoderState::SEEKING && !m_stopRequest.load() && !m_abortDecode.load()) {
         return;
     }
     m_silenceFills.fetch_add(1, std::memory_order_relaxed);
@@ -314,8 +311,8 @@ int64_t PlaybackTaskPump::pendingSeekMsForTest() const
 
 void PlaybackTaskPump::noteSkippedFrame(uint64_t count)
 {
-    m_skippedFrames += count;
-    m_pendingFrameSkip = true;
+    m_skippedFrames    += count;
+    m_pendingFrameSkip  = true;
 }
 
 void PlaybackTaskPump::finishAtEndOfStream()
@@ -337,11 +334,11 @@ void PlaybackTaskPump::finishAtEndOfStream()
         return;
     }
 
-    const bool haveNominal   = m_output->hasNominalTimeline();
+    const bool haveNominal    = m_output->hasNominalTimeline();
     const uint64_t measuredMs = haveNominal ? m_output->measuredMs() : 0;
     const uint64_t durationMs = m_output->durationMs();
-    const bool shortOfNominal = haveNominal && measuredMs < durationMs
-        && (durationMs - measuredMs) * 20 > durationMs;
+    const bool shortOfNominal
+        = haveNominal && measuredMs < durationMs && (durationMs - measuredMs) * 20 > durationMs;
     const bool seekPastEnd = haveNominal && m_output->seekBaseMs() > durationMs;
 
     // flac 的整段 MD5：截断会让 MD5 同样不符，所以「解不到标称长度」时按截断处理，
@@ -422,8 +419,7 @@ PlaybackTaskPump::ReconnectResult PlaybackTaskPump::reconnectForLiveCore()
     for (int attempt = 0; attempt < 3; ++attempt) {
         // 1 s 固定间隔：100 ms 分片 ×10，取消 / 新 seek 随时可打断（不裸 sleep）。
         for (int slice = 0; slice < 10; ++slice) {
-            if (m_stopRequest.load() || m_abortDecode.load()
-                || m_seekRequestMs.load() >= 0) {
+            if (m_stopRequest.load() || m_abortDecode.load() || m_seekRequestMs.load() >= 0) {
                 return kReconnectInterrupted;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -443,13 +439,10 @@ PlaybackTaskPump::ReconnectResult PlaybackTaskPump::reconnectForLiveCore()
         // 规格一致性准入：重开后的流身份（codec + AudioSpec 身份字段 + 标称时长）
         // 与首次 open 一致才成功；不做隐式规格切换。
         const AudioSpec spec = m_extractor->getAudioSpec();
-        const AudioSpec &src  = m_output->sourceSpec();
-        if (m_extractor->getAudioCodecID() != m_codecID
-            || spec.sampleRate != src.sampleRate
-            || spec.format != src.format
-            || spec.numChannel != src.numChannel
-            || spec.bitsPerSample != src.bitsPerSample
-            || spec.bytesPerSample != src.bytesPerSample
+        const AudioSpec &src = m_output->sourceSpec();
+        if (m_extractor->getAudioCodecID() != m_codecID || spec.sampleRate != src.sampleRate
+            || spec.format != src.format || spec.numChannel != src.numChannel
+            || spec.bitsPerSample != src.bitsPerSample || spec.bytesPerSample != src.bytesPerSample
             || spec.durationMs != src.durationMs) {
             LOGW("live reconnect attempt %d: spec mismatch, counted as failed", attempt + 1);
             continue;
@@ -464,22 +457,20 @@ PlaybackTaskPump::EofAction PlaybackTaskPump::handleEofDiagnostics(CodecAdapter 
 {
     // P3 单一入口：EOF 之前先查一次诊断旁路（消费即失效）。LIVE 上 EOF = 供给停滞、
     // 数据源层失败进重连通道；AVERROR_EXIT = 取消；AVERROR_INVALIDDATA = 内容层坏数据。
-    int readErr         = 0;
-    const bool hasDiag  = (m_extractor != nullptr) && m_extractor->consumeLastReadError(&readErr);
+    int readErr        = 0;
+    const bool hasDiag = (m_extractor != nullptr) && m_extractor->consumeLastReadError(&readErr);
     if (hasDiag && isLivePassthrough() && readErr != AVERROR_EXIT
         && readErr != AVERROR_INVALIDDATA) {
         const ReconnectResult rc = reconnectForLiveCore();
         if (rc == kReconnectResumed) {
             if (!adapter.onReconnected()) {
-                setError(sdk::ErrorCode::FileOpenFailed,
-                         "live source reconnect budget exhausted");
+                setError(sdk::ErrorCode::FileOpenFailed, "live source reconnect budget exhausted");
                 return EofAction::Error;
             }
             return EofAction::ContinueLoop;
         }
         if (rc == kReconnectExhausted) {
-            setError(sdk::ErrorCode::FileOpenFailed,
-                     "live source reconnect budget exhausted");
+            setError(sdk::ErrorCode::FileOpenFailed, "live source reconnect budget exhausted");
             return EofAction::Error;
         }
         return EofAction::ContinueLoop; // stop / 取消 / 新 seek
@@ -518,8 +509,8 @@ void PlaybackTaskPump::threadFunc()
     // 新段起点的清零只在这一处：解码线程是 ring 的唯一生产者，也是唯一能 reset 的人。
     m_output->beginNewSegment();
 
-    std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
-        m_codecID, m_extractor, this, m_output->sourceSpec(), &m_abortDecode);
+    std::unique_ptr<CodecAdapter> adapter
+        = createCodecAdapter(m_codecID, m_extractor, this, m_output->sourceSpec(), &m_abortDecode);
     if (!adapter) {
         // 提取器既不属于任何增量分支（既无包工厂也无 DataSource），按解码失败汇总。
         setError(sdk::ErrorCode::DataCorrupted, "decode failed");
@@ -560,8 +551,7 @@ void PlaybackTaskPump::threadFunc()
         }
 
         // 供给节拍：适配器协议决定此刻能否拉下一块（逐包适配器看 ring 空间）。
-        if (!adapter->canPull(m_ring->availableWrite(),
-                              calculateMinWriteSpace(m_codecID))) {
+        if (!adapter->canPull(m_ring->availableWrite(), calculateMinWriteSpace(m_codecID))) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }

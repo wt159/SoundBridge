@@ -180,10 +180,9 @@ private:
        重编号）；返回的表项指针只在持 m_mutex 时有效。 */
     const sdk::MusicIndex *findTrackLocked(int index) const
     {
-        auto iter = std::lower_bound(m_tracks.begin(), m_tracks.end(), index,
-                                     [](const sdk::MusicIndex &item, int value) {
-                                         return item.index < value;
-                                     });
+        auto iter = std::lower_bound(
+            m_tracks.begin(), m_tracks.end(), index,
+            [](const sdk::MusicIndex &item, int value) { return item.index < value; });
         return (iter != m_tracks.end() && iter->index == index) ? &(*iter) : nullptr;
     }
 

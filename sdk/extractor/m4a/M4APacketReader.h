@@ -38,8 +38,8 @@ private:
     static int sampleRateToIndex(int sampleRate);
     static bool parseAudioSpecificConfig(const uint8_t *data, int size, int &audioObjectType,
                                          int &sampleRateIndex, int &channelConfig);
-    static void buildAdtsHeader(uint8_t *out, int profile, int sampleRateIndex,
-                                int channelConfig, int frameLen);
+    static void buildAdtsHeader(uint8_t *out, int profile, int sampleRateIndex, int channelConfig,
+                                int frameLen);
     void prepareAdts();
 
     bool m_useAdts;

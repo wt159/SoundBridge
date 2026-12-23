@@ -303,7 +303,7 @@ TEST_SUITE("PublicPlayer")
         const std::map<int, std::string> names = callback.playlistSnapshot();
         for (int i = 0; i < 2; ++i) {
             const soundbridge::TrackRecord &record = records[static_cast<size_t>(i)];
-            const soundbridge::TrackRecord single = player.trackRecord(i);
+            const soundbridge::TrackRecord single  = player.trackRecord(i);
             CHECK(record.index == i);
             CHECK(record.name == names.at(i));
             CHECK(record.id == single.id);

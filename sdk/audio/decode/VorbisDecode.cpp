@@ -186,10 +186,10 @@ bool VorbisDecode::open(bool seekable)
         m_vfOpened = false;
     }
 
-    m_pos              = 0;
-    m_consecutiveHoles = 0;
-    m_producedAudio    = false;
-    m_streamingMode    = !seekable;
+    m_pos                    = 0;
+    m_consecutiveHoles       = 0;
+    m_producedAudio          = false;
+    m_streamingMode          = !seekable;
     m_streamingFallbackTried = false;
 
     ov_callbacks callbacks;

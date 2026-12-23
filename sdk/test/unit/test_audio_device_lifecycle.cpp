@@ -13,8 +13,9 @@ TEST_SUITE("AudioDevice Lifecycle")
     TEST_CASE("default construction initializes")
     {
         AudioDevice device;
-        // getDeviceSpec() 恒返回 0 且回填构造时的默认规格（AudioDevice::getDeviceSpec → Impl::getAudioSpec），
-        // 所以「返回 0」不构成判据；要判的是回填的内容（先例见 test_audio_device.cpp 的 "Default audio spec values"）。
+        // getDeviceSpec() 恒返回 0 且回填构造时的默认规格（AudioDevice::getDeviceSpec →
+        // Impl::getAudioSpec）， 所以「返回 0」不构成判据；要判的是回填的内容（先例见
+        // test_audio_device.cpp 的 "Default audio spec values"）。
         AudioSpec spec;
         CHECK(device.getDeviceSpec(spec) == 0);
         CHECK(spec.sampleRate == 44100);

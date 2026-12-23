@@ -316,9 +316,8 @@ TEST_SUITE("PrefillGate")
     TEST_CASE("times out when the writer never fills the ring")
     {
         AudioRingBuffer ring(4096);
-        const auto begin = std::chrono::steady_clock::now();
-        const sdk_utils::PrefillResult result
-            = sdk_utils::waitForPrefill(ring, 1024, 80, nullptr);
+        const auto begin                      = std::chrono::steady_clock::now();
+        const sdk_utils::PrefillResult result = sdk_utils::waitForPrefill(ring, 1024, 80, nullptr);
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now() - begin)
                                  .count();

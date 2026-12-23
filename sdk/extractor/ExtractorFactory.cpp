@@ -51,7 +51,7 @@ bool lookupEntry(const std::string &normalizedExtension, ExtractorEntry *entry)
         return false;
     }
     std::lock_guard<std::mutex> guard(extractorRegistryMutex());
-    RegistryMap &registry = extractorRegistry();
+    RegistryMap &registry              = extractorRegistry();
     RegistryMap::const_iterator search = registry.find(normalizedExtension);
     if (search == registry.end()) {
         return false;

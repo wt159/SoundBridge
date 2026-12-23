@@ -9,12 +9,12 @@
 #include <ExtractorHelper.hpp>
 #include <FileSource.h>
 #include <MusicPlayList.h>
-#include <doctest/doctest.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <functional>
+#include <doctest/doctest.h>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -33,10 +33,10 @@
 //   - 超时上界：必须在有界窗口内观察到（或观察不到）某个量。
 namespace {
 
-constexpr int kSampleRate      = 48000;
-constexpr int kChannels        = 1;
-constexpr int kBytesPerSample  = 2;
-constexpr uint64_t kBytesPerMs = (uint64_t)kSampleRate * kChannels * kBytesPerSample / 1000;
+constexpr int kSampleRate           = 48000;
+constexpr int kChannels             = 1;
+constexpr int kBytesPerSample       = 2;
+constexpr uint64_t kBytesPerMs      = (uint64_t)kSampleRate * kChannels * kBytesPerSample / 1000;
 // 峰值上界里的固定开销项：ffmpeg AVIO 缓冲余量，与 test_streaming_budget.cpp 同名同值。
 constexpr size_t kAvioHeadroomBytes = 64 * 1024;
 
@@ -175,12 +175,14 @@ TEST_SUITE("PlaybackLifecycle")
         // 高负载下主线程调度还会更晚，窗口可以整段落在两次采样之间。那时再等 5 s 也等
         // 不到（CI 与本机全量并行时都红过）。「位置变成 900」是同一件事的可观察结果，
         // 且不受采样粒度影响，两种情形都说明第一次 seek 已被取走、可以发第二次了。
-        REQUIRE_MESSAGE(waitUntil([&decoder]() {
-                            return decoder.state() == StreamDecoderState::SEEKING
-                                || decoder.positionMs() == 900;
-                        }, 5000),
-                        "第一次 seek 既没进 SEEKING 窗口也没落地，位置停在 "
-                            << decoder.positionMs() << " ms");
+        REQUIRE_MESSAGE(waitUntil(
+                            [&decoder]() {
+                                return decoder.state() == StreamDecoderState::SEEKING
+                                    || decoder.positionMs() == 900;
+                            },
+                            5000),
+                        "第一次 seek 既没进 SEEKING 窗口也没落地，位置停在 " << decoder.positionMs()
+                                                                             << " ms");
         decoder.seekToMs(1900);
 
         // 后一次 seek 必须覆盖前一次：段基准落在 1900 ms。
@@ -194,11 +196,12 @@ TEST_SUITE("PlaybackLifecycle")
         REQUIRE_MESSAGE(waitUntil([&ring]() { return ring.availableRead() > 0; }, 5000),
                         "seek 之后 ring 里没有任何 PCM");
         REQUIRE(ring.read(head, sizeof(head)) == sizeof(head));
-        CHECK_MESSAGE(head[0] == patternByteAt(expectedOffset),
-                      "seek 后交付的 PCM 不是最后一次 seek 的目标段：期望源偏移 " << expectedOffset
-                      << "，实得 " << static_cast<int>(static_cast<unsigned char>(head[0]))
-                      << "，期望 " << static_cast<int>(
-                             static_cast<unsigned char>(patternByteAt(expectedOffset))));
+        CHECK_MESSAGE(
+            head[0] == patternByteAt(expectedOffset),
+            "seek 后交付的 PCM 不是最后一次 seek 的目标段：期望源偏移 "
+                << expectedOffset << "，实得 "
+                << static_cast<int>(static_cast<unsigned char>(head[0])) << "，期望 "
+                << static_cast<int>(static_cast<unsigned char>(patternByteAt(expectedOffset))));
 
         decoder.stop();
     }
@@ -216,7 +219,8 @@ TEST_SUITE("PlaybackLifecycle")
         REQUIRE(playlist->getMusicCount() == 2);
 
         // 扫描只留元数据：进列表不等于进播放任务。
-        CHECK_MESSAGE(playlist->currentTask() == nullptr, "扫描阶段就建了播放任务（预缓冲持有 ring）");
+        CHECK_MESSAGE(playlist->currentTask() == nullptr,
+                      "扫描阶段就建了播放任务（预缓冲持有 ring）");
 
         REQUIRE(playlist->startCurrentTask());
         sdk::PlaybackTaskPtr first = playlist->currentTask();
@@ -263,14 +267,13 @@ TEST_SUITE("PlaybackLifecycle")
         // 不必等到下一次控制事件——切换窗口在旧线程退出时就结束，窗口外的常驻上界
         // 因此回到单任务口径。这里替代消费拍显式调用同一个出口。
         // 只借 weak_ptr 观察（不持强引用，否则 weakSecondDecoder 永远不会过期）。
-        REQUIRE_MESSAGE(
-            waitUntil(
-                [&weakSecondDecoder]() {
-                    std::shared_ptr<AudioStreamDecoder> d = weakSecondDecoder.lock();
-                    return d != nullptr && d->isThreadFinished();
-                },
-                5000),
-            "退役任务的解码线程在 requestStop 之后没有退出");
+        REQUIRE_MESSAGE(waitUntil(
+                            [&weakSecondDecoder]() {
+                                std::shared_ptr<AudioStreamDecoder> d = weakSecondDecoder.lock();
+                                return d != nullptr && d->isThreadFinished();
+                            },
+                            5000),
+                        "退役任务的解码线程在 requestStop 之后没有退出");
         playlist->reapRetiredTaskIfFinished();
         CHECK_MESSAGE(weakSecondRing.expired(), "退役线程已退出，reap 没有回收退役槽");
         CHECK_MESSAGE(weakSecondDecoder.expired(), "退役线程已退出，reap 没有 join 旧 decoder");
@@ -289,7 +292,7 @@ TEST_SUITE("PlaybackLifecycle")
         const std::string path = temp.write("music.wav", makeToneWavBytes(3));
         REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
 
-        const size_t maxPacketBytes   = maxPacketBytesOf(path, ".wav");
+        const size_t maxPacketBytes = maxPacketBytesOf(path, ".wav");
         REQUIRE_MESSAGE(maxPacketBytes > 0, "无法从素材量出单包最大字节数");
 
         RecordingPlayListCallback callback;
@@ -321,8 +324,8 @@ TEST_SUITE("PlaybackLifecycle")
             waitUntil([&oldTask]() { return oldTask->decoder->isThreadFinished(); }, 5000),
             "旧解码线程在 requestStop 之后没有退出");
 
-        const size_t upper = AudioRingBuffer::kDefaultCapacity + maxPacketBytes * 2
-            + kAvioHeadroomBytes;
+        const size_t upper
+            = AudioRingBuffer::kDefaultCapacity + maxPacketBytes * 2 + kAvioHeadroomBytes;
         const StreamMetrics oldMetrics = oldTask->decoder->metrics();
         const StreamMetrics newMetrics = newTask->decoder->metrics();
         // 两条读数都必须非零：0 说明读的不是本次任务的记账（或账根本没记）。
@@ -349,8 +352,7 @@ TEST_SUITE("PlaybackLifecycle")
 
         RecordingPlayListCallback callback;
         WorkQueue workQueue;
-        std::shared_ptr<sdk::MusicPlayList> playlist
-            = makePlayList(callback, workQueue, { path });
+        std::shared_ptr<sdk::MusicPlayList> playlist = makePlayList(callback, workQueue, { path });
 
         REQUIRE(playlist->startCurrentTask());
         sdk::PlaybackTaskPtr task = playlist->currentTask();
@@ -360,9 +362,9 @@ TEST_SUITE("PlaybackLifecycle")
         REQUIRE_MESSAGE(waitUntil([&task]() { return task->ring->availableRead() > 0; }, 5000),
                         "任务启动后 ring 里没有 PCM");
 
-        std::weak_ptr<AudioRingBuffer> weakRing          = task->ring;
-        std::weak_ptr<AudioStreamDecoder> weakDecoder    = task->decoder;
-        AudioRingBuffer *previousRingAddress             = task->ring.get();
+        std::weak_ptr<AudioRingBuffer> weakRing       = task->ring;
+        std::weak_ptr<AudioStreamDecoder> weakDecoder = task->decoder;
+        AudioRingBuffer *previousRingAddress          = task->ring.get();
         task.reset();
 
         playlist->stopCurrentTask();
@@ -403,7 +405,8 @@ TEST_SUITE("PlaybackLifecycle")
 
         // 停机窗口 = 切歌 / 停止中：这一次 seek 必须当场丢掉。
         decoder.seekToMs(1000);
-        CHECK_MESSAGE(decoder.state() == StreamDecoderState::IDLE, "停机期间的 seek 把解码器拉进了 SEEKING");
+        CHECK_MESSAGE(decoder.state() == StreamDecoderState::IDLE,
+                      "停机期间的 seek 把解码器拉进了 SEEKING");
         CHECK_MESSAGE(decoder.positionMs() == positionBeforeStop,
                       "停机期间的 seek 改写了位置：" << decoder.positionMs() << " ms");
 
@@ -414,7 +417,8 @@ TEST_SUITE("PlaybackLifecycle")
         CHECK_MESSAGE(nextDecoder.positionMs() == 0, "新任务的段基准被停机窗口里的 seek 带偏了");
         REQUIRE(drainBytes(nextRing, static_cast<size_t>(25 * kBytesPerMs)) > 0);
         CHECK_MESSAGE(nextDecoder.positionMs() == 25,
-                      "新任务的位置被停机窗口里的 seek 带偏到 " << nextDecoder.positionMs() << " ms");
+                      "新任务的位置被停机窗口里的 seek 带偏到 " << nextDecoder.positionMs()
+                                                                << " ms");
         nextDecoder.stop();
     }
 
@@ -440,8 +444,8 @@ TEST_SUITE("PlaybackLifecycle")
 
         RecordingPlayListCallback callback;
         WorkQueue workQueue;
-        std::shared_ptr<sdk::MusicPlayList> playlist
-            = makePlayList(callback, workQueue, { temp.file("first.wav"), temp.file("second.wav") });
+        std::shared_ptr<sdk::MusicPlayList> playlist = makePlayList(
+            callback, workQueue, { temp.file("first.wav"), temp.file("second.wav") });
         REQUIRE(playlist->getMusicCount() == 2);
 
         REQUIRE(playlist->startCurrentTask());

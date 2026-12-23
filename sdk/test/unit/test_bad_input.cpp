@@ -1,6 +1,6 @@
 #include "../fixtures/RealMediaFixture.hpp"
-#include "../fixtures/SyntheticWavFixture.hpp"
 #include "../fixtures/SkipGuard.hpp"
+#include "../fixtures/SyntheticWavFixture.hpp"
 #include <AudioCommon.hpp>
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
@@ -10,9 +10,9 @@
 #include <FileSource.h>
 #include <MusicPlayList.h>
 #include <MusicPlayer.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <chrono>
 #include <cstring>
 #include <doctest/doctest.h>
 #include <fstream>
@@ -77,8 +77,7 @@ public:
 
     std::string make(const char *extension)
     {
-        std::string path = m_dir + "/" + m_prefix + std::to_string(++s_counter)
-            + extension;
+        std::string path = m_dir + "/" + m_prefix + std::to_string(++s_counter) + extension;
         m_files.push_back(path);
         return path;
     }
@@ -234,7 +233,7 @@ struct RecordingPlayListCallback : public sdk::MusicPlayListCallback {
         std::string path;
     };
 
-    int currentBufCount = 0;
+    int currentBufCount  = 0;
     int lastCurrentIndex = -1;
     std::vector<ErrorRecord> errors;
 
@@ -287,10 +286,10 @@ void clearBits(std::vector<char> &data, size_t offset, unsigned char mask)
 }
 
 struct ExtractorOutcome {
-    bool created    = false;
-    bool initOk     = false;
-    int sampleRate  = 0;
-    int numChannel  = 0;
+    bool created        = false;
+    bool initOk         = false;
+    int sampleRate      = 0;
+    int numChannel      = 0;
     uint64_t durationMs = 0;
 };
 
@@ -307,13 +306,13 @@ ExtractorOutcome openExtractor(const std::string &path, const char *extension)
     if (!extractor) {
         return outcome;
     }
-    outcome.created = true;
-    outcome.initOk  = extractor->initCheck() == sdk_utils::OK;
+    outcome.created    = true;
+    outcome.initOk     = extractor->initCheck() == sdk_utils::OK;
     // getAudioSpec() 不在禁止调用的数据接口之列（H5 禁的是 metadata / seek / 数据长度）。
-    AudioSpec spec      = extractor->getAudioSpec();
-    outcome.sampleRate  = spec.sampleRate;
-    outcome.numChannel  = spec.numChannel;
-    outcome.durationMs  = spec.durationMs;
+    AudioSpec spec     = extractor->getAudioSpec();
+    outcome.sampleRate = spec.sampleRate;
+    outcome.numChannel = spec.numChannel;
+    outcome.durationMs = spec.durationMs;
     return outcome;
 }
 
@@ -353,8 +352,8 @@ private:
 
 long long elapsedMs(std::chrono::steady_clock::time_point begin)
 {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - begin)
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()
+                                                                 - begin)
         .count();
 }
 
@@ -455,9 +454,9 @@ StreamMeasurement measureStream(const std::string &path, const char *extension, 
 // ring 里是设备格式（makeDevSpec）的字节，换算成毫秒。
 uint64_t devBytesToMs(size_t bytes)
 {
-    AudioSpec spec       = makeDevSpec();
-    const uint64_t denom = static_cast<uint64_t>(spec.sampleRate) * spec.numChannel
-        * spec.bytesPerSample;
+    AudioSpec spec = makeDevSpec();
+    const uint64_t denom
+        = static_cast<uint64_t>(spec.sampleRate) * spec.numChannel * spec.bytesPerSample;
     return (denom == 0) ? 0 : static_cast<uint64_t>(bytes) * 1000 / denom;
 }
 
@@ -512,7 +511,7 @@ struct BadFrameMeasurement {
 // 所以「文件变短了」不可能成为旁证；再走同一条流式路径测「完好」与「坏帧」两次。
 // 判据只看 `measuredMs ≈ goodMs`（规格 4.1 的「坏帧之后还有数据」）与报了什么码。
 BadFrameMeasurement measureMidFrameCorruption(const std::string &goodPath, const char *extension,
-                                             size_t zeroBytes, int timeoutMs, const char *tag)
+                                              size_t zeroBytes, int timeoutMs, const char *tag)
 {
     BadFrameMeasurement result;
     std::vector<char> good = readWholeFile(goodPath);
@@ -539,12 +538,12 @@ BadFrameMeasurement measureMidFrameCorruption(const std::string &goodPath, const
     }
 
     StreamMeasurement bad = measureStream(badPath, extension, timeoutMs);
-    result.opened        = true;
-    result.measuredMs    = devBytesToMs(bad.bytes);
-    result.measuredBytes = bad.bytes;
-    result.state         = bad.state;
-    result.code          = bad.code;
-    result.detail        = bad.detail;
+    result.opened         = true;
+    result.measuredMs     = devBytesToMs(bad.bytes);
+    result.measuredBytes  = bad.bytes;
+    result.state          = bad.state;
+    result.code           = bad.code;
+    result.detail         = bad.detail;
     return result;
 }
 
@@ -561,8 +560,7 @@ uint32_t readU32BE(const std::vector<char> &data, size_t offset)
 
 uint64_t readU64BE(const std::vector<char> &data, size_t offset)
 {
-    return (static_cast<uint64_t>(readU32BE(data, offset)) << 32)
-        | readU32BE(data, offset + 4);
+    return (static_cast<uint64_t>(readU32BE(data, offset)) << 32) | readU32BE(data, offset + 4);
 }
 
 void writeU32BE(std::vector<char> &data, size_t offset, uint32_t value)
@@ -629,7 +627,7 @@ bool patchMp4DurationIn(std::vector<char> &data, size_t start, size_t end, const
             return false;
         }
         if (std::memcmp(tag, type, 4) == 0) {
-            const size_t body    = offset + header;
+            const size_t body           = offset + header;
             const unsigned char version = static_cast<unsigned char>(data[body]);
             // version 0：timescale@12 duration@16（32 位）；version 1：duration@24（64 位）。
             if (version == 0 && body + 20 <= offset + size) {
@@ -644,7 +642,8 @@ bool patchMp4DurationIn(std::vector<char> &data, size_t start, size_t end, const
         }
         if (std::memcmp(tag, "moov", 4) == 0 || std::memcmp(tag, "trak", 4) == 0
             || std::memcmp(tag, "mdia", 4) == 0) {
-            if (patchMp4DurationIn(data, offset + header, offset + static_cast<size_t>(size), type)) {
+            if (patchMp4DurationIn(data, offset + header, offset + static_cast<size_t>(size),
+                                   type)) {
                 return true;
             }
         }
@@ -662,9 +661,9 @@ bool patchMp4Durations(std::vector<char> &data)
 // ASF File Properties 对象的 playDuration ×2（100ns 单位，偏移 40 在对象体里）。
 bool patchAsfPlayDuration(std::vector<char> &data)
 {
-    static const unsigned char kFilePropertiesGuid[16] = { 0xA1, 0xDC, 0xAB, 0x8C, 0x47, 0xA9,
-                                                           0xCF, 0x11, 0x8E, 0xE4, 0x00, 0xC0,
-                                                           0x0C, 0x20, 0x53, 0x65 };
+    static const unsigned char kFilePropertiesGuid[16]
+        = { 0xA1, 0xDC, 0xAB, 0x8C, 0x47, 0xA9, 0xCF, 0x11,
+            0x8E, 0xE4, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65 };
     for (size_t offset = 0; offset + 16 <= data.size(); ++offset) {
         if (std::memcmp(data.data() + offset, kFilePropertiesGuid, 16) != 0) {
             continue;
@@ -686,10 +685,10 @@ bool patchFlacTotalSamples(std::vector<char> &data)
     if (data.size() < 26 || std::memcmp(data.data(), "fLaC", 4) != 0) {
         return false;
     }
-    const size_t field      = 8 + 10; // "fLaC" + 4 字节块头，首块必是 STREAMINFO
-    const uint64_t kLow36   = 0xFFFFFFFFFull;
-    uint64_t packed         = readU64BE(data, field);
-    const uint64_t samples  = packed & kLow36;
+    const size_t field     = 8 + 10; // "fLaC" + 4 字节块头，首块必是 STREAMINFO
+    const uint64_t kLow36  = 0xFFFFFFFFFull;
+    uint64_t packed        = readU64BE(data, field);
+    const uint64_t samples = packed & kLow36;
     if (samples == 0) {
         return false;
     }
@@ -761,10 +760,10 @@ private:
 
 // 一次「改声明字段前 / 后」的对照观测。
 struct DurationLieMeasurement {
-    bool opened          = false;
-    uint64_t declaredMs  = 0;
-    uint64_t decodedMs   = 0;
-    size_t decodedBytes  = 0;
+    bool opened              = false;
+    uint64_t declaredMs      = 0;
+    uint64_t decodedMs       = 0;
+    size_t decodedBytes      = 0;
     StreamDecoderState state = StreamDecoderState::IDLE;
     sdk::ErrorCode code      = sdk::ErrorCode::Ok;
 };
@@ -847,8 +846,6 @@ std::vector<char> extractorPayload(const std::string &path, const char *extensio
     return payload;
 }
 
-
-
 // ---- 以下 helper 来自 #41（矩阵收口）----
 
 // 改 wav fmt 的声道数并同步 byteRate / blockAlign，让头自身保持自洽。
@@ -880,8 +877,8 @@ bool patchWavChannels(std::vector<char> &data, uint16_t channels)
             data[body + 3] = static_cast<char>((channels >> 8) & 0xff);
             writeU32LE(data, body + 8, sampleRate * channels * bytesPerSample);
             const uint16_t blockAlign = static_cast<uint16_t>(channels * bytesPerSample);
-            data[body + 12] = static_cast<char>(blockAlign & 0xff);
-            data[body + 13] = static_cast<char>((blockAlign >> 8) & 0xff);
+            data[body + 12]           = static_cast<char>(blockAlign & 0xff);
+            data[body + 13]           = static_cast<char>((blockAlign >> 8) & 0xff);
             return true;
         }
         offset += 8 + static_cast<size_t>(chunkSize) + (chunkSize & 1);
@@ -898,7 +895,7 @@ bool patchMp4StsdSpec(std::vector<char> &data, uint32_t sampleRate, uint16_t cha
         if (std::memcmp(data.data() + i, "mp4a", 4) != 0) {
             continue;
         }
-        const size_t entry = i - 4;
+        const size_t entry  = i - 4;
         const uint32_t size = readU32BE(data, entry);
         if (size < 36 || entry + size > data.size()) {
             continue;
@@ -986,9 +983,7 @@ TEST_SUITE("BadInput Rejection")
 
             player.play();
             if (!waitFor(
-                    [&player]() {
-                        return player.state() == sdk::MusicPlayerState::PlayingState;
-                    },
+                    [&player]() { return player.state() == sdk::MusicPlayerState::PlayingState; },
                     3000)) {
                 // 无声卡环境（CI 容器）：拿不到播放状态就没法观测播放路径。
                 // 走 skipCase 而不是裸 return——CI 上跳过必须判红（规格 §4.1，ENV-4）。
@@ -1004,9 +999,7 @@ TEST_SUITE("BadInput Rejection")
             CHECK(reports.back().index == 0);
             // 坏处之后不再显示 Playing：静默卡死是缺陷（规格 8.2）
             CHECK(waitFor(
-                [&player]() {
-                    return player.state() != sdk::MusicPlayerState::PlayingState;
-                },
+                [&player]() { return player.state() != sdk::MusicPlayerState::PlayingState; },
                 2000));
             player.stop();
         }
@@ -1070,9 +1063,10 @@ TEST_SUITE("BadInput Rejection")
     {
         SyntheticWavFixture fixture;
         RecordingPlayListCallback callback;
-        auto playlist = makePlayList(callback, { fixture.mediaPath("music.wav"),
-                                                 fixture.mediaPath("music.wav"),
-                                                 fixture.mediaPath("music.wav") });
+        auto playlist
+            = makePlayList(callback,
+                           { fixture.mediaPath("music.wav"), fixture.mediaPath("music.wav"),
+                             fixture.mediaPath("music.wav") });
         REQUIRE(playlist->getMusicCount() == 3);
 
         // 失败集合按条目身份（uid）记账：位置只用来把「第几条」翻译成身份。
@@ -1152,9 +1146,9 @@ TEST_SUITE("BadInput Rejection")
         REQUIRE(!data.empty());
         // FLAC 布局：[0,4) "fLaC"，[4,8) 第一个元数据块头（1B 标志位 + 3B 长度），
         // 把长度改写成 0xFFFFFF，块类型仍是 STREAMINFO
-        data[5] = static_cast<char>(0xFF);
-        data[6] = static_cast<char>(0xFF);
-        data[7] = static_cast<char>(0xFF);
+        data[5]             = static_cast<char>(0xFF);
+        data[6]             = static_cast<char>(0xFF);
+        data[7]             = static_cast<char>(0xFF);
         std::string badPath = tmp.make(".flac");
         REQUIRE(writeWholeFile(badPath, data));
 
@@ -1255,7 +1249,8 @@ TEST_SUITE("BadInput Rejection")
         std::vector<char> data = readWholeFile(fixture.mediaPath("WavinFlag.aac"));
         REQUIRE(!data.empty());
         // 只清 channelConfiguration 的三个位：data[2] bit0 + data[3] bit7..6。
-        // syncWord / samplingFrequencyIndex 原样保留，所以「靠同步字侥幸通过」的实现在这里仍然会红。
+        // syncWord / samplingFrequencyIndex
+        // 原样保留，所以「靠同步字侥幸通过」的实现在这里仍然会红。
         clearBits(data, 2, 0x01);
         clearBits(data, 3, 0xC0);
         std::string badPath = tmp.make(".aac");
@@ -1400,7 +1395,7 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("wav truncated in the middle of audio plays what it can and reports truncation")
     {
         SyntheticWavFixture fixture;
-        const char *name = "music.wav";
+        const char *name       = "music.wav";
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
@@ -1433,7 +1428,7 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("wav truncated at a different ratio scales with the intact file")
     {
         SyntheticWavFixture fixture;
-        const char *name = "music.wav";
+        const char *name       = "music.wav";
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
@@ -1462,7 +1457,7 @@ TEST_SUITE("BadInput Rejection")
     TEST_CASE("wav missing only its last 128 bytes still reports truncation")
     {
         SyntheticWavFixture fixture;
-        const char *name = "music.wav";
+        const char *name       = "music.wav";
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(good.size() > 128);
@@ -1499,11 +1494,11 @@ TEST_SUITE("BadInput Rejection")
         // 定位 "data" 块的长度字段（RIFF: 12 字节头 + 若干 chunk）
         size_t sizeOffset = 0;
         for (size_t off = 12; off + 8 <= data.size();) {
-            uint32_t chunkSize = static_cast<uint32_t>(
-                (static_cast<unsigned char>(data[off + 4]))
-                | (static_cast<unsigned char>(data[off + 5]) << 8)
-                | (static_cast<unsigned char>(data[off + 6]) << 16)
-                | (static_cast<unsigned char>(data[off + 7]) << 24));
+            uint32_t chunkSize
+                = static_cast<uint32_t>((static_cast<unsigned char>(data[off + 4]))
+                                        | (static_cast<unsigned char>(data[off + 5]) << 8)
+                                        | (static_cast<unsigned char>(data[off + 6]) << 16)
+                                        | (static_cast<unsigned char>(data[off + 7]) << 24));
             if (std::memcmp(&data[off], "data", 4) == 0) {
                 sizeOffset = off + 4;
                 break;
@@ -1719,9 +1714,9 @@ TEST_SUITE("BadInput Rejection")
         REQUIRE(writeWholeFile(badPath, keepPercent(good, 60)));
 
         StreamMeasurement bad = measureStream(badPath, ".ogg", 10000);
-        CHECK(bad.opened);                              // 工厂未拒绝：坏文件进入播放期
-        CHECK(bad.bytes == 0);                          // ring 累计 0 字节（数值不变）
-        CHECK(bad.state == StreamDecoderState::EOS);    // 播放期包耗尽后 EOS 汇总
+        CHECK(bad.opened); // 工厂未拒绝：坏文件进入播放期
+        CHECK(bad.bytes == 0); // ring 累计 0 字节（数值不变）
+        CHECK(bad.state == StreamDecoderState::EOS); // 播放期包耗尽后 EOS 汇总
     }
 
     // 规格第 7 章 / §13（#50，线性四步第 ③ 步）：moov 断的「工厂拒绝」断言按 B1 兜底
@@ -1739,8 +1734,7 @@ TEST_SUITE("BadInput Rejection")
         const char *name = "music-alac.m4a";
         // 把「素材存在」写成 REQUIRE：素材是本用例的唯一前提，缺失时不能 0 断言静默
         // return，必须留下一条真实断言（失败即明确报前提缺失）。评审：修 0 断言空跑。
-        REQUIRE_MESSAGE(fixture.exists(name),
-                        "m4a moov 断用例需要素材 " << name << " 随仓库下发");
+        REQUIRE_MESSAGE(fixture.exists(name), "m4a moov 断用例需要素材 " << name << " 随仓库下发");
         TempFileSet tmp("m4a_moov");
         std::vector<char> good = readWholeFile(fixture.mediaPath(name));
         REQUIRE(good.size() > 1024);
@@ -1753,27 +1747,27 @@ TEST_SUITE("BadInput Rejection")
         size_t off      = 0;
         size_t boxCount = 0;
         while (off + 8 <= good.size()) {
-            uint32_t boxSize = static_cast<uint32_t>(
-                (static_cast<unsigned char>(good[off]) << 24)
-                | (static_cast<unsigned char>(good[off + 1]) << 16)
-                | (static_cast<unsigned char>(good[off + 2]) << 8)
-                | static_cast<unsigned char>(good[off + 3]));
+            uint32_t boxSize
+                = static_cast<uint32_t>((static_cast<unsigned char>(good[off]) << 24)
+                                        | (static_cast<unsigned char>(good[off + 1]) << 16)
+                                        | (static_cast<unsigned char>(good[off + 2]) << 8)
+                                        | static_cast<unsigned char>(good[off + 3]));
             if (boxSize < 8) {
                 break;
             }
             ++boxCount;
-            tailIsMoov = std::memcmp(&good[off + 4], "moov", 4) == 0
-                && off + boxSize == good.size();
+            tailIsMoov
+                = std::memcmp(&good[off + 4], "moov", 4) == 0 && off + boxSize == good.size();
             off += boxSize;
         }
-        REQUIRE(boxCount > 0);  // 顶层 box 链可构造：真实断言，不依赖 moov 位置
+        REQUIRE(boxCount > 0); // 顶层 box 链可构造：真实断言，不依赖 moov 位置
         if (!tailIsMoov) {
             // faststart（moov 在前）：砍尾巴砍不到 moov，构造不出坏文件。
             // 退化为对现有好素材做一条真实 CHECK（box 链结构自洽），避免 0 断言静默
             // return；判据（!bad.opened + bytes == 0）只在 non-faststart 素材上执行。
             CHECK_MESSAGE(good.size() > 1024,
-                          "faststart 素材仍应是结构自洽的 m4a：顶层 box " << boxCount
-                          << " 个、文件 " << good.size() << " 字节");
+                          "faststart 素材仍应是结构自洽的 m4a：顶层 box "
+                              << boxCount << " 个、文件 " << good.size() << " 字节");
             std::printf("[SKIP] %s is faststart (moov is not in the tail)\n", name);
             return;
         }
@@ -1782,8 +1776,8 @@ TEST_SUITE("BadInput Rejection")
         REQUIRE(writeWholeFile(badPath, dropTailBytes(good, 1024)));
 
         StreamMeasurement bad = measureStream(badPath, ".m4a", 10000);
-        CHECK(!bad.opened);      // 播放期包耗尽：唯一出口兜底拒绝后没有产出
-        CHECK(bad.bytes == 0);   // ring 累计 0 字节（数值不变）
+        CHECK(!bad.opened); // 播放期包耗尽：唯一出口兜底拒绝后没有产出
+        CHECK(bad.bytes == 0); // ring 累计 0 字节（数值不变）
     }
 } // TEST_SUITE("BadInput Rejection")
 
@@ -2105,7 +2099,7 @@ TEST_SUITE("BadInput Duration")
 
     // APE 没有可用的差分用例：ffmpeg 4.4.4 的 ape 解复用器给的 pkt->duration 恒为 0，
     // 连包内的 4 字节帧头都由 APE 头的 blocksperframe / finalframeblocks 重写
-    //（实测：改 blocksperframe ×2 → 包内帧头从 0x12000 变成 0x24000）。
+    // （实测：改 blocksperframe ×2 → 包内帧头从 0x12000 变成 0x24000）。
     // 也就是说这条路径上没有任何独立于声明字段的时间轴，逐包累加无从下手。
     // 提取器仍按 S1 写了累加 + 兜底日志，但 APE 的时长撒谎因此**仍未吸收**。
     // 证据与复现命令见 build/_agent/badinput/findings-39.md。
@@ -2176,7 +2170,7 @@ TEST_SUITE("BadInput Duration")
 
         // device spec / 谎报值都取 48000/2ch/S16：声明恰好等于设备，正是惰性门被关上的
         // 那个条件（operator== 只看 sampleRate / format / numChannel）。真实码流是 44100。
-        AudioSpec dev = makeDevSpec();
+        AudioSpec dev  = makeDevSpec();
         dev.sampleRate = 48000;
 
         StreamMeasurement reference = measureStreamWithExtractor(inner, dev, 30000);
@@ -2198,7 +2192,7 @@ TEST_SUITE("BadInput Duration")
     TEST_CASE("wav sample rate lie stays undetectable")
     {
         SyntheticWavFixture fixture;
-        const char *name = "music.wav";
+        const char *name       = "music.wav";
         std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
@@ -2293,7 +2287,7 @@ TEST_SUITE("BadInput Tags")
         REQUIRE(std::memcmp(good.data(), "ID3", 3) != 0);
 
         // 规格 7.4 #3 的实测尺寸：真实 200 字节标签 = 10 字节头 + 190 字节体
-        const size_t kBodyBytes    = 190;
+        const size_t kBodyBytes = 190;
         TempFileSet tmp("aac_id3_prefix");
         std::vector<char> wrapped = wrapWithId3(good, makeId3Header(kBodyBytes), kBodyBytes);
         std::string taggedPath    = tmp.make(".aac");
@@ -2336,7 +2330,9 @@ TEST_SUITE("BadInput Tags")
         const char *aacName = "WavinFlag.aac";
         // real-media: wav/mp3/aac
         if (!fixture.exists(wavName) || !fixture.exists(mp3Name) || !fixture.exists(aacName)) {
-            skipCase((std::string("real-media: ") + wavName + " / " + mp3Name + " / " + aacName + " 未随仓库下发").c_str());
+            skipCase((std::string("real-media: ") + wavName + " / " + mp3Name + " / " + aacName
+                      + " 未随仓库下发")
+                         .c_str());
             return;
         }
         TempFileSet tmp("batch_tag");
@@ -2349,9 +2345,9 @@ TEST_SUITE("BadInput Tags")
 
         std::vector<char> mp3 = readWholeFile(fixture.mediaPath(mp3Name));
         REQUIRE(!mp3.empty());
-        REQUIRE(writeWholeFile(dir + "/b_mp3_huge_tag.mp3",
-                               wrapWithId3(mp3, makeId3Header((static_cast<size_t>(1) << 28) - 1),
-                                           0)));
+        REQUIRE(
+            writeWholeFile(dir + "/b_mp3_huge_tag.mp3",
+                           wrapWithId3(mp3, makeId3Header((static_cast<size_t>(1) << 28) - 1), 0)));
 
         std::vector<char> aac = readWholeFile(fixture.mediaPath(aacName));
         REQUIRE(!aac.empty());
@@ -2422,8 +2418,8 @@ TEST_SUITE("BadInput Tags")
     TEST_CASE("wav channel count lie stays undetectable")
     {
         SyntheticWavFixture fixture;
-        const char *name = "music.wav";
-        std::string goodPath = fixture.mediaPath(name);
+        const char *name      = "music.wav";
+        std::string goodPath  = fixture.mediaPath(name);
         std::vector<char> lie = readWholeFile(goodPath);
         REQUIRE(!lie.empty());
         REQUIRE(patchWavChannels(lie, 2));
@@ -2453,7 +2449,7 @@ TEST_SUITE("BadInput Tags")
             skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
-        std::string goodPath = fixture.mediaPath(name);
+        std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(!good.empty());
         std::vector<char> lie = good;
@@ -2483,7 +2479,7 @@ TEST_SUITE("BadInput Tags")
             skipCase((std::string("real-media: ") + name + " 未随仓库下发").c_str());
             return;
         }
-        std::string goodPath = fixture.mediaPath(name);
+        std::string goodPath   = fixture.mediaPath(name);
         std::vector<char> good = readWholeFile(goodPath);
         REQUIRE(good.size() > 4096);
         StreamMeasurement goodRun = measureStream(goodPath, ".aac", 60000);
@@ -2538,5 +2534,4 @@ TEST_SUITE("BadInput Tags")
             CHECK(outcome.created == false);
         }
     }
-
 }

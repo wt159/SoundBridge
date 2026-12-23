@@ -29,7 +29,7 @@ public:
        - panelRow 是面板的全局下标。 */
     struct AnchorFrame {
         int selectRow = -1;
-        int panelRow = -1;
+        int panelRow  = -1;
     };
 
     PlaylistView();

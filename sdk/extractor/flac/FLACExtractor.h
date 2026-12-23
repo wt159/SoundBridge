@@ -233,7 +233,10 @@ public:
     // 帧边界由 FLACFrameReader 在播放期按 offset 现场重算。首包是流头（fLaC + 元数据块），
     // 之后每包一帧；总数事先未知，用 kUnknownPacketCount 表示「读到为止」。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
     virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
     virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 

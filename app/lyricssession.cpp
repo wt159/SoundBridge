@@ -36,8 +36,8 @@ LyricsLoad LyricsSession::update(const QString &trackId, const QString &embedded
     if (trackId == m_trackId && embeddedLyrics == m_embedded) {
         return load;
     }
-    m_trackId   = trackId;
-    m_embedded  = embeddedLyrics;
+    m_trackId  = trackId;
+    m_embedded = embeddedLyrics;
 
     if (trackId.isEmpty()) {
         /* 无当前曲目：沉默口径，不显示占位文案（§8.12 / §2.5）。 */

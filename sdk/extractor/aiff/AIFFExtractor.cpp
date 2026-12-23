@@ -1,8 +1,8 @@
 #include "AIFFExtractor.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -50,8 +50,7 @@ AIFFExtractor::AIFFExtractor(DataSourceBase *source)
 
 AIFFExtractor::~AIFFExtractor() { }
 
-bool AIFFExtractor::parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset,
-                                    off64_t fileSize)
+bool AIFFExtractor::parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset, off64_t fileSize)
 {
     uint8_t temp[8];
     if (m_dataSource->readAt(offset, temp, sizeof(temp)) < (ssize_t)sizeof(temp)) {
@@ -63,14 +62,12 @@ bool AIFFExtractor::parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset,
 
     // 规格 T2 / 条目 6：与 wav 同一条规则——按 min(声明长度, 文件剩余) 读。
     // durationMs 仍由 COMM 的 numSampleFrames 得出（标称值不变）。
-    uint64_t declaredSize
-        = (ck.chunkSize > sizeof(temp)) ? ck.chunkSize - sizeof(temp) : 0;
-    uint64_t available
-        = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(offset))
-        ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(offset)
-        : 0;
-    m_dataTruncated      = declaredSize > available;
-    size_t soundDataSize = static_cast<size_t>(std::min(declaredSize, available));
+    uint64_t declaredSize = (ck.chunkSize > sizeof(temp)) ? ck.chunkSize - sizeof(temp) : 0;
+    uint64_t available    = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(offset))
+           ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(offset)
+           : 0;
+    m_dataTruncated       = declaredSize > available;
+    size_t soundDataSize  = static_cast<size_t>(std::min(declaredSize, available));
     LOGI("soundDataSize=%u (declared %llu%s)", (unsigned)soundDataSize,
          (unsigned long long)declaredSize, m_dataTruncated ? ", truncated" : "");
     if (soundDataSize == 0) {
@@ -78,13 +75,12 @@ bool AIFFExtractor::parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset,
     }
     // payload 不再在 init 期整首装载、也不整段换字节序（ADR 0003：只留 O(1) 摘要）：
     // 切片与换字节序都发生在播放期，由 packetAt() 逐包完成。
-    m_dataOffset      = offset;
-    m_dataSize        = soundDataSize;
-    offset           += soundDataSize;
+    m_dataOffset  = offset;
+    m_dataSize    = soundDataSize;
+    offset       += soundDataSize;
     // 可播样本按实际读到的算（规格 T2），标称时长留在 durationMs 里
     if (m_audioSpec.numChannel > 0 && m_audioSpec.bytesPerSample > 0) {
-        size_t frames
-            = soundDataSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
+        size_t frames = soundDataSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
         if (frames < m_audioSpec.samples) {
             m_audioSpec.samples = frames;
         }
@@ -160,7 +156,7 @@ status_t AIFFExtractor::init()
             // 越界声道数与非白名单位深。
             const bool channelsOk = cChunk->numChannels >= 1 && cChunk->numChannels <= 8;
             const uint16_t bits   = cChunk->sampleSize;
-            const bool bitsOk     = bits == 8 || bits == 16 || bits == 24 || bits == 32 || bits == 64;
+            const bool bitsOk = bits == 8 || bits == 16 || bits == 24 || bits == 32 || bits == 64;
             if (!channelsOk || !bitsOk || cChunk->sampleRate == 0) {
                 LOG_ERROR(LOG_TAG, "invalid COMM fields: channels=%u sampleSize=%u sampleRate=%u",
                           (unsigned)cChunk->numChannels, (unsigned)cChunk->sampleSize,
@@ -238,8 +234,9 @@ void AIFFExtractor::commonChunk2AudioSpec(const AIFF::CommonChunk *cChunk, Audio
     audioSpec.bytesPerSample = cChunk->sampleSize >> 3;
     audioSpec.format         = getAudioFormatByBitPreSample(cChunk->sampleSize);
     audioSpec.samples        = cChunk->numSampleFrames;
-    audioSpec.durationMs
-        = cChunk->sampleRate > 0 ? (uint64_t)cChunk->numSampleFrames * 1000 / cChunk->sampleRate : 0;
+    audioSpec.durationMs     = cChunk->sampleRate > 0
+            ? (uint64_t)cChunk->numSampleFrames * 1000 / cChunk->sampleRate
+            : 0;
     LOGI("durationMs=%llu", audioSpec.durationMs);
 }
 
@@ -260,7 +257,7 @@ void AIFFExtractor::AudioBuffer2HostEndian(AudioBuffer::AudioBufferPtr &audioBuf
             // 24-bit PCM 是 3 字节紧凑打包、没有 4 字节对齐的容器，#520 之前这里没有分支，
             // 于是大端样本被原样交给下游（S24 的语义是小端打包）。逐字节倒序即可，
             // 不必借助 32 位整型：读越界 1 字节在包尾会踩到下一个包的元数据。
-            uint8_t *p = (uint8_t *)(audioBuf->data() + i);
+            uint8_t *p         = (uint8_t *)(audioBuf->data() + i);
             const uint8_t head = p[0];
             p[0]               = p[2];
             p[2]               = head;

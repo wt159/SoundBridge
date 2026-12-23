@@ -3,6 +3,7 @@
 #include "listrow.h"
 
 #include <QAbstractItemView>
+#include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
@@ -16,11 +17,10 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QVBoxLayout>
-#include <QFont>
 
 namespace {
 // 浮层与触发按钮之间的垂直间隙（规格 §8.7）。
-constexpr int kAnchorGap = 8;
+constexpr int kAnchorGap      = 8;
 // 可用高度不足时允许压缩到的下限；音量浮层本身比它小，取两者较小值。
 constexpr int kMinPanelHeight = 120;
 }
@@ -28,12 +28,12 @@ constexpr int kMinPanelHeight = 120;
 PopupPlacement placeNearAnchor(const QRect &anchorGlobal, const QRect &availableArea,
                                const QSize &panelSize, int gap)
 {
-    int x = anchorGlobal.x() + (anchorGlobal.width() - panelSize.width()) / 2;
-    int y = anchorGlobal.y() - panelSize.height() - gap;
+    int x             = anchorGlobal.x() + (anchorGlobal.width() - panelSize.width()) / 2;
+    int y             = anchorGlobal.y() - panelSize.height() - gap;
     bool flippedBelow = false;
     if (y < availableArea.top()) {
         // 上方放不下就翻到按钮下方（规格 §8.7）。
-        y = anchorGlobal.y() + anchorGlobal.height() + gap;
+        y            = anchorGlobal.y() + anchorGlobal.height() + gap;
         flippedBelow = true;
     }
 
@@ -49,16 +49,16 @@ PopupPlacement placeNearAnchor(const QRect &anchorGlobal, const QRect &available
     if (y < availableArea.top()) {
         y = availableArea.top();
     }
-    PopupPlacement placement = {QPoint(x, y), flippedBelow};
+    PopupPlacement placement = { QPoint(x, y), flippedBelow };
     return placement;
 }
 
 int fitPopupHeight(const QRect &anchorGlobal, const QRect &availableArea, int preferredHeight,
                    int minHeight, int gap)
 {
-    const int above  = anchorGlobal.y() - availableArea.top() - gap;
-    const int below  = availableArea.bottom() - (anchorGlobal.y() + anchorGlobal.height()) - gap;
-    const int usable = qMax(qMax(above, below), 0);
+    const int above     = anchorGlobal.y() - availableArea.top() - gap;
+    const int below     = availableArea.bottom() - (anchorGlobal.y() + anchorGlobal.height()) - gap;
+    const int usable    = qMax(qMax(above, below), 0);
     const int floorSize = qMin(minHeight, preferredHeight);
     return qMin(preferredHeight, qMax(usable, floorSize));
 }
@@ -96,8 +96,8 @@ void PopupPanel::popup()
             = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
         const QRect anchorGlobal(m_anchor->mapToGlobal(QPoint(0, 0)), m_anchor->size());
 
-        const int height = fitPopupHeight(anchorGlobal, area, m_preferredHeight, kMinPanelHeight,
-                                          kAnchorGap);
+        const int height
+            = fitPopupHeight(anchorGlobal, area, m_preferredHeight, kMinPanelHeight, kAnchorGap);
         resize(m_preferredWidth, height);
         move(placeNearAnchor(anchorGlobal, area, size(), kAnchorGap).topLeft);
     }
@@ -215,10 +215,10 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(0);
 
-    /* **无父构造**是契约，不是疏忽（§7 更正九第 6 条 / [#493](https://github.com/wt159/SoundBridge/issues/493)）：
-       `QAbstractScrollArea` 在构造期就建好滚动条子控件，此时代码还没
-       `setObjectName`。有父构造会在名字就位前完成首次 polish，祖先选择器
-       `QListWidget#mPanelList QScrollBar:vertical` 匹配失败且结果被
+    /* **无父构造**是契约，不是疏忽（§7 更正九第 6 条 /
+       [#493](https://github.com/wt159/SoundBridge/issues/493)）： `QAbstractScrollArea`
+       在构造期就建好滚动条子控件，此时代码还没 `setObjectName`。有父构造会在名字就位前完成首次
+       polish，祖先选择器 `QListWidget#mPanelList QScrollBar:vertical` 匹配失败且结果被
        `QStyleSheetStyle` 缓存 ⇒ qss 的 6 px 不生效，退化为原生 17 px
        （实测面板行宽因此从 288 挤到 271）。无父构造把首次 polish 推迟到
        `show()`，那时名字已就位；主列表历来是这条事实路径。
@@ -249,7 +249,7 @@ PlaylistPopup::PlaylistPopup(QWidget *anchor)
     /* 底部操作条（§8.14）：MOVE UP / MOVE DOWN 在左、CLEAR 靠右。
        窗口不给这一行 objectName——§1.3 的锚点表只登记三个按钮，容器不参与锚点集合比对
        （容器身份由同格的 mPanelConfirm 承担，见 §8.9 注）。 */
-    m_actionRow = new QWidget(this);
+    m_actionRow               = new QWidget(this);
     QHBoxLayout *actionLayout = new QHBoxLayout(m_actionRow);
     actionLayout->setContentsMargins(0, 0, 0, 0);
     actionLayout->setSpacing(4);

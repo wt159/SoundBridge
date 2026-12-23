@@ -23,7 +23,10 @@ public:
     // 负载在播放期按 offset 现场切片读出，不再整首常驻。总数事先未知，
     // 用 kUnknownPacketCount 表示「读到为止」；一包 = 一段对齐到帧的定长 PCM 切片。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
     // 下一包的文件偏移（数据块内按整数帧推进）。
     virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 

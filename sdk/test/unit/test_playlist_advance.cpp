@@ -1,8 +1,8 @@
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
 #include <MusicPlayList.h>
-#include <doctest/doctest.h>
 #include <chrono>
+#include <doctest/doctest.h>
 #include <future>
 #include <mutex>
 #include <thread>
@@ -15,8 +15,7 @@ struct TestPlayListCallback : public MusicPlayListCallback {
     // 回调在控制线程 / 打开线程上投递，用例线程只读。计数与下标必须成对取得
     // （规格 A-T2 同一快照）：两个独立原子即使写在同一回调里，读者也可能读到
     // 「旧计数 + 新下标」，于是门控与断言指向了不同的回调。
-    struct Snapshot
-    {
+    struct Snapshot {
         int count;
         int index;
     };
@@ -50,8 +49,7 @@ struct TestPlayListCallback : public MusicPlayListCallback {
 // 的值重合（Random 那例的期望是 0，而初始插入已经写过 0），等下标会立刻通过，
 // 等于没有门控。
 bool waitForNewCallback(const TestPlayListCallback &callback,
-                        const TestPlayListCallback::Snapshot &before,
-                        int timeoutMs = 2000)
+                        const TestPlayListCallback::Snapshot &before, int timeoutMs = 2000)
 {
     for (int waited = 0; waited < timeoutMs; waited += 5) {
         if (callback.snapshot().count > before.count) {
@@ -304,10 +302,7 @@ TEST_SUITE("skipToNextPlayable")
         REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithTracks(callback,
-                                               { track,
-                                                 track,
-                                                 track });
+        auto playlist = makePlayListWithTracks(callback, { track, track, track });
 
         CHECK(playlist->skipToNextPlayable() == true);
     }
@@ -334,8 +329,7 @@ TEST_SUITE("selectTrack")
         REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithTracks(
-            callback, { track, track });
+        auto playlist = makePlayListWithTracks(callback, { track, track });
 
         CHECK(playlist->setCurrentIndexSync(0) == true);
         CHECK(playlist->setCurrentIndexSync(1) == true);
@@ -348,8 +342,7 @@ TEST_SUITE("selectTrack")
         REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithTracks(
-            callback, { track, track });
+        auto playlist = makePlayListWithTracks(callback, { track, track });
 
         CHECK(playlist->setCurrentIndexSync(-1) == false);
         CHECK(playlist->setCurrentIndexSync(2) == false);
@@ -372,8 +365,7 @@ TEST_SUITE("startStreaming")
         REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithTracks(
-            callback, { track, track });
+        auto playlist = makePlayListWithTracks(callback, { track, track });
         REQUIRE(playlist->getMusicCount() == 2);
 
         // skipToNextPlayable internally calls selectTrack which calls startStreaming
@@ -382,8 +374,8 @@ TEST_SUITE("startStreaming")
         REQUIRE_MESSAGE(waitForNewCallback(callback, before),
                         "skipToNextPlayable 没有发出索引回调");
         const TestPlayListCallback::Snapshot after = callback.snapshot();
-        CHECK_MESSAGE(after.index == 1, "skipToNextPlayable 的索引回调是 " << after.index
-                                                             << "，期望 1");
+        CHECK_MESSAGE(after.index == 1,
+                      "skipToNextPlayable 的索引回调是 " << after.index << "，期望 1");
     }
 
     TEST_CASE("nextSync triggers streaming on next track")
@@ -393,8 +385,7 @@ TEST_SUITE("startStreaming")
         REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithTracks(
-            callback, { track, track });
+        auto playlist = makePlayListWithTracks(callback, { track, track });
         playlist->setCurrentIndexSync(0);
 
         // nextSync internally triggers streaming
@@ -408,8 +399,7 @@ TEST_SUITE("startStreaming")
         REQUIRE_MESSAGE(!track.empty(), "cannot synthesize wav fixture");
 
         TestPlayListCallback callback;
-        auto playlist = makePlayListWithTracks(
-            callback, { track, track });
+        auto playlist = makePlayListWithTracks(callback, { track, track });
         playlist->setCurrentIndexSync(1);
 
         // previousSync internally triggers streaming

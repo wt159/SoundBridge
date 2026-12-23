@@ -161,10 +161,8 @@ TEST_SUITE("sdk::ErrorCode")
               == sdk::ErrorAction::StopPlayback);
         CHECK(sdk::GetErrorInfo(sdk::ErrorCode::FileOpenFailed).action
               == sdk::ErrorAction::CheckFile);
-        CHECK(sdk::GetErrorInfo(sdk::ErrorCode::PlayerNoCurrent).action
-              == sdk::ErrorAction::None);
-        CHECK(sdk::GetErrorInfo(sdk::ErrorCode::PlaylistEmpty).action
-              == sdk::ErrorAction::None);
+        CHECK(sdk::GetErrorInfo(sdk::ErrorCode::PlayerNoCurrent).action == sdk::ErrorAction::None);
+        CHECK(sdk::GetErrorInfo(sdk::ErrorCode::PlaylistEmpty).action == sdk::ErrorAction::None);
         CHECK(sdk::GetErrorInfo(sdk::ErrorCode::ResampleInitFailed).action
               == sdk::ErrorAction::SkipTrack);
         CHECK(sdk::GetErrorInfo(sdk::ErrorCode::ResampleFailed).action

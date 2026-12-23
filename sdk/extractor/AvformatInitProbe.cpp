@@ -43,10 +43,9 @@ namespace avformat_init {
 void applyStreamFields(int sampleRate, int channels, int bitsPerCodedSample, int bitsPerRawSample,
                        AudioSpec &spec)
 {
-    spec.sampleRate     = sampleRate;
-    spec.numChannel     = channels;
-    spec.bitsPerSample
-        = bitsPerCodedSample > 0 ? bitsPerCodedSample : bitsPerRawSample;
+    spec.sampleRate    = sampleRate;
+    spec.numChannel    = channels;
+    spec.bitsPerSample = bitsPerCodedSample > 0 ? bitsPerCodedSample : bitsPerRawSample;
     deriveSampleFields(spec);
 }
 
@@ -77,8 +76,8 @@ bool resolveFileSize(DataSourceBase *source, int64_t &fileSize)
 }
 
 sdk_utils::status_t probeOpened(AvformatPacketReader &reader, DataSourceBase *source,
-                                const AvformatInitHooks *hooks,
-                                lyrics_tag::Collector *collector, AvformatInitResult &result)
+                                const AvformatInitHooks *hooks, lyrics_tag::Collector *collector,
+                                AvformatInitResult &result)
 {
     if (!reader.open()) {
         LOGW("demux open failed");
@@ -109,8 +108,8 @@ sdk_utils::status_t probeOpened(AvformatPacketReader &reader, DataSourceBase *so
             result.blockAlign = fallback;
         }
     }
-    result.codecExtraData = copyExtradata(
-        info.extradata.empty() ? nullptr : info.extradata.data(), info.extradata.size());
+    result.codecExtraData = copyExtradata(info.extradata.empty() ? nullptr : info.extradata.data(),
+                                          info.extradata.size());
 
     // 内嵌歌词：demux 关闭前把容器字典投进共享收集口（失败只丢歌词，不影响探测）。
     if (collector != nullptr) {
@@ -131,7 +130,7 @@ sdk_utils::status_t probeOpened(AvformatPacketReader &reader, DataSourceBase *so
     const uint64_t measuredMs = (totalPktDuration > 0 && info.timeBaseMs > 0)
         ? static_cast<uint64_t>(totalPktDuration * info.timeBaseMs + 0.5)
         : 0;
-    const int64_t declaredUs = reader.declaredDurationUs();
+    const int64_t declaredUs  = reader.declaredDurationUs();
 
     if (result.bitRate == 0 && hooks != nullptr) {
         const int fallback = hooks->fallbackBitRate(declaredUs, result.fileSize);

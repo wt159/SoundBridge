@@ -112,7 +112,7 @@ public:
 
     Status nextChunk(SourcePcmChunk &out) override
     {
-        m_frameReady = false;
+        m_frameReady  = false;
         const int ret = m_flac->processOne();
         if (ret == 0) {
             return Status::EndOfStream;
@@ -127,8 +127,7 @@ public:
         return Status::Continue;
     }
 
-    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
-                    CodecAdapterHost &host) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs, CodecAdapterHost &host) override
     {
         host.enterSeeking();
         host.beginOutputSeek(targetMs, false);
@@ -206,7 +205,7 @@ public:
 
     Status nextChunk(SourcePcmChunk &out) override
     {
-        m_frameReady = false;
+        m_frameReady  = false;
         const int ret = m_vorbis->decodeOne();
         if (ret == 0) {
             return Status::EndOfStream;
@@ -224,8 +223,7 @@ public:
         return Status::Continue;
     }
 
-    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
-                    CodecAdapterHost &host) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs, CodecAdapterHost &host) override
     {
         (void)sourceSpec;
         host.enterSeeking();
@@ -298,7 +296,7 @@ public:
         }
         m_observer->onPacketAcquired(packet->size());
         m_observer->onPacketPulled(m_cursor->packetsProduced());
-        m_packet = packet;
+        m_packet     = packet;
         out.layout   = SourcePcmChunk::Layout::Interleaved;
         out.spec     = AudioSpec();
         out.lineData = nullptr;
@@ -317,8 +315,7 @@ public:
 
     ~PcmCodecAdapter() override { releaseChunk(); }
 
-    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
-                    CodecAdapterHost &host) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs, CodecAdapterHost &host) override
     {
         (void)sourceSpec;
         // 无限流上任何 seek 都静默忽略：不进 SEEKING、不改段基准（#153 D21）。
@@ -427,7 +424,7 @@ public:
             }
             m_observer->onPacketAcquired(packet->size());
             m_observer->onPacketPulled(m_cursor->packetsProduced());
-            m_hasCurrentPacket  = true;
+            m_hasCurrentPacket   = true;
             m_currentPacketBytes = packet->size();
             const int ret        = m_decode->decodePacket(packet);
             if (ret < 0) {
@@ -461,8 +458,7 @@ public:
         }
     }
 
-    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
-                    CodecAdapterHost &host) override
+    LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs, CodecAdapterHost &host) override
     {
         (void)sourceSpec;
         if (host.livePassthrough()) {
@@ -587,7 +583,7 @@ private:
     {
         if (m_hasCurrentPacket) {
             m_observer->onPacketReleased(m_currentPacketBytes);
-            m_hasCurrentPacket  = false;
+            m_hasCurrentPacket   = false;
             m_currentPacketBytes = 0;
         }
     }
@@ -659,8 +655,7 @@ std::unique_ptr<CodecAdapter> createCodecAdapter(AudioCodecID codecId, Extractor
         return std::unique_ptr<CodecAdapter>();
     }
     if (codecId == AUDIO_CODEC_ID_FLAC) {
-        return std::unique_ptr<CodecAdapter>(
-            new FlacCodecAdapter(extractor, observer, abortFlag));
+        return std::unique_ptr<CodecAdapter>(new FlacCodecAdapter(extractor, observer, abortFlag));
     }
     if (codecId == AUDIO_CODEC_ID_VORBIS) {
         return std::unique_ptr<CodecAdapter>(new VorbisCodecAdapter(extractor, abortFlag));

@@ -255,11 +255,10 @@ void PlayerController::onStateChanged(soundbridge::PlayerState state)
 
 void PlayerController::onTrackChanged(int index)
 {
-    m_currentTrackIndex   = index;
-    m_errorSubtitleActive = false;
+    m_currentTrackIndex        = index;
+    m_errorSubtitleActive      = false;
     // 当前曲内嵌歌词原文随换曲帧刷新（契约 §4.6）：与 trackId 同帧发布，切歌同帧重载。
-    m_viewState.embeddedLyrics
-        = QString::fromUtf8(m_player->trackLyrics(index).c_str());
+    m_viewState.embeddedLyrics = QString::fromUtf8(m_player->trackLyrics(index).c_str());
     // 撤回信号先于状态帧：主窗口先清「切换中」，随后到达的渲染帧恢复状态文案
     // （同曲重播也撤回——TC 就是结果到达的唯一事实，#289）。
     emit trackSwitchSettled();
@@ -315,10 +314,9 @@ void PlayerController::onError(soundbridge::ErrorCode code, const std::string &d
 {
     const QString detailText = QString::fromUtf8(detail.c_str());
     const QString pathText   = QString::fromUtf8(path.c_str());
-    m_viewState.subtitle     = composeErrorSubtitle(code, m_autoSkipOnError,
-                                                m_viewState.positionMs, trackIndex, detailText,
-                                                pathText);
-    m_errorSubtitleActive = true;
+    m_viewState.subtitle     = composeErrorSubtitle(code, m_autoSkipOnError, m_viewState.positionMs,
+                                                    trackIndex, detailText, pathText);
+    m_errorSubtitleActive    = true;
     publishViewState();
     emit errorOccurred(static_cast<int>(code), detailText, trackIndex, pathText,
                        QString::fromUtf8(traceId.c_str()), m_autoSkipOnError);

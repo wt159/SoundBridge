@@ -36,9 +36,8 @@ bool endsWithName(const std::string &path, const std::string &name)
 
 bool containsName(const std::vector<std::string> &paths, const std::string &name)
 {
-    return std::any_of(paths.begin(), paths.end(), [&name](const std::string &path) {
-        return endsWithName(path, name);
-    });
+    return std::any_of(paths.begin(), paths.end(),
+                       [&name](const std::string &path) { return endsWithName(path, name); });
 }
 
 } // namespace

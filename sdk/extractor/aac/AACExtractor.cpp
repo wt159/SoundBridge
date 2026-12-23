@@ -62,7 +62,7 @@ status_t AACExtractor::init()
     // m_metaBuf 仍读整份文件（payload 含 tag，规格 7.1），只挪动「解析头」的位置。
     off64_t fileSize = 0;
     m_dataSource->getSize(&fileSize);
-    uint8_t probe[10] = { 0 };
+    uint8_t probe[10]    = { 0 };
     const off64_t prefix = (m_dataSource->readAt(0, probe, 10) == 10)
         ? static_cast<off64_t>(format_magic::id3PrefixSize(probe, static_cast<size_t>(fileSize)))
         : 0;
@@ -110,8 +110,8 @@ status_t AACExtractor::init()
             LOGE("invalid ADTS channelConfiguration: 0");
             return NO_INIT;
         }
-        m_spec.sampleRate              = getSampleRate(m_header.adts.samplingFrequencyIndex);
-        m_spec.numChannel              = m_header.adts.channelConfiguration;
+        m_spec.sampleRate = getSampleRate(m_header.adts.samplingFrequencyIndex);
+        m_spec.numChannel = m_header.adts.channelConfiguration;
         if (m_spec.sampleRate == 0) {
             LOGE("invalid ADTS samplingFrequencyIndex: %d", m_header.adts.samplingFrequencyIndex);
             return NO_INIT;

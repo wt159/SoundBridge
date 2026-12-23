@@ -2,10 +2,10 @@
 #include <Optional.hpp>
 #include <Timer.hpp>
 #include <WorkQueue.hpp>
-#include <doctest/doctest.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <doctest/doctest.h>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -264,7 +264,7 @@ TEST_SUITE("Cosmos::WorkQueue")
     TEST_CASE("syncRunTask executes before returning")
     {
         WorkQueue queue;
-        std::atomic<bool> ran{false};
+        std::atomic<bool> ran { false };
         queue.syncRunTask([&ran]() { ran.store(true); });
         CHECK(ran.load());
     }
@@ -275,7 +275,7 @@ TEST_SUITE("Cosmos::WorkQueue")
         queue.shutdown();
         CHECK(queue.startTimerTask(false, 1, []() {}) == WorkQueue::TaskID_Error);
 
-        std::atomic<bool> ran{false};
+        std::atomic<bool> ran { false };
         queue.asyncRunTask([&ran]() { ran.store(true); });
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         CHECK_FALSE(ran.load());
@@ -301,7 +301,7 @@ TEST_SUITE("Cosmos::WorkQueue")
     TEST_CASE("repeat timer fires until stopped")
     {
         WorkQueue queue;
-        std::atomic<int> fired{0};
+        std::atomic<int> fired { 0 };
         WorkQueue::TaskID id = queue.startTimerTask(true, 5, [&fired]() { fired.fetch_add(1); });
         REQUIRE(id != WorkQueue::TaskID_Error);
 
@@ -318,12 +318,10 @@ TEST_SUITE("Cosmos::WorkQueue")
     TEST_CASE("shutdown fulfills pending sync task")
     {
         WorkQueue queue;
-        std::atomic<bool> syncReturned{false};
+        std::atomic<bool> syncReturned { false };
 
         // 占住工作线程 ~300ms，让下面的同步任务有充分时间「已入队、未执行」
-        queue.asyncRunTask([]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        });
+        queue.asyncRunTask([]() { std::this_thread::sleep_for(std::chrono::milliseconds(300)); });
 
         std::thread caller([&queue, &syncReturned]() {
             queue.syncRunTask([]() {});
@@ -356,8 +354,8 @@ TEST_SUITE("Cosmos::WorkQueue")
     TEST_CASE("concurrent async submissions all execute")
     {
         WorkQueue queue;
-        std::atomic<int> executed{0};
-        std::atomic<int> submitted{0};
+        std::atomic<int> executed { 0 };
+        std::atomic<int> submitted { 0 };
 
         std::vector<std::thread> producers;
         for (int p = 0; p < 4; ++p) {
@@ -391,7 +389,7 @@ TEST_SUITE("Cosmos::WorkQueue")
         // 反复起停定时器（MusicPlayer 消费线程的真实使用形态），
         // 判据 = 全程不崩、shutdown 不挂死（由 ctest TIMEOUT 兜底）。
         WorkQueue queue;
-        std::atomic<int> fired{0};
+        std::atomic<int> fired { 0 };
         std::vector<WorkQueue::TaskID> ids;
         for (int i = 0; i < 30; ++i) {
             ids.push_back(

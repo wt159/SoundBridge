@@ -40,9 +40,7 @@ PcmOutputStage::PcmOutputStage(AudioRingBuffer *ring, const AudioSpec &devSpec)
 {
 }
 
-PcmOutputStage::~PcmOutputStage()
-{
-}
+PcmOutputStage::~PcmOutputStage() { }
 
 std::shared_ptr<AudioResample> PcmOutputStage::createResampler()
 {
@@ -66,7 +64,7 @@ bool PcmOutputStage::deviceSpecSupportsResample() const
 
 void PcmOutputStage::resetDeliveryObservation()
 {
-    m_startClock = std::chrono::steady_clock::now();
+    m_startClock    = std::chrono::steady_clock::now();
     m_firstPcmNoted = false;
     m_startToFirstPcmUs.store(0);
 }
@@ -114,9 +112,9 @@ PcmOutputStage::InitOutcome PcmOutputStage::beginTask(ExtractorHelper *extractor
     m_decodedFrames     = 0;
     m_seekBaseMs        = 0;
     // 解出量的计量：源格式每帧字节数与采样率；format 未知的容器在首帧回调里回填。
-    m_decodedRate   = static_cast<uint32_t>(m_srcSpec.sampleRate);
-    m_pcmFrameBytes = static_cast<size_t>(m_srcSpec.numChannel)
-        * static_cast<size_t>(m_srcSpec.bytesPerSample);
+    m_decodedRate       = static_cast<uint32_t>(m_srcSpec.sampleRate);
+    m_pcmFrameBytes
+        = static_cast<size_t>(m_srcSpec.numChannel) * static_cast<size_t>(m_srcSpec.bytesPerSample);
     return InitOutcome::Ok;
 }
 
@@ -153,8 +151,7 @@ uint64_t PcmOutputStage::positionBytesPerMs() const
     if (!deviceSpecSupportsResample() || (m_srcSpec == m_devSpec)) {
         return m_bytesPerMs;
     }
-    return static_cast<uint64_t>(m_devSpec.sampleRate)
-        * static_cast<uint64_t>(m_devSpec.numChannel)
+    return static_cast<uint64_t>(m_devSpec.sampleRate) * static_cast<uint64_t>(m_devSpec.numChannel)
         * static_cast<uint64_t>(m_devSpec.bytesPerSample) / 1000;
 }
 
@@ -182,8 +179,7 @@ uint64_t PcmOutputStage::positionMs() const
     // ring 的 readPos() 只数「本段内被消费端取走的字节」，seek 时会归零；
     // 两者相加才是全程单调的位置，单独用任何一个都会在 seek / 切歌时跳数字。
     const uint64_t consumedThisSegment = m_ring->readPos();
-    return (m_segmentBaseBytes.load(std::memory_order_relaxed) + consumedThisSegment)
-        / bytesPerMs;
+    return (m_segmentBaseBytes.load(std::memory_order_relaxed) + consumedThisSegment) / bytesPerMs;
 }
 
 uint64_t PcmOutputStage::measuredMs() const
@@ -212,8 +208,7 @@ PcmOutputStage::WriteResult PcmOutputStage::writeChunk(const SourcePcmChunk &chu
             frameSpec.bytesPerSample = chunk.spec.bytesPerSample;
             frameSpec.bitsPerSample  = chunk.spec.bitsPerSample;
 
-            if (!(m_srcSpec == frameSpec)
-                || m_srcSpec.bytesPerSample != frameSpec.bytesPerSample) {
+            if (!(m_srcSpec == frameSpec) || m_srcSpec.bytesPerSample != frameSpec.bytesPerSample) {
                 m_srcSpec.sampleRate     = frameSpec.sampleRate;
                 m_srcSpec.numChannel     = frameSpec.numChannel;
                 m_srcSpec.format         = frameSpec.format;
@@ -268,8 +263,7 @@ PcmOutputStage::WriteResult PcmOutputStage::writeChunk(const SourcePcmChunk &chu
         for (size_t i = 0; i < static_cast<size_t>(chunk.spec.samples); ++i) {
             for (int ch = 0; ch < chunk.spec.numChannel; ++ch) {
                 std::memcpy(m_interleaveBuf.data() + offset,
-                            chunk.lineData[ch]
-                                + static_cast<size_t>(chunk.spec.bytesPerSample) * i,
+                            chunk.lineData[ch] + static_cast<size_t>(chunk.spec.bytesPerSample) * i,
                             static_cast<size_t>(chunk.spec.bytesPerSample));
                 offset += static_cast<size_t>(chunk.spec.bytesPerSample);
             }
@@ -284,9 +278,9 @@ PcmOutputStage::WriteResult PcmOutputStage::writeChunk(const SourcePcmChunk &chu
     return result;
 }
 
-PcmOutputStage::WriteOutcome
-PcmOutputStage::writeDecodedBytes(const char *pcm, size_t pcmSize,
-                                  const DecodeCancelProbe &cancel, WriteResult &result)
+PcmOutputStage::WriteOutcome PcmOutputStage::writeDecodedBytes(const char *pcm, size_t pcmSize,
+                                                               const DecodeCancelProbe &cancel,
+                                                               WriteResult &result)
 {
     if (pcm == nullptr || pcmSize == 0) {
         return WriteOutcome::Ok;
@@ -337,8 +331,8 @@ PcmOutputStage::writeDecodedBytes(const char *pcm, size_t pcmSize,
             const size_t grown = resampleLen;
             m_resampleBuf.resize(grown);
             size_t retryLen = grown;
-            ret = resamplePtr->resample((void *)writePtr, writeLen, m_resampleBuf.data(),
-                                        &retryLen);
+            ret         = resamplePtr->resample((void *)writePtr, writeLen, m_resampleBuf.data(),
+                                                &retryLen);
             resampleLen = retryLen;
         }
         if (ret < 0) {

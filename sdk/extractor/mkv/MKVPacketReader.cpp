@@ -11,8 +11,7 @@ extern "C" {
 namespace {
 // 精确键匹配（av_dict_get 默认 ASCII 大小写不敏感、要求整键相等）：`LYRICS-<lang>` /
 // `lyrics-<lang>` 这类语言后缀键与其它自定义键天然不命中（#660 P2）。
-void considerExactKey(AVDictionary *metadata, const char *key,
-                      lyrics_tag::Collector &collector)
+void considerExactKey(AVDictionary *metadata, const char *key, lyrics_tag::Collector &collector)
 {
     if (metadata == nullptr || collector.hasText()) {
         return;
@@ -29,8 +28,8 @@ void MKVPacketReader::collectLyrics(lyrics_tag::Collector &collector) const
     if (m_fmt == nullptr || m_fmt->iformat == nullptr || m_fmt->iformat->name == nullptr) {
         return;
     }
-    AVStream *audioStream = (m_audioIndex >= 0
-                             && m_audioIndex < static_cast<int>(m_fmt->nb_streams))
+    AVStream *audioStream
+        = (m_audioIndex >= 0 && m_audioIndex < static_cast<int>(m_fmt->nb_streams))
         ? m_fmt->streams[m_audioIndex]
         : nullptr;
     const char *demuxer = m_fmt->iformat->name;
@@ -40,11 +39,10 @@ void MKVPacketReader::collectLyrics(lyrics_tag::Collector &collector) const
     //    metadata，键保留原大小写 ⇒ 两处都查；
     //  - Ogg-Opus（demuxer "ogg" 且音频流 codec_id == OPUS）：OpusTags 落音频流 metadata；
     //  - 其余（`.w64` / `.au` / `.nsp` / `.amr` 等）不读歌词，恒空串。
-    const bool isMatroska = std::strstr(demuxer, "matroska") != nullptr
-        || std::strstr(demuxer, "webm") != nullptr;
+    const bool isMatroska
+        = std::strstr(demuxer, "matroska") != nullptr || std::strstr(demuxer, "webm") != nullptr;
     const bool isOggOpus = std::strstr(demuxer, "ogg") != nullptr && audioStream != nullptr
-        && audioStream->codecpar != nullptr
-        && audioStream->codecpar->codec_id == AV_CODEC_ID_OPUS;
+        && audioStream->codecpar != nullptr && audioStream->codecpar->codec_id == AV_CODEC_ID_OPUS;
     if (!isMatroska && !isOggOpus) {
         return;
     }

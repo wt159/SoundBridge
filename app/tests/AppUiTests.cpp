@@ -15,6 +15,7 @@
 //   错误呈现走纯函数 buildErrorMessageBoxText 断言（UI-E2 文案半边）。
 
 #include "FakeCommandPort.hpp"
+#include "TestProcess.hpp"
 #include "listrow.h"
 #include "lyrics.h"
 #include "lyricssession.h"
@@ -23,7 +24,6 @@
 #include "runtimeshape.h"
 #include "subtitlestate.h"
 #include "viewstate.h"
-#include "TestProcess.hpp"
 
 #include "ExtractorFactory.h"
 
@@ -42,13 +42,11 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHelpEvent>
-#include <QMimeData>
-#include <QPainter>
-#include <QToolTip>
-#include <QUrl>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMimeData>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -56,6 +54,8 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QSlider>
+#include <QToolTip>
+#include <QUrl>
 #include <QXmlStreamReader>
 
 #include <algorithm>
@@ -71,39 +71,42 @@ constexpr int kPlayingRole = Qt::UserRole + 1;
 bool sameRowVisual(const listrow::RowVisual &a, const listrow::RowVisual &b)
 {
     return a.paintBackground == b.paintBackground && a.background == b.background
-           && a.paintBar == b.paintBar && a.bar == b.bar && a.boldText == b.boldText;
+        && a.paintBar == b.paintBar && a.bar == b.bar && a.boldText == b.boldText;
 }
 
 // 规格 §1.3 锚点集（mListMask 随死代码删除作废，§7 更正四，不入集）。
 const QStringList kAnchors = {
-    "mListWidget",     "mDurationSlider", "mAutoSkipCheck",     "btn_previous",
-    "btn_play",        "btn_next",        "btn_favorite",       "btn_mode",
-    "btn_menu",        "btn_volume",      "mNowPlayingTitle",   "mNowPlayingSubtitle",
-    "mPositionLabel",  "mDurationLabel",  "mVolumePopup",       "mVolumeSlider",
-    "btn_mute",        "mPlaylistPopup",  "mPanelList",         "btn_clear",
-    "mPanelConfirm",   "btn_confirmClear", "btn_cancelClear",   "btn_add",
-    "mAddPopup",       "btn_addFiles",    "btn_addDir",         "btn_rescan",
-    "btn_addUrl",      "mUrlPopup",       "mUrlEdit",           "btn_urlConfirm",
-    "btn_urlCancel",   "mLyricsView",     "mEmptyHint",         "btn_moveUp",
-    "btn_moveDown",    "mSearchEdit",      "btn_sort",
+    "mListWidget",    "mDurationSlider",  "mAutoSkipCheck",   "btn_previous",
+    "btn_play",       "btn_next",         "btn_favorite",     "btn_mode",
+    "btn_menu",       "btn_volume",       "mNowPlayingTitle", "mNowPlayingSubtitle",
+    "mPositionLabel", "mDurationLabel",   "mVolumePopup",     "mVolumeSlider",
+    "btn_mute",       "mPlaylistPopup",   "mPanelList",       "btn_clear",
+    "mPanelConfirm",  "btn_confirmClear", "btn_cancelClear",  "btn_add",
+    "mAddPopup",      "btn_addFiles",     "btn_addDir",       "btn_rescan",
+    "btn_addUrl",     "mUrlPopup",        "mUrlEdit",         "btn_urlConfirm",
+    "btn_urlCancel",  "mLyricsView",      "mEmptyHint",       "btn_moveUp",
+    "btn_moveDown",   "mSearchEdit",      "btn_sort",
 };
 
 // UI-E6 表驱动：十三个非 Ok 码的文案（9 条可达专属 + 4 条零上报共用 PLAYBACK ERROR），
 // 与 PlayerController::errorReasonText 逐字一致（app/playercontroller.cpp，措辞归 app 层）。
 const QMap<int, QString> kReasonTexts = {
-    {static_cast<int>(soundbridge::ErrorCode::ExtractorUnsupported), "FORMAT NOT SUPPORTED"},
-    {static_cast<int>(soundbridge::ErrorCode::ExtractorInitFailed), "FILE IS DAMAGED - CANNOT PLAY"},
-    {static_cast<int>(soundbridge::ErrorCode::FileOpenFailed), "FILE CANNOT BE OPENED"},
-    {static_cast<int>(soundbridge::ErrorCode::DecodeInitFailed), "FILE CANNOT BE DECODED"},
-    {static_cast<int>(soundbridge::ErrorCode::DataCorrupted), "FILE IS CORRUPTED"},
-    {static_cast<int>(soundbridge::ErrorCode::DataTruncated), "FILE MAY BE INCOMPLETE"},
-    {static_cast<int>(soundbridge::ErrorCode::PlayerNoCurrent), "NO TRACK SELECTED"},
-    {static_cast<int>(soundbridge::ErrorCode::AudioDeviceOpenFailed), "AUDIO DEVICE CANNOT BE OPENED"},
-    {static_cast<int>(soundbridge::ErrorCode::AudioDeviceStartFailed), "AUDIO DEVICE CANNOT BE STARTED"},
-    {static_cast<int>(soundbridge::ErrorCode::ResampleInitFailed), "PLAYBACK ERROR"},
-    {static_cast<int>(soundbridge::ErrorCode::ResampleFailed), "PLAYBACK ERROR"},
-    {static_cast<int>(soundbridge::ErrorCode::PlaylistEmpty), "PLAYBACK ERROR"},
-    {static_cast<int>(soundbridge::ErrorCode::Unknown), "PLAYBACK ERROR"},
+    { static_cast<int>(soundbridge::ErrorCode::ExtractorUnsupported), "FORMAT NOT SUPPORTED" },
+    { static_cast<int>(soundbridge::ErrorCode::ExtractorInitFailed),
+      "FILE IS DAMAGED - CANNOT PLAY" },
+    { static_cast<int>(soundbridge::ErrorCode::FileOpenFailed), "FILE CANNOT BE OPENED" },
+    { static_cast<int>(soundbridge::ErrorCode::DecodeInitFailed), "FILE CANNOT BE DECODED" },
+    { static_cast<int>(soundbridge::ErrorCode::DataCorrupted), "FILE IS CORRUPTED" },
+    { static_cast<int>(soundbridge::ErrorCode::DataTruncated), "FILE MAY BE INCOMPLETE" },
+    { static_cast<int>(soundbridge::ErrorCode::PlayerNoCurrent), "NO TRACK SELECTED" },
+    { static_cast<int>(soundbridge::ErrorCode::AudioDeviceOpenFailed),
+      "AUDIO DEVICE CANNOT BE OPENED" },
+    { static_cast<int>(soundbridge::ErrorCode::AudioDeviceStartFailed),
+      "AUDIO DEVICE CANNOT BE STARTED" },
+    { static_cast<int>(soundbridge::ErrorCode::ResampleInitFailed), "PLAYBACK ERROR" },
+    { static_cast<int>(soundbridge::ErrorCode::ResampleFailed), "PLAYBACK ERROR" },
+    { static_cast<int>(soundbridge::ErrorCode::PlaylistEmpty), "PLAYBACK ERROR" },
+    { static_cast<int>(soundbridge::ErrorCode::Unknown), "PLAYBACK ERROR" },
 };
 
 // 四个不可恢复错误码（ErrorInfo.recoverable == false，UI-E4）。
@@ -114,9 +117,9 @@ const QList<int> kUnrecoverableCodes = {
     static_cast<int>(soundbridge::ErrorCode::DecodeInitFailed),
 };
 
-QString g_musicDir;    // 存在的空曲库根（scanSongs 会下发 addMusicDirectory）
-QString g_missingDir;  // 不存在的曲库根（UI-L6）
-QString g_lyricsDir;   // 歌词素材根（UI-LYR*），与曲库根分开以免被扫描计入
+QString g_musicDir; // 存在的空曲库根（scanSongs 会下发 addMusicDirectory）
+QString g_missingDir; // 不存在的曲库根（UI-L6）
+QString g_lyricsDir; // 歌词素材根（UI-LYR*），与曲库根分开以免被扫描计入
 
 /* LYR 区素材：建临时子目录并返回路径（统一 '/' 分隔符，与 TrackInfo::id 同形态）。 */
 QString makeLyricsDir(const QString &name)
@@ -143,8 +146,8 @@ QPushButton *btnOf(MainWindow *w, const char *name)
 MainWindow *makeWindow(FakeCommandPort *port, const QString &musicDir = g_musicDir)
 {
     AppUiPorts ports;
-    ports.player = port;
-    ports.playerSignals = port;
+    ports.player         = port;
+    ports.playerSignals  = port;
     ports.musicDirectory = musicDir;
     return new MainWindow(ports);
 }
@@ -205,7 +208,10 @@ void seedIni(const QString &key, const QVariant &value)
 /* 形态（§4.1）：marker 在 AppUiTests.exe 旁边，与 product 侧同一判定路径。
    路径直接取 sb_app::portableMarkerPath()，不在这里重写拼接——测试若自己拼一份，
    产品侧改了文件名/位置（kPortableMarkerName）测试不会跟着红，等于没测。 */
-QString portableMarkerPath() { return sb_app::portableMarkerPath(); }
+QString portableMarkerPath()
+{
+    return sb_app::portableMarkerPath();
+}
 
 bool seedPortableMarker()
 {
@@ -217,7 +223,10 @@ bool seedPortableMarker()
     return true;
 }
 
-void removePortableMarker() { QFile::remove(portableMarkerPath()); }
+void removePortableMarker()
+{
+    QFile::remove(portableMarkerPath());
+}
 
 /* 用例中途 QVERIFY 失败会提前返回，靠析构清 marker，避免污染后续用例。 */
 struct PortableMarkerGuard {
@@ -246,7 +255,10 @@ struct TempDirGuard {
     bool m_created;
 };
 
-int topLevelCount() { return QApplication::topLevelWidgets().size(); }
+int topLevelCount()
+{
+    return QApplication::topLevelWidgets().size();
+}
 
 QString pidLogRoot()
 {
@@ -261,7 +273,7 @@ bool waitForLogText(const QString &needle, int timeoutMs = 7000)
     const QDeadlineTimer deadline(timeoutMs);
     while (!deadline.hasExpired()) {
         const QDir dir(pidLogRoot());
-        const QFileInfoList logs = dir.entryInfoList({"*.log"}, QDir::Files);
+        const QFileInfoList logs = dir.entryInfoList({ "*.log" }, QDir::Files);
         for (const QFileInfo &fi : logs) {
             QFile file(fi.absoluteFilePath());
             if (file.open(QIODevice::ReadOnly | QIODevice::Text)
@@ -468,7 +480,7 @@ private:
 void AppUiTests::initTestCase()
 {
     const QString pid = QString::number(sb_test::processId());
-    g_musicDir = QDir::tempPath() + "/app_ui_tests_music_" + pid;
+    g_musicDir        = QDir::tempPath() + "/app_ui_tests_music_" + pid;
     QDir().mkpath(g_musicDir);
     g_missingDir = g_musicDir + "_does_not_exist";
     g_lyricsDir  = QDir::tempPath() + "/app_ui_tests_lyrics_" + pid;
@@ -500,7 +512,7 @@ void AppUiTests::s1_play_pause_stop_checked_and_subtitle()
     m_lastWindow = w.get();
 
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
-    fake.state.subtitle = "NOW PLAYING";
+    fake.state.subtitle    = "NOW PLAYING";
     inject(w.get(), &fake);
     QCOMPARE(btnOf(w.get(), "btn_play")->isChecked(), true);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(), QString("NOW PLAYING"));
@@ -511,7 +523,7 @@ void AppUiTests::s1_play_pause_stop_checked_and_subtitle()
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(), QString("NOW PLAYING"));
 
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Stopped);
-    fake.state.subtitle = "IDLE";
+    fake.state.subtitle    = "IDLE";
     inject(w.get(), &fake);
     QCOMPARE(btnOf(w.get(), "btn_play")->isChecked(), false);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(), QString("IDLE"));
@@ -523,19 +535,19 @@ void AppUiTests::s2_stopped_keeps_title_and_duration()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "Song A");
-    fake.state.trackIds = (QStringList() << "id-a");
+    fake.state.playlist          = (QStringList() << "Song A");
+    fake.state.trackIds          = (QStringList() << "id-a");
     fake.state.currentTrackIndex = 0;
-    fake.state.durationMs = 120000;
-    fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
-    fake.state.subtitle = "NOW PLAYING";
+    fake.state.durationMs        = 120000;
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
+    fake.state.subtitle          = "NOW PLAYING";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingTitle")->text(), QString("Song A"));
     QCOMPARE(w->findChild<QLabel *>("mDurationLabel")->text(), QString("02:00"));
 
     /* 停止：标题与时长保持上一首的值（规格 UI-S2），只有状态与副标题变。 */
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Stopped);
-    fake.state.subtitle = "IDLE";
+    fake.state.subtitle    = "IDLE";
     inject(w.get(), &fake);
     QCOMPARE(btnOf(w.get(), "btn_play")->isChecked(), false);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingTitle")->text(), QString("Song A"));
@@ -548,17 +560,17 @@ void AppUiTests::s3_error_subtitle_clears_on_track_change()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "Bad" << "Good");
-    fake.state.trackIds = (QStringList() << "id-bad" << "id-good");
+    fake.state.playlist          = (QStringList() << "Bad" << "Good");
+    fake.state.trackIds          = (QStringList() << "id-bad" << "id-good");
     fake.state.currentTrackIndex = 0;
-    fake.state.subtitle = "FILE IS DAMAGED - CANNOT PLAY - SKIPPED";
+    fake.state.subtitle          = "FILE IS DAMAGED - CANNOT PLAY - SKIPPED";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(),
              QString("FILE IS DAMAGED - CANNOT PLAY - SKIPPED"));
 
     fake.state.currentTrackIndex = 1;
-    fake.state.subtitle = "NOW PLAYING";
-    fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
+    fake.state.subtitle          = "NOW PLAYING";
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(), QString("NOW PLAYING"));
 }
@@ -655,11 +667,11 @@ void AppUiTests::s9_switching_subtitle_hysteresis_and_settle()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist             = (QStringList() << "A" << "B");
-    fake.state.trackIds             = (QStringList() << "id-a" << "id-b");
-    fake.state.currentTrackIndex    = 0;
-    fake.state.subtitle             = "NOW PLAYING";
-    fake.state.playerState          = static_cast<int>(soundbridge::PlayerState::Playing);
+    fake.state.playlist          = (QStringList() << "A" << "B");
+    fake.state.trackIds          = (QStringList() << "id-a" << "id-b");
+    fake.state.currentTrackIndex = 0;
+    fake.state.subtitle          = "NOW PLAYING";
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
     inject(w.get(), &fake);
 
     QLabel *subtitle = w->findChild<QLabel *>("mNowPlayingSubtitle");
@@ -692,11 +704,11 @@ void AppUiTests::s10_switching_subtitle_cleared_by_empty_and_error()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist             = (QStringList() << "A" << "B");
-    fake.state.trackIds             = (QStringList() << "id-a" << "id-b");
-    fake.state.currentTrackIndex    = 0;
-    fake.state.subtitle             = "NOW PLAYING";
-    fake.state.playerState          = static_cast<int>(soundbridge::PlayerState::Playing);
+    fake.state.playlist          = (QStringList() << "A" << "B");
+    fake.state.trackIds          = (QStringList() << "id-a" << "id-b");
+    fake.state.currentTrackIndex = 0;
+    fake.state.subtitle          = "NOW PLAYING";
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Playing);
     inject(w.get(), &fake);
 
     QLabel *subtitle = w->findChild<QLabel *>("mNowPlayingSubtitle");
@@ -848,7 +860,7 @@ void AppUiTests::s11_position_frames_only_advance_position()
 
     /* 身份不变、只推进位置的连续帧。 */
     for (int second = 1; second <= 50; ++second) {
-        fake.state.positionMs        = qulonglong(second) * 1000;
+        fake.state.positionMs = qulonglong(second) * 1000;
         inject(w.get(), &fake);
     }
 
@@ -894,10 +906,10 @@ void AppUiTests::s12_position_frames_keep_duration_snapshot()
     const QVector<qulonglong> durationsBefore = fake.state.playlistDurationsMs;
     bool payloadStable                        = true;
     for (int second = 1; second <= 1000; ++second) {
-        fake.state.positionMs        = qulonglong(second) * 1000;
+        fake.state.positionMs = qulonglong(second) * 1000;
         inject(w.get(), &fake);
         payloadStable = payloadStable && (fake.state.playlistDurationsMs == durationsBefore)
-                        && (list->item(0) == firstItem) && (list->count() == 1000);
+            && (list->item(0) == firstItem) && (list->count() == 1000);
     }
     QVERIFY(payloadStable);
 
@@ -929,7 +941,7 @@ void AppUiTests::l2_second_row_selected_and_playing_marker()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "Row 0" << "Row 1" << "Row 2");
+    fake.state.playlist          = (QStringList() << "Row 0" << "Row 1" << "Row 2");
     fake.state.currentTrackIndex = 1;
     inject(w.get(), &fake);
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
@@ -945,7 +957,7 @@ void AppUiTests::l3_click_current_row_issues_select_track()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "Row 0" << "Row 1");
+    fake.state.playlist          = (QStringList() << "Row 0" << "Row 1");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
@@ -961,10 +973,10 @@ void AppUiTests::l4_list_click_forwards_index_without_side_effects()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "Row 0" << "Row 1" << "Row 2");
+    fake.state.playlist          = (QStringList() << "Row 0" << "Row 1" << "Row 2");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
-    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
+    QListWidget *list          = w->findChild<QListWidget *>("mListWidget");
     const int baselineTopLevel = topLevelCount();
 
     QVERIFY(QMetaObject::invokeMethod(w.get(), "listItemClicked",
@@ -986,7 +998,7 @@ void AppUiTests::l5_far_row_scrolled_into_view()
     for (int i = 0; i < 100; ++i) {
         rows.append(QString("Track %1").arg(i, 3, 10, QLatin1Char('0')));
     }
-    fake.state.playlist = rows;
+    fake.state.playlist          = rows;
     fake.state.currentTrackIndex = 90;
     inject(w.get(), &fake);
 
@@ -1095,7 +1107,7 @@ void AppUiTests::l8_duration_slot_format_and_layout()
         /* 下面三条「自取即断言」是本用例四条变异的抓手：把行宽换成常量、把内边距
            写死 8、把字体换成 `QApplication::font()`，任一发生都会在这里红。 */
         const QFontMetrics metrics(list->font()); // 生产字体，不是 qApp 默认值
-        const int padding = delegate->padding();  // 生产内边距，不在用例里写 8 / 6
+        const int padding = delegate->padding(); // 生产内边距，不在用例里写 8 / 6
         const int rowW    = list->viewport()->width(); // 生产行宽，不写 310 / 288
         QCOMPARE(metrics.height(), QFontMetrics(list->font()).height());
         QCOMPARE(padding, delegate->padding());
@@ -1123,9 +1135,9 @@ void AppUiTests::l8_duration_slot_format_and_layout()
             const QString format = info.suffix();
             const QString name   = info.completeBaseName() + "." + format;
             const QString shown  = listrow::elidedName(metrics, name, nameW);
-            QVERIFY2(shown.endsWith("." + format),
-                     qPrintable(tag + "format segment lost for media '" + name + "' → '" + shown
-                                + "'"));
+            QVERIFY2(
+                shown.endsWith("." + format),
+                qPrintable(tag + "format segment lost for media '" + name + "' → '" + shown + "'"));
         }
 
         /* 批二：每个已注册扩展名配超长基名 ⇒ 必然省略，且尾部仍保住格式段。 */
@@ -1150,7 +1162,7 @@ void AppUiTests::l9_duration_snapshot_drives_slot_and_tooltip()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "a.flac" << "b.mp3" << "c.wav" << "d.ogg");
+    fake.state.playlist            = (QStringList() << "a.flac" << "b.mp3" << "c.wav" << "d.ogg");
     /* 三态：正常值 / 0 = 未知 / 快照短于列表（缺项按 0）。 */
     fake.state.playlistDurationsMs = QVector<qulonglong>() << 215000 << 0 << 65000;
     inject(w.get(), &fake);
@@ -1174,8 +1186,7 @@ void AppUiTests::l9_duration_snapshot_drives_slot_and_tooltip()
 
     /* 目录快照同批注入 ⇒ 追加第三行；空目录仍为两行（§3.1 注记第 3 条）。 */
     fake.state.playlistDirectories = QStringList()
-                                     << (g_musicDir + "/A/") << QString() << (g_musicDir + "/B/")
-                                     << QString();
+        << (g_musicDir + "/A/") << QString() << (g_musicDir + "/B/") << QString();
     inject(w.get(), &fake);
     QCOMPARE(list->item(0)->toolTip(), QString("a.flac\n03:35\nA/"));
     QCOMPARE(list->item(1)->toolTip(), QString("b.mp3\n--:--"));
@@ -1184,7 +1195,7 @@ void AppUiTests::l9_duration_snapshot_drives_slot_and_tooltip()
     /* 空快照：整表按未知渲染，不越界、不抛异常。 */
     fake.state.playlist            = (QStringList() << "e.mp3" << "f.mp3");
     fake.state.playlistDurationsMs = QVector<qulonglong>();
-    fake.state.playlistDirectories  = QStringList();
+    fake.state.playlistDirectories = QStringList();
     inject(w.get(), &fake);
     QCOMPARE(list->count(), 2);
     QCOMPARE(list->item(0)->data(listrow::kRoleDuration).toULongLong(), qulonglong(0));
@@ -1301,8 +1312,9 @@ void AppUiTests::l12_empty_hint_three_tiers()
        也不判文案的字面宽度（offscreen 字体库 0 族，§9.7.3 第 5 条）——宽度只判
        「不超视口」这层相对关系。 */
 
-    /* 样式表必须包住**构造**（§7 更正九第 6–7 条 / [#493](https://github.com/wt159/SoundBridge/issues/493)）：
-       运行期重装样式表会重新 polish，把「子控件在祖先命名前被 polish」这类缺陷整平；
+    /* 样式表必须包住**构造**（§7 更正九第 6–7 条 /
+       [#493](https://github.com/wt159/SoundBridge/issues/493)）： 运行期重装样式表会重新
+       polish，把「子控件在祖先命名前被 polish」这类缺陷整平；
        作用域若只包断言，缺陷态与正常态在判据里长得一样。 */
     StyleSheetScope styled(qssText());
     QVERIFY2(!qApp->styleSheet().isEmpty(),
@@ -1319,12 +1331,12 @@ void AppUiTests::l12_empty_hint_three_tiers()
         QString text;
     };
     QList<TierCase> cases;
-    cases << TierCase{QStringLiteral("tier 1: no library root"), QString(), true,
-                      QStringLiteral("NO LIBRARY FOLDER")}
-          << TierCase{QStringLiteral("tier 2: library root missing"), g_missingDir, true,
-                      QStringLiteral("LIBRARY FOLDER MISSING")}
-          << TierCase{QStringLiteral("data state: root exists but zero rows"), g_musicDir, false,
-                      QString()};
+    cases << TierCase { QStringLiteral("tier 1: no library root"), QString(), true,
+                        QStringLiteral("NO LIBRARY FOLDER") }
+          << TierCase { QStringLiteral("tier 2: library root missing"), g_missingDir, true,
+                        QStringLiteral("LIBRARY FOLDER MISSING") }
+          << TierCase { QStringLiteral("data state: root exists but zero rows"), g_musicDir, false,
+                        QString() };
 
     for (const TierCase &c : cases) {
         FakeCommandPort fake;
@@ -1406,7 +1418,7 @@ void AppUiTests::t1_play_click_sends_playpause()
     QCOMPARE(fake.countOf("playPause"), 1);
 
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
-    fake.state.subtitle = "NOW PLAYING";
+    fake.state.subtitle    = "NOW PLAYING";
     inject(w.get(), &fake);
     QCOMPARE(btnOf(w.get(), "btn_play")->isChecked(), true);
 }
@@ -1420,7 +1432,7 @@ void AppUiTests::t2_pause_click_unchecks_but_keeps_subtitle()
     QTest::qWait(30);
 
     fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Playing);
-    fake.state.subtitle = "NOW PLAYING";
+    fake.state.subtitle    = "NOW PLAYING";
     inject(w.get(), &fake);
     QTest::mouseClick(btnOf(w.get(), "btn_play"), Qt::LeftButton);
     QCOMPARE(fake.countOf("playPause"), 1);
@@ -1435,7 +1447,7 @@ void AppUiTests::t3_empty_list_transport_clicks_no_change()
 {
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
-    m_lastWindow = w.get();
+    m_lastWindow               = w.get();
     const int baselineTopLevel = topLevelCount();
 
     QTest::mouseClick(btnOf(w.get(), "btn_previous"), Qt::LeftButton);
@@ -1473,9 +1485,9 @@ void AppUiTests::t5_mode_button_tooltip_cycle()
     w->show();
     QTest::qWait(30);
 
-    const QStringList expected = {"Playback mode: Loop", "Playback mode: Random",
-        "Playback mode: Single Once", "Playback mode: Single Loop",
-        "Playback mode: Sequential"};
+    const QStringList expected
+        = { "Playback mode: Loop", "Playback mode: Random", "Playback mode: Single Once",
+            "Playback mode: Single Loop", "Playback mode: Sequential" };
     QPushButton *mode = btnOf(w.get(), "btn_mode");
     for (const QString &tip : expected) {
         QTest::mouseClick(mode, Qt::LeftButton);
@@ -1494,9 +1506,9 @@ void AppUiTests::t6_mode_and_autoskip_survive_restart()
         w1->show();
         QTest::qWait(30);
         QTest::mouseClick(btnOf(w1.get(), "btn_mode"), Qt::LeftButton);
-        w1->findChild<QCheckBox *>("mAutoSkipCheck")->click(); /* 几何无关激活（Linux runner 字体度量下中心点击会脱靶） */
-        QCOMPARE(fake1.state.playbackMode,
-                 static_cast<int>(soundbridge::PlaybackMode::Loop));
+        w1->findChild<QCheckBox *>("mAutoSkipCheck")
+            ->click(); /* 几何无关激活（Linux runner 字体度量下中心点击会脱靶） */
+        QCOMPARE(fake1.state.playbackMode, static_cast<int>(soundbridge::PlaybackMode::Loop));
         QCOMPARE(fake1.state.autoSkipOnError, false);
         w1->close(); /* closeEvent 落盘（§6.1） */
     }
@@ -1522,7 +1534,8 @@ void AppUiTests::t7_autoskip_single_call_discipline()
 
     w->show();
     QTest::qWait(30);
-    w->findChild<QCheckBox *>("mAutoSkipCheck")->click(); /* 几何无关激活（Linux runner 字体度量下中心点击会脱靶） */
+    w->findChild<QCheckBox *>("mAutoSkipCheck")
+        ->click(); /* 几何无关激活（Linux runner 字体度量下中心点击会脱靶） */
     QCOMPARE(fake.countOf("setAutoSkipOnError"), 2);
 
     /* SDK 回写同值（blockSignals 守卫）：不产生第二次 setAutoSkipOnError。 */
@@ -1536,11 +1549,11 @@ void AppUiTests::e1_autoskip_error_logs_trace_and_no_modal()
 {
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
-    m_lastWindow = w.get();
+    m_lastWindow               = w.get();
     const int baselineTopLevel = topLevelCount();
 
-    fake.emitError(static_cast<int>(soundbridge::ErrorCode::ExtractorInitFailed), "detail",
-                   0, "bad.wav", "trace-e1", true);
+    fake.emitError(static_cast<int>(soundbridge::ErrorCode::ExtractorInitFailed), "detail", 0,
+                   "bad.wav", "trace-e1", true);
     QCOMPARE(topLevelCount(), baselineTopLevel); /* autoSkip 开：无弹窗 */
     QVERIFY(waitForLogText("auto-skip error trace=trace-e1"));
 }
@@ -1553,8 +1566,8 @@ void AppUiTests::e2_message_box_fields_and_stopped_subtitle()
 
     /* 文案半边（纯函数）：六个字段齐全。呈现半边永久人工（§9.7.5）。 */
     const QString text = MainWindow::buildErrorMessageBoxText(
-        static_cast<int>(soundbridge::ErrorCode::FileOpenFailed), "detail-x", 7,
-        "C:/music/x.wav", "t-9");
+        static_cast<int>(soundbridge::ErrorCode::FileOpenFailed), "detail-x", 7, "C:/music/x.wav",
+        "t-9");
     QVERIFY2(text.startsWith("Message: "), qPrintable(text));
     QVERIFY(text.contains("Module: "));
     QVERIFY(text.contains("Severity: "));
@@ -1608,9 +1621,9 @@ void AppUiTests::e5_batch_summary_is_uppercase_detail_only()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    const QString subtitle = PlayerController::composeErrorSubtitle(
-        soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1, "3 files cannot be played",
-        QString());
+    const QString subtitle
+        = PlayerController::composeErrorSubtitle(soundbridge::ErrorCode::ExtractorUnsupported, true,
+                                                 0, -1, "3 files cannot be played", QString());
     QCOMPARE(subtitle, QString("3 FILES CANNOT BE PLAYED"));
 
     fake.state.subtitle = subtitle;
@@ -1625,8 +1638,8 @@ void AppUiTests::e6_reason_texts_are_distinct_and_exact()
     QMapIterator<int, QString> it(kReasonTexts);
     while (it.hasNext()) {
         it.next();
-        const QString actual = PlayerController::errorReasonText(
-            static_cast<soundbridge::ErrorCode>(it.key()));
+        const QString actual
+            = PlayerController::errorReasonText(static_cast<soundbridge::ErrorCode>(it.key()));
         QCOMPARE(actual, it.value());
         distinct.insert(actual);
     }
@@ -1652,17 +1665,17 @@ void AppUiTests::e7_error_subtitle_restored_after_next_track()
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
     m_lastWindow = w.get();
 
-    fake.state.playlist = (QStringList() << "Bad" << "Next");
-    fake.state.trackIds = (QStringList() << "id-bad" << "id-next");
+    fake.state.playlist          = (QStringList() << "Bad" << "Next");
+    fake.state.trackIds          = (QStringList() << "id-bad" << "id-next");
     fake.state.currentTrackIndex = 0;
-    fake.state.subtitle = "FORMAT NOT SUPPORTED - SKIPPED";
+    fake.state.subtitle          = "FORMAT NOT SUPPORTED - SKIPPED";
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(),
              QString("FORMAT NOT SUPPORTED - SKIPPED"));
 
     fake.state.currentTrackIndex = 1;
-    fake.state.subtitle = "IDLE";
-    fake.state.playerState = static_cast<int>(soundbridge::PlayerState::Stopped);
+    fake.state.subtitle          = "IDLE";
+    fake.state.playerState       = static_cast<int>(soundbridge::PlayerState::Stopped);
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingSubtitle")->text(), QString("IDLE"));
 }
@@ -1694,7 +1707,8 @@ void AppUiTests::p2_geometry_mode_autoskip_roundtrip()
         QTest::qWait(30);
         w1->resize(1100, 720);
         QTest::mouseClick(btnOf(w1.get(), "btn_mode"), Qt::LeftButton);
-        w1->findChild<QCheckBox *>("mAutoSkipCheck")->click(); /* 几何无关激活（Linux runner 字体度量下中心点击会脱靶） */
+        w1->findChild<QCheckBox *>("mAutoSkipCheck")
+            ->click(); /* 几何无关激活（Linux runner 字体度量下中心点击会脱靶） */
         w1->close();
     }
 
@@ -1739,8 +1753,8 @@ void AppUiTests::p5_settings_key_set_is_exact()
     const QStringList allKeys = QSettings().allKeys();
     const QSet<QString> keys(allKeys.cbegin(), allKeys.cend());
     const QSet<QString> expected = {
-        "window/geometry", "window/maximized", "playback/auto_skip_on_error",
-        "playback/mode", "playback/volume", "playback/muted", "library/favorites",
+        "window/geometry", "window/maximized", "playback/auto_skip_on_error", "playback/mode",
+        "playback/volume", "playback/muted",   "library/favorites",
     };
     QCOMPARE(keys, expected);
 }
@@ -1755,7 +1769,7 @@ void AppUiTests::p6_minimum_size_no_overlap_and_scrollable()
     for (int i = 0; i < 100; ++i) {
         rows.append(QString("Track %1").arg(i, 3, 10, QLatin1Char('0')));
     }
-    fake.state.playlist = rows;
+    fake.state.playlist          = rows;
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
@@ -1764,11 +1778,11 @@ void AppUiTests::p6_minimum_size_no_overlap_and_scrollable()
     QTest::qWait(80);
 
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
-    QSlider *slider = w->findChild<QSlider *>("mDurationSlider");
+    QSlider *slider   = w->findChild<QSlider *>("mDurationSlider");
     QVERIFY(list->verticalScrollBar()->isVisible());
     QCOMPARE(list->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
 
-    const QRect frame = w->rect();
+    const QRect frame       = w->rect();
     const auto insideWindow = [&w, &frame](QWidget *widget) {
         const QPoint topLeft = widget->mapTo(w.get(), QPoint(0, 0));
         return frame.contains(topLeft)
@@ -1799,7 +1813,7 @@ void AppUiTests::v1_two_columns_ordered_and_visible()
     QTest::qWait(50);
 
     QListWidget *list = w->findChild<QListWidget *>("mListWidget");
-    QSlider *slider = w->findChild<QSlider *>("mDurationSlider");
+    QSlider *slider   = w->findChild<QSlider *>("mDurationSlider");
     QVERIFY(list->isVisible());
     QVERIFY(slider->isVisible());
     QVERIFY(list->mapTo(w.get(), QPoint(0, 0)).x() < slider->mapTo(w.get(), QPoint(0, 0)).x());
@@ -1821,7 +1835,7 @@ void AppUiTests::v2_minimum_size_scrollbar_and_bounds()
     for (int i = 0; i < 100; ++i) {
         rows.append(QString("Track %1").arg(i, 3, 10, QLatin1Char('0')));
     }
-    fake.state.playlist = rows;
+    fake.state.playlist          = rows;
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
@@ -1845,8 +1859,8 @@ void AppUiTests::v2_minimum_size_scrollbar_and_bounds()
        「零垂直增量」不是免检理由——搜索行吃掉的是**列表**高度，控件自己若被裁掉，
        列表反而更「完整」，上面那条断言看不出来。这里把三个量分别锁住：
        整行在窗口内、同一行内互不重叠、整行在列表之上且不压列表。 */
-    QLineEdit *search   = w->findChild<QLineEdit *>("mSearchEdit");
-    QPushButton *sort   = w->findChild<QPushButton *>("btn_sort");
+    QLineEdit *search = w->findChild<QLineEdit *>("mSearchEdit");
+    QPushButton *sort = w->findChild<QPushButton *>("btn_sort");
     QVERIFY(search != nullptr && sort != nullptr);
     QVERIFY(search->isVisible() && sort->isVisible());
     const QRect searchRect(search->mapTo(w.get(), QPoint(0, 0)), search->size());
@@ -1872,7 +1886,8 @@ void AppUiTests::v2_minimum_size_scrollbar_and_bounds()
              "search box and sort button must share one row");
     QVERIFY2(!searchRect.intersects(sortRect), "search box and sort button overlap");
     /* `btn_sort` 在右端：它的右边缘不得落在搜索框内。 */
-    QVERIFY2(sortRect.right() >= searchRect.right(), "sort button must sit right of the search box");
+    QVERIFY2(sortRect.right() >= searchRect.right(),
+             "sort button must sit right of the search box");
     /* 整行在列表之上，且不与列表相交（否则「无重叠」不成立）。 */
     QVERIFY2(searchRect.bottom() <= listRect.top(), "search row must sit above the list");
     QVERIFY2(!searchRect.intersects(listRect) && !sortRect.intersects(listRect),
@@ -1891,10 +1906,10 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
 {
     /* 半自动口径（§9.7.2 注记 / §7 更正五）：判通道三元组 (背景, 竖条, 字重)，
        不判「三种状态色两两不同」——选中与播放中共用背景是设计，不是回归。 */
-    const MainWindow::ListRowStyle none = MainWindow::listRowStyle(false, false, false);
-    const MainWindow::ListRowStyle hover = MainWindow::listRowStyle(true, false, false);
-    const MainWindow::ListRowStyle select = MainWindow::listRowStyle(false, true, false);
-    const MainWindow::ListRowStyle playing = MainWindow::listRowStyle(false, false, true);
+    const MainWindow::ListRowStyle none          = MainWindow::listRowStyle(false, false, false);
+    const MainWindow::ListRowStyle hover         = MainWindow::listRowStyle(true, false, false);
+    const MainWindow::ListRowStyle select        = MainWindow::listRowStyle(false, true, false);
+    const MainWindow::ListRowStyle playing       = MainWindow::listRowStyle(false, false, true);
     const MainWindow::ListRowStyle selectPlaying = MainWindow::listRowStyle(false, true, true);
 
     /* ① 无状态不画任何东西；hover 只动背景（不改字重、不出竖条）。 */
@@ -1936,7 +1951,7 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
     m_lastWindow = w.get();
     fake.state.playlist.clear();
     fake.state.playlist << "Track" << "Track" << "Track"; /* 同文本，排除字串差异干扰取色 */
-    fake.state.currentTrackIndex = 0;                     /* 第 0 行 = 播放中 */
+    fake.state.currentTrackIndex = 0; /* 第 0 行 = 播放中 */
     inject(w.get(), &fake);
     w->resize(1200, 720);
     w->show();
@@ -1975,9 +1990,9 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
     const QImage selectImg  = paintRow(1, QStyle::State_Selected);
     const QImage playingImg = paintRow(0, QStyle::State_None);
 
-    const QColor plainPixel   = bgOf(plainImg, bgPoint(1));
-    const QColor hoverPixel   = bgOf(hoverImg, bgPoint(1));
-    const QColor selectPixel  = bgOf(selectImg, bgPoint(1));
+    const QColor plainPixel  = bgOf(plainImg, bgPoint(1));
+    const QColor hoverPixel  = bgOf(hoverImg, bgPoint(1));
+    const QColor selectPixel = bgOf(selectImg, bgPoint(1));
     QVERIFY2(hoverPixel != plainPixel, "hover 未改变背景");
     QVERIFY2(selectPixel != plainPixel, "选中未改变背景");
     QVERIFY2(selectPixel != hoverPixel, "选中与 hover 背景相同");
@@ -2000,9 +2015,9 @@ void AppUiTests::v4_state_channels_pairwise_distinct()
 
 void AppUiTests::v5_every_transport_button_has_qss_icon()
 {
-    const QStringList names = {"btn_previous", "btn_play",    "btn_next", "btn_favorite",
-        "btn_mode", "btn_menu", "btn_volume"};
-    const QString qss = qssText();
+    const QStringList names = { "btn_previous", "btn_play", "btn_next",  "btn_favorite",
+                                "btn_mode",     "btn_menu", "btn_volume" };
+    const QString qss       = qssText();
     QVERIFY(!qss.isEmpty());
     for (const QString &name : names) {
         QVERIFY2(qss.contains(QString("QPushButton#%1").arg(name)),
@@ -2047,7 +2062,7 @@ void AppUiTests::v6_qss_selectors_stay_within_anchors()
 
     /* ⑥ 样式来源唯一（§7 更正五第 3 条）：除 main.cpp 的装载点外，app 层不得出现
        运行期 setStyleSheet——它绕过 qss，选择器约束与锚点扫描都管不到。 */
-    QDirIterator sources(QString(SB_APP_SOURCE_DIR), {"*.cpp", "*.h"}, QDir::Files);
+    QDirIterator sources(QString(SB_APP_SOURCE_DIR), { "*.cpp", "*.h" }, QDir::Files);
     while (sources.hasNext()) {
         const QString path = sources.next();
         if (path.endsWith("/main.cpp")) {
@@ -2070,7 +2085,8 @@ void AppUiTests::v7_qrc_files_exist_on_disk()
     QXmlStreamReader xml(&qrc);
     QStringList files;
     while (!xml.atEnd()) {
-        if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == QLatin1String("file")) {
+        if (xml.readNext() == QXmlStreamReader::StartElement
+            && xml.name() == QLatin1String("file")) {
             files.append(xml.readElementText());
         }
     }
@@ -2126,7 +2142,7 @@ void AppUiTests::v10_popup_flags_esc_and_focus_return()
     w->show();
     QTest::qWait(50);
 
-    VolumePopup *volume = w->findChild<VolumePopup *>("mVolumePopup");
+    VolumePopup *volume  = w->findChild<VolumePopup *>("mVolumePopup");
     PlaylistPopup *panel = w->findChild<PlaylistPopup *>("mPlaylistPopup");
     QVERIFY(volume->windowFlags().testFlag(Qt::Popup));
     QVERIFY(panel->windowFlags().testFlag(Qt::Popup));
@@ -2158,10 +2174,8 @@ void AppUiTests::v11_popup_placement_pure_and_initial_focus()
     QCOMPARE(flipped.flippedBelow, true);
 
     /* 水平钳制：右侧越界拉回可用区域，左侧越界贴左。 */
-    QCOMPARE(placeNearAnchor(QRect(1880, 600, 100, 40), area, panel, 8).topLeft,
-             QPoint(1719, 462));
-    QCOMPARE(placeNearAnchor(QRect(-50, 600, 100, 40), area, panel, 8).topLeft,
-             QPoint(0, 462));
+    QCOMPARE(placeNearAnchor(QRect(1880, 600, 100, 40), area, panel, 8).topLeft, QPoint(1719, 462));
+    QCOMPARE(placeNearAnchor(QRect(-50, 600, 100, 40), area, panel, 8).topLeft, QPoint(0, 462));
 
     /* 垂直钳制：翻到下方后底部越界，拉回到可用区域底边。 */
     const QRect shortArea(0, 0, 300, 200);
@@ -2181,23 +2195,26 @@ void AppUiTests::v11_popup_placement_pure_and_initial_focus()
     m_lastWindow = w.get();
     w->show();
     QTest::qWait(30);
-    fake.state.playlist = (QStringList() << "A" << "B");
+    fake.state.playlist          = (QStringList() << "A" << "B");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
-    VolumePopup *volume = w->findChild<VolumePopup *>("mVolumePopup");
+    VolumePopup *volume       = w->findChild<VolumePopup *>("mVolumePopup");
     PlaylistPopup *panelPopup = w->findChild<PlaylistPopup *>("mPlaylistPopup");
-    QWidget *addPopup = w->findChild<QWidget *>("mAddPopup");
-    QWidget *urlPopup = w->findChild<QWidget *>("mUrlPopup");
-    QVERIFY(volume != nullptr && panelPopup != nullptr && addPopup != nullptr && urlPopup != nullptr);
+    QWidget *addPopup         = w->findChild<QWidget *>("mAddPopup");
+    QWidget *urlPopup         = w->findChild<QWidget *>("mUrlPopup");
+    QVERIFY(volume != nullptr && panelPopup != nullptr && addPopup != nullptr
+            && urlPopup != nullptr);
 
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_volume_clicked"));
-    QCOMPARE(volume->focusWidget(), static_cast<QWidget *>(volume->findChild<QWidget *>("mVolumeSlider")));
+    QCOMPARE(volume->focusWidget(),
+             static_cast<QWidget *>(volume->findChild<QWidget *>("mVolumeSlider")));
     volume->hide();
     QTest::qWait(20);
 
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
-    QCOMPARE(panelPopup->focusWidget(), static_cast<QWidget *>(panelPopup->findChild<QWidget *>("mPanelList")));
+    QCOMPARE(panelPopup->focusWidget(),
+             static_cast<QWidget *>(panelPopup->findChild<QWidget *>("mPanelList")));
     panelPopup->hide();
     QTest::qWait(20);
 
@@ -2207,7 +2224,8 @@ void AppUiTests::v11_popup_placement_pure_and_initial_focus()
     QTest::qWait(20);
 
     QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
-    QCOMPARE(urlPopup->focusWidget(), static_cast<QWidget *>(urlPopup->findChild<QWidget *>("mUrlEdit")));
+    QCOMPARE(urlPopup->focusWidget(),
+             static_cast<QWidget *>(urlPopup->findChild<QWidget *>("mUrlEdit")));
     urlPopup->hide();
     QTest::qWait(20);
 }
@@ -2236,8 +2254,8 @@ void AppUiTests::f2_favorite_survives_restart()
         std::unique_ptr<MainWindow> w1(makeWindow(&fake1));
         w1->show();
         QTest::qWait(30);
-        fake1.state.playlist = (QStringList() << "Track A");
-        fake1.state.trackIds = (QStringList() << "track-a");
+        fake1.state.playlist          = (QStringList() << "Track A");
+        fake1.state.trackIds          = (QStringList() << "track-a");
         fake1.state.currentTrackIndex = 0;
         inject(w1.get(), &fake1);
         QVERIFY(btnOf(w1.get(), "btn_favorite")->isEnabled());
@@ -2250,9 +2268,9 @@ void AppUiTests::f2_favorite_survives_restart()
 
     FakeCommandPort fake2;
     std::unique_ptr<MainWindow> w2(makeWindow(&fake2));
-    m_lastWindow = w2.get();
-    fake2.state.playlist = (QStringList() << "Track A");
-    fake2.state.trackIds = (QStringList() << "track-a");
+    m_lastWindow                  = w2.get();
+    fake2.state.playlist          = (QStringList() << "Track A");
+    fake2.state.trackIds          = (QStringList() << "track-a");
     fake2.state.currentTrackIndex = 0;
     inject(w2.get(), &fake2);
     QCOMPARE(btnOf(w2.get(), "btn_favorite")->isChecked(), true);
@@ -2266,8 +2284,8 @@ void AppUiTests::f3_favorite_marker_follows_track_switch()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B");
-    fake.state.trackIds = (QStringList() << "id-a" << "id-b");
+    fake.state.playlist          = (QStringList() << "A" << "B");
+    fake.state.trackIds          = (QStringList() << "id-a" << "id-b");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QTest::mouseClick(btnOf(w.get(), "btn_favorite"), Qt::LeftButton);
@@ -2384,7 +2402,7 @@ void AppUiTests::m2_panel_rows_and_bold_current()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 1;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -2473,7 +2491,7 @@ void AppUiTests::m3_panel_row_click_selects_and_closes()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C" << "D");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C" << "D");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -2506,7 +2524,7 @@ void AppUiTests::m4_panel_highlight_follows_next()
     for (int i = 0; i < 40; ++i) {
         rows.append(QString("Track %1").arg(i, 2, 10, QLatin1Char('0')));
     }
-    fake.state.playlist = rows;
+    fake.state.playlist          = rows;
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -2518,7 +2536,8 @@ void AppUiTests::m4_panel_highlight_follows_next()
        读 `font().bold()` 等于读常量，判不出跟随。 */
     QVERIFY(panelList->item(30)->data(listrow::kRolePlaying).toBool());
     QVERIFY(!panelList->item(0)->data(listrow::kRolePlaying).toBool());
-    QVERIFY(panelList->visualItemRect(panelList->item(30)).intersects(panelList->viewport()->rect()));
+    QVERIFY(
+        panelList->visualItemRect(panelList->item(30)).intersects(panelList->viewport()->rect()));
 }
 
 void AppUiTests::m5_both_popups_are_qt_popup_and_esc_closes()
@@ -2529,11 +2548,11 @@ void AppUiTests::m5_both_popups_are_qt_popup_and_esc_closes()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
-    VolumePopup *volume = w->findChild<VolumePopup *>("mVolumePopup");
+    VolumePopup *volume  = w->findChild<VolumePopup *>("mVolumePopup");
     PlaylistPopup *panel = w->findChild<PlaylistPopup *>("mPlaylistPopup");
     QVERIFY(volume->windowFlags().testFlag(Qt::Popup));
     QVERIFY(panel->windowFlags().testFlag(Qt::Popup));
@@ -2562,8 +2581,8 @@ void AppUiTests::m6_panel_shares_duration_slot()
     fake.state.playlist            = (QStringList() << "A.flac" << "B.mp3" << "C.wav");
     fake.state.playlistDurationsMs = QVector<qulonglong>() << 215000 << 0 << 65000;
     fake.state.playlistDirectories = QStringList()
-                                     << (g_musicDir + "/x/") << QString() << (g_musicDir + "/y/");
-    fake.state.currentTrackIndex   = 1;
+        << (g_musicDir + "/x/") << QString() << (g_musicDir + "/y/");
+    fake.state.currentTrackIndex = 1;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
 
@@ -2627,7 +2646,7 @@ void AppUiTests::m7_panel_row_visual_matches_main_list()
     QCOMPARE(playing.bar, QColor(94, 220, 243, 200));
 
     /* 叠加态：背景来自「当前行」，字重与竖条来自「播放」，语义各占一个通道。 */
-    QVERIFY(sameRowVisual(both, cursor) == false);   /* bold 与 bar 不同 */
+    QVERIFY(sameRowVisual(both, cursor) == false); /* bold 与 bar 不同 */
     QCOMPARE(both.background, cursor.background);
     QVERIFY(both.boldText);
     QVERIFY(both.paintBar);
@@ -2643,9 +2662,9 @@ void AppUiTests::m7_panel_row_visual_matches_main_list()
 
     /* 主列表转调后与共享映射**逐项同一**（不再是「只多一条竖条」）。 */
     for (int mask = 0; mask < 8; ++mask) {
-        const bool h = (mask & 1) != 0;
-        const bool s = (mask & 2) != 0;
-        const bool p = (mask & 4) != 0;
+        const bool h                     = (mask & 1) != 0;
+        const bool s                     = (mask & 2) != 0;
+        const bool p                     = (mask & 4) != 0;
         const listrow::RowVisual shared  = listrow::rowVisual(h, s, p);
         const MainWindow::ListRowStyle m = MainWindow::listRowStyle(h, s, p);
         QCOMPARE(m.paintBackground, shared.paintBackground);
@@ -2740,7 +2759,7 @@ void AppUiTests::d1_main_list_delete_removes_current_row()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
@@ -2781,7 +2800,7 @@ void AppUiTests::d2_delete_without_selection_is_a_no_op()
     QCOMPARE(fake.countOf("removeTrack"), 0);
 
     /* 有条目但无选中：同样零命令。 */
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = -1;
     inject(w.get(), &fake);
     list->setCurrentRow(-1);
@@ -2798,13 +2817,13 @@ void AppUiTests::d3_panel_delete_keeps_panel_visible()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
 
-    PlaylistPopup *panel        = w->findChild<PlaylistPopup *>("mPlaylistPopup");
-    QListWidget *panelList      = w->findChild<QListWidget *>("mPanelList");
+    PlaylistPopup *panel   = w->findChild<PlaylistPopup *>("mPlaylistPopup");
+    QListWidget *panelList = w->findChild<QListWidget *>("mPanelList");
     QVERIFY(panel->isVisible());
 
     panelList->setCurrentRow(2);
@@ -2830,7 +2849,7 @@ void AppUiTests::d4_clear_shows_confirm_bar_without_command()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -2862,13 +2881,13 @@ void AppUiTests::d5_cancel_restores_normal_state()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B");
+    fake.state.playlist          = (QStringList() << "A" << "B");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
 
-    QPushButton *clear = w->findChild<QPushButton *>("btn_clear");
-    QWidget *confirm   = w->findChild<QWidget *>("mPanelConfirm");
+    QPushButton *clear  = w->findChild<QPushButton *>("btn_clear");
+    QWidget *confirm    = w->findChild<QWidget *>("mPanelConfirm");
     QPushButton *cancel = w->findChild<QPushButton *>("btn_cancelClear");
 
     clear->click();
@@ -2901,7 +2920,7 @@ void AppUiTests::d6_confirm_clears_once_and_closes_panel()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B");
+    fake.state.playlist          = (QStringList() << "A" << "B");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -2934,7 +2953,7 @@ void AppUiTests::d7_empty_playlist_closes_panel()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B");
+    fake.state.playlist          = (QStringList() << "A" << "B");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -2959,7 +2978,7 @@ void AppUiTests::d8_selection_follows_removed_row_once()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C" << "D" << "E");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C" << "D" << "E");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
@@ -2989,7 +3008,7 @@ void AppUiTests::d8_selection_follows_removed_row_once()
     list->setFocus(Qt::OtherFocusReason);
     QTest::qWait(10);
     QTest::keyClick(list, Qt::Key_Delete); /* pending(0, 预期 3 条) */
-    fake.state.playlist = (QStringList() << "A" << "B" << "C" << "D" << "E" << "F");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C" << "D" << "E" << "F");
     fake.state.currentTrackIndex = 1;
     inject(w.get(), &fake);
     QCOMPARE(list->currentRow(), 1);
@@ -3053,7 +3072,7 @@ void AppUiTests::d9_panel_move_down_moves_row_and_keeps_panel_open()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C" << "D" << "E");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C" << "D" << "E");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -3100,7 +3119,7 @@ void AppUiTests::d10_move_buttons_disable_at_boundaries()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -3145,7 +3164,7 @@ void AppUiTests::d11_confirm_state_hides_whole_action_row()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "A" << "B" << "C");
+    fake.state.playlist          = (QStringList() << "A" << "B" << "C");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QVERIFY(QMetaObject::invokeMethod(w.get(), "btn_playList_clicked"));
@@ -3191,14 +3210,14 @@ void AppUiTests::l13_filter_matches_name_substring_case_insensitive()
 
     /* 同名不同目录两条：证明匹配键是 `name`，不是 `id`（后者在 Windows 上会折叠）。 */
     fake.state.playlist = (QStringList() << "Alpha.flac" << "alpha song.mp3" << "Beta.wav"
-                                          << "same.flac" << "same.flac");
-    fake.state.playlistDirectories = (QStringList() << "C:/a" << "C:/a" << "C:/a" << "C:/one"
-                                                     << "C:/two");
-    fake.state.currentTrackIndex   = 0;
+                                         << "same.flac" << "same.flac");
+    fake.state.playlistDirectories
+        = (QStringList() << "C:/a" << "C:/a" << "C:/a" << "C:/one" << "C:/two");
+    fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
-    QLineEdit *search  = w->findChild<QLineEdit *>("mSearchEdit");
-    QListWidget *list  = w->findChild<QListWidget *>("mListWidget");
+    QLineEdit *search = w->findChild<QLineEdit *>("mSearchEdit");
+    QListWidget *list = w->findChild<QListWidget *>("mListWidget");
     QVERIFY(search != nullptr);
     QCOMPARE(list->count(), 5);
 
@@ -3391,7 +3410,7 @@ void AppUiTests::l18_sort_ascending_orders_once_and_rebuilds_rows()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
+    fake.state.playlist          = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
     fake.state.currentTrackIndex = 0; /* 播的是 b.flac ⇒ 排完落到第 3 行 */
     inject(w.get(), &fake);
 
@@ -3437,7 +3456,7 @@ void AppUiTests::l19_sort_toggle_descending_keeps_tie_order()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
+    fake.state.playlist          = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
@@ -3518,7 +3537,7 @@ void AppUiTests::l21_sort_indicator_resets_when_list_is_replaced()
     w->show();
     QTest::qWait(30);
 
-    fake.state.playlist = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
+    fake.state.playlist          = (QStringList() << "b.flac" << "A.flac" << "a.flac" << "C.mp3");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
 
@@ -3541,7 +3560,7 @@ void AppUiTests::l21_sort_indicator_resets_when_list_is_replaced()
 
     /* 新列表（扫描序，故意与上一次排序结果不同）：指示仍是 `SORT`——
        此时它就是扫描序，保持 `SORT ASC` 会是假陈述。 */
-    fake.state.playlist = (QStringList() << "C.mp3" << "b.flac" << "A.flac" << "a.flac");
+    fake.state.playlist          = (QStringList() << "C.mp3" << "b.flac" << "A.flac" << "a.flac");
     fake.state.currentTrackIndex = 0;
     inject(w.get(), &fake);
     QCOMPARE(sort->text(), QString("SORT"));
@@ -3672,8 +3691,8 @@ void AppUiTests::lib4_first_track_becomes_current_row_zero()
 
 void AppUiTests::lib5_set_folder_chains_clear_then_scan_and_writes_key()
 {
-    const QString target = QDir::tempPath() + "/app_ui_tests_lib_a_"
-        + QString::number(sb_test::processId());
+    const QString target
+        = QDir::tempPath() + "/app_ui_tests_lib_a_" + QString::number(sb_test::processId());
     QDir().mkpath(target);
 
     FakeCommandPort fake;
@@ -3710,8 +3729,8 @@ void AppUiTests::lib5_set_folder_chains_clear_then_scan_and_writes_key()
 
 void AppUiTests::lib6_empty_list_set_folder_scans_without_clear()
 {
-    const QString target = QDir::tempPath() + "/app_ui_tests_lib_b_"
-        + QString::number(sb_test::processId());
+    const QString target
+        = QDir::tempPath() + "/app_ui_tests_lib_b_" + QString::number(sb_test::processId());
     QDir().mkpath(target);
 
     FakeCommandPort fake;
@@ -3906,14 +3925,14 @@ void AppUiTests::lib11_explicit_failure_subtitle_has_no_suffix()
     /* 显式命令失败（addTrack）：trackIndex < 0 但 path 非空 ⇒ 基础文案，
        不拼 ` - SKIPPED/STOPPED`、不拼 ` AT mm:ss`（§5.2 注记 1）。 */
     const QString explicitFailure = PlayerController::composeErrorSubtitle(
-        soundbridge::ErrorCode::ExtractorInitFailed, true, 42000, -1,
-        "new DataSource failed", "/tmp/bad.mp3");
+        soundbridge::ErrorCode::ExtractorInitFailed, true, 42000, -1, "new DataSource failed",
+        "/tmp/bad.mp3");
     QCOMPARE(explicitFailure, QString("FILE IS DAMAGED - CANNOT PLAY"));
 
     /* 对照：批量汇总（path 空）仍是 detail 全大写，规则 3 逐字不变。 */
-    const QString batch = PlayerController::composeErrorSubtitle(
-        soundbridge::ErrorCode::ExtractorUnsupported, true, 0, -1,
-        "3 files cannot be played", QString());
+    const QString batch
+        = PlayerController::composeErrorSubtitle(soundbridge::ErrorCode::ExtractorUnsupported, true,
+                                                 0, -1, "3 files cannot be played", QString());
     QCOMPARE(batch, QString("3 FILES CANNOT BE PLAYED"));
 }
 
@@ -3936,9 +3955,9 @@ void AppUiTests::lib12_url_entry_and_focus()
     urlItem->click();
     QTest::qWait(20);
 
-    QWidget *addPopup = w->findChild<QWidget *>("mAddPopup");
-    QWidget *popup    = w->findChild<QWidget *>("mUrlPopup");
-    QLineEdit *edit   = w->findChild<QLineEdit *>("mUrlEdit");
+    QWidget *addPopup    = w->findChild<QWidget *>("mAddPopup");
+    QWidget *popup       = w->findChild<QWidget *>("mUrlPopup");
+    QLineEdit *edit      = w->findChild<QLineEdit *>("mUrlEdit");
     QPushButton *confirm = btnOf(w.get(), "btn_urlConfirm");
     QPushButton *cancel  = btnOf(w.get(), "btn_urlCancel");
     QVERIFY(addPopup != nullptr && popup != nullptr && edit != nullptr);
@@ -4031,7 +4050,7 @@ void AppUiTests::lib14_url_precheck_table()
     QVERIFY(!w->findChild<QWidget *>("mUrlPopup")->isVisible());
 
     /* ② 非 http:// 前缀：两条样本（https 与裸域名）都只给唯一文案。 */
-    const QStringList notHttp = {"https://example.com/a.mp3", "example.com/a.mp3"};
+    const QStringList notHttp = { "https://example.com/a.mp3", "example.com/a.mp3" };
     for (const QString &input : notHttp) {
         QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
         QTest::qWait(20);
@@ -4044,7 +4063,7 @@ void AppUiTests::lib14_url_precheck_table()
     }
 
     /* ③ .mpd（大小写不敏感，query/fragment 不参与扩展名判定）：另一条文案。 */
-    const QStringList dash = {"http://example.com/a.MPD", "http://example.com/a.mpd?x=1#y"};
+    const QStringList dash = { "http://example.com/a.MPD", "http://example.com/a.mpd?x=1#y" };
     for (const QString &input : dash) {
         QVERIFY(QMetaObject::invokeMethod(w.get(), "requestOpenUrl"));
         QTest::qWait(20);
@@ -4146,7 +4165,7 @@ void AppUiTests::lib16_drop_mixed_order_files_dirs_urls()
     /* 混合拖入且 URL 在最前：分派顺序仍是文件 → 目录 → URL（§8.10 注记）。 */
     QMimeData mime;
     mime.setUrls(QList<QUrl>() << QUrl(url) << QUrl::fromLocalFile(directory)
-                              << QUrl::fromLocalFile(file));
+                               << QUrl::fromLocalFile(file));
     QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     w->dropEvent(&drop);
 
@@ -4179,17 +4198,15 @@ void AppUiTests::lib17_drop_rejects_https_or_mpd()
     probe.close();
 
     /* 混入越界 URL ⇒ 整批拒绝：dragEnter 即 ignore，drop 零命令（同批本地文件也不下发）。 */
-    const QStringList rejected = {"https://example.com/a.mp3", "http://example.com/a.mpd"};
+    const QStringList rejected = { "https://example.com/a.mp3", "http://example.com/a.mpd" };
     for (const QString &bad : rejected) {
         QMimeData mime;
         mime.setUrls(QList<QUrl>() << QUrl::fromLocalFile(good) << QUrl(bad));
-        QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton,
-                              Qt::NoModifier);
+        QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         w->dragEnterEvent(&enter);
         QVERIFY2(!enter.isAccepted(), qPrintable("dragEnter accepted: " + bad));
 
-        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton,
-                        Qt::NoModifier);
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         w->dropEvent(&drop);
         QVERIFY2(!drop.isAccepted(), qPrintable("drop accepted: " + bad));
         QCOMPARE(fake.calls.size(), 0);
@@ -4198,8 +4215,7 @@ void AppUiTests::lib17_drop_rejects_https_or_mpd()
     /* 正对照：同形批只把越界项换成放行范围内的 http:// ⇒ 接受（拒绝不是恒假）。 */
     QMimeData okMime;
     okMime.setUrls(QList<QUrl>() << QUrl("http://example.com/a.mp3"));
-    QDragEnterEvent okEnter(QPoint(5, 5), Qt::CopyAction, &okMime, Qt::LeftButton,
-                            Qt::NoModifier);
+    QDragEnterEvent okEnter(QPoint(5, 5), Qt::CopyAction, &okMime, Qt::LeftButton, Qt::NoModifier);
     w->dragEnterEvent(&okEnter);
     QVERIFY(okEnter.isAccepted());
 }
@@ -4220,8 +4236,8 @@ void AppUiTests::lyr1_empty_state_has_no_text()
 
     /* 「列表里有歌」不等于「有当前曲目」：索引 -1 仍是 Empty，且不显示任何文案
        （对齐 §2.5 的沉默口径，不给空状态加引导）。 */
-    fake.state.playlist = (QStringList() << "a.wav");
-    fake.state.trackIds = (QStringList() << (g_musicDir + "/a.wav"));
+    fake.state.playlist          = (QStringList() << "a.wav");
+    fake.state.trackIds          = (QStringList() << (g_musicDir + "/a.wav"));
     fake.state.currentTrackIndex = -1;
     inject(w.get(), &fake);
     QCOMPARE(view->mode(), static_cast<int>(LyricsView::Empty));
@@ -4241,13 +4257,13 @@ void AppUiTests::lyr2_no_lrc_yields_no_lyrics()
 
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake, dir));
-    m_lastWindow = w.get();
+    m_lastWindow     = w.get();
     LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
     QVERIFY(view != nullptr);
 
     fake.state.playlist = (QStringList() << "bare.wav" << "empty.wav" << "meta.wav");
-    fake.state.trackIds = (QStringList() << (dir + "/bare.wav") << (dir + "/empty.wav")
-                                         << (dir + "/meta.wav"));
+    fake.state.trackIds
+        = (QStringList() << (dir + "/bare.wav") << (dir + "/empty.wav") << (dir + "/meta.wav"));
 
     for (int index = 0; index < 3; ++index) {
         fake.state.currentTrackIndex = index;
@@ -4292,15 +4308,13 @@ void AppUiTests::lyr3_parse_table()
     }
     {
         /* 元数据行整行忽略；不可解析的方括号组连同行尾文本一起丢（不猜）。 */
-        const Lyrics lyrics
-            = parseLrc("[ti:Title]\n[ar:Artist]\n[00:01.00]kept\n[xx:junk]dropped");
+        const Lyrics lyrics = parseLrc("[ti:Title]\n[ar:Artist]\n[00:01.00]kept\n[xx:junk]dropped");
         QCOMPARE(lyrics.lines.size(), 1);
         QCOMPARE(lyrics.lines.at(0).text, QString("kept"));
     }
     {
         /* 乱序按时间稳定升序；同时间点的两行保持文件内顺序。 */
-        const Lyrics lyrics
-            = parseLrc("[00:10.00]b\n[00:02.00]a\n[00:02.00]a2\n[00:06.00]c");
+        const Lyrics lyrics = parseLrc("[00:10.00]b\n[00:02.00]a\n[00:02.00]a2\n[00:06.00]c");
         QCOMPARE(lyrics.lines.size(), 4);
         QCOMPARE(lyrics.lines.at(0).text, QString("a"));
         QCOMPARE(lyrics.lines.at(1).text, QString("a2"));
@@ -4375,7 +4389,7 @@ void AppUiTests::lyr5_track_switch_clears_and_reloads()
 
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake, dir));
-    m_lastWindow = w.get();
+    m_lastWindow     = w.get();
     LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
     QVERIFY(view != nullptr);
 
@@ -4633,18 +4647,17 @@ void AppUiTests::lyr12_embedded_lyrics_sources_and_priority()
 
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake, dir));
-    m_lastWindow = w.get();
+    m_lastWindow     = w.get();
     LyricsView *view = w->findChild<LyricsView *>("mLyricsView");
     QVERIFY(view != nullptr);
 
-    fake.state.playlist = (QStringList() << "lrcwins.wav" << "embeddedonly.wav" << "lrcblank.wav"
-                                         << "lrcmissing.wav" << "none.wav" << "embeddedmeta.wav"
-                                         << "reload.wav");
-    fake.state.trackIds
-        = (QStringList() << (dir + "/lrcwins.wav") << (dir + "/embeddedonly.wav")
-                         << (dir + "/lrcblank.wav") << (dir + "/lrcmissing.wav")
-                         << (dir + "/none.wav") << (dir + "/embeddedmeta.wav")
-                         << (dir + "/reload.wav"));
+    fake.state.playlist
+        = (QStringList() << "lrcwins.wav" << "embeddedonly.wav" << "lrcblank.wav"
+                         << "lrcmissing.wav" << "none.wav" << "embeddedmeta.wav" << "reload.wav");
+    fake.state.trackIds = (QStringList() << (dir + "/lrcwins.wav") << (dir + "/embeddedonly.wav")
+                                         << (dir + "/lrcblank.wav") << (dir + "/lrcmissing.wav")
+                                         << (dir + "/none.wav") << (dir + "/embeddedmeta.wav")
+                                         << (dir + "/reload.wav"));
 
     /* ① `.lrc` 优先：同目录 `.lrc` 有可读行时，内嵌原文整段忽略（不合并、不追加）。 */
     fake.state.currentTrackIndex = 0;
@@ -4755,8 +4768,8 @@ void AppUiTests::lyr12_embedded_lyrics_sources_and_priority()
 
     /* ⑩ 无来源指示、无新增控件：歌词区仍是自绘单控件；窗口任何 QLabel 都不出现
        来源字样或内嵌正文（来源优先级只在解析结果里体现）。 */
-    fake.state.playlist = (QStringList() << "none.wav");
-    fake.state.trackIds = (QStringList() << (dir + "/none.wav"));
+    fake.state.playlist          = (QStringList() << "none.wav");
+    fake.state.trackIds          = (QStringList() << (dir + "/none.wav"));
     fake.state.currentTrackIndex = 0;
     fake.state.embeddedLyrics    = "CHECK NO SOURCE BADGE";
     inject(w.get(), &fake);
@@ -4868,8 +4881,8 @@ void AppUiTests::lyr13_lyrics_session_pure_priority_bom_reload()
     QCOMPARE(load.lyrics.lines.at(0).text, QString("second embedded"));
 
     /* ⑧ 无当前曲目：Empty（沉默口径，不碰文件）。 */
-    const int readsBefore         = reads.size();
-    load = session.update(QString(), QString());
+    const int readsBefore = reads.size();
+    load                  = session.update(QString(), QString());
     QCOMPARE(static_cast<int>(load.outcome), static_cast<int>(LyricsOutcome::Empty));
     QVERIFY(load.lyrics.isEmpty());
     QCOMPARE(reads.size(), readsBefore);
@@ -4880,10 +4893,10 @@ void AppUiTests::lyr13_lyrics_session_pure_priority_bom_reload()
 void AppUiTests::v12_view_state_derivation_pure()
 {
     PlayerViewState state;
-    state.playlist = (QStringList() << "A" << "B");
+    state.playlist          = (QStringList() << "A" << "B");
     state.currentTrackIndex = 1;
-    state.durationMs = 125000;
-    state.positionMs = 65000;
+    state.durationMs        = 125000;
+    state.positionMs        = 65000;
     deriveViewState(state);
     QCOMPARE(state.title, QString("B"));
     QCOMPARE(state.formattedDuration, QString("02:05"));
@@ -4891,8 +4904,8 @@ void AppUiTests::v12_view_state_derivation_pure()
 
     /* 越界 / 空列表：标题回落占位符；格式化只看原始毫秒。 */
     state.currentTrackIndex = 2;
-    state.durationMs = 0;
-    state.positionMs = 0;
+    state.durationMs        = 0;
+    state.positionMs        = 0;
     deriveViewState(state);
     QCOMPARE(state.title, QString("—"));
     QCOMPARE(state.formattedDuration, QString("00:00"));
@@ -4905,11 +4918,11 @@ void AppUiTests::v12_view_state_derivation_pure()
     /* 生产发布路径与测试注入同源：inject() 先派生再渲染，测试只填原始事实。 */
     FakeCommandPort fake;
     std::unique_ptr<MainWindow> w(makeWindow(&fake));
-    m_lastWindow = w.get();
-    fake.state.playlist = (QStringList() << "A" << "Song B");
+    m_lastWindow                 = w.get();
+    fake.state.playlist          = (QStringList() << "A" << "Song B");
     fake.state.currentTrackIndex = 1;
-    fake.state.durationMs = 125000;
-    fake.state.positionMs = 65000;
+    fake.state.durationMs        = 125000;
+    fake.state.positionMs        = 65000;
     inject(w.get(), &fake);
     QCOMPARE(w->findChild<QLabel *>("mNowPlayingTitle")->text(), QString("Song B"));
     QCOMPARE(w->findChild<QLabel *>("mDurationLabel")->text(), QString("02:05"));
@@ -4928,11 +4941,11 @@ void AppUiTests::shape1_install_state_skips_default_probe()
     removeIni("library/music_root");
 
     const QString exeRoot = QCoreApplication::applicationDirPath() + "/music";
-    TempDirGuard exeMusic(exeRoot);   /* 只在本次创建时于析构删除，不碰用户已有目录 */
-    QVERIFY(QDir(exeRoot).exists());  /* 前提：目录确实存在，否则下方断言不成证据 */
+    TempDirGuard exeMusic(exeRoot); /* 只在本次创建时于析构删除，不碰用户已有目录 */
+    QVERIFY(QDir(exeRoot).exists()); /* 前提：目录确实存在，否则下方断言不成证据 */
 
     FakeCommandPort fake;
-    AppUiPorts ports;   /* 不注入曲库根：走 键 > 默认探测 这条解析链 */
+    AppUiPorts ports; /* 不注入曲库根：走 键 > 默认探测 这条解析链 */
     std::unique_ptr<MainWindow> w(makeWindowWithPorts(&fake, ports));
     m_lastWindow = w.get();
 
@@ -4941,7 +4954,7 @@ void AppUiTests::shape1_install_state_skips_default_probe()
 
     QPushButton *rescan = btnOf(w.get(), "btn_rescan");
     QVERIFY(rescan != nullptr);
-    QVERIFY(rescan->isEnabled());   /* 保证下面这次点击不是空转 */
+    QVERIFY(rescan->isEnabled()); /* 保证下面这次点击不是空转 */
     rescan->click();
     QCOMPARE(fake.countOf("addMusicDirectory"), 0);
 }
@@ -4957,7 +4970,7 @@ int main(int argc, char *argv[])
     const QString logRoot = pidLogRoot();
     QDir().mkpath(logRoot);
     soundbridge::LogConfig logConfig;
-    logConfig.directory = logRoot.toStdString();
+    logConfig.directory  = logRoot.toStdString();
     logConfig.filePrefix = "app_ui_tests";
     soundbridge::InitializeLogging(logConfig);
 

@@ -16,15 +16,15 @@
 #include <QFileDialog>
 #include <QFileInfoList>
 #include <QGuiApplication>
-#include <QMimeData>
-#include <QUrl>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPainter>
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QSettings>
 #include <QStyledItemDelegate>
 #include <QThread>
+#include <QUrl>
 #include <vector>
 
 namespace {
@@ -64,8 +64,8 @@ public:
                   visual.paintBackground = row.paintBackground;
                   visual.background      = row.background;
                   visual.paintBar        = row.paintBar;
-                  visual.bar             = row.bar;   /* 竖条色也逐项复制，不在此另派生 */
-                  visual.boldText        = row.boldText;
+                  visual.bar      = row.bar; /* 竖条色也逐项复制，不在此另派生 */
+                  visual.boldText = row.boldText;
                   return visual;
               },
               8, parent)
@@ -255,8 +255,7 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     connect(mPlaylistPopup, SIGNAL(clearPlaylistRequested()), this,
             SLOT(panelClearPlaylistRequested()));
     connect(mAddPopup, SIGNAL(openFilesRequested()), this, SLOT(requestOpenFiles()));
-    connect(mAddPopup, SIGNAL(setLibraryFolderRequested()), this,
-            SLOT(requestSetLibraryFolder()));
+    connect(mAddPopup, SIGNAL(setLibraryFolderRequested()), this, SLOT(requestSetLibraryFolder()));
     connect(mAddPopup, SIGNAL(rescanRequested()), this, SLOT(requestRescanLibrary()));
     connect(mAddPopup, SIGNAL(openUrlRequested()), this, SLOT(requestOpenUrl()));
     connect(mUrlPopup, SIGNAL(urlSubmitted(QString)), this, SLOT(submitOpenUrl(QString)));
@@ -290,9 +289,8 @@ MainWindow::MainWindow(const AppUiPorts &ports, QWidget *parent)
     if (m_signalSource != nullptr) {
         connect(m_signalSource, SIGNAL(viewStateChanged(PlayerViewState)), this,
                 SLOT(renderPlayerViewState(PlayerViewState)));
-        connect(m_signalSource,
-                SIGNAL(errorOccurred(int, QString, int, QString, QString, bool)), this,
-                SLOT(handlePlayerError(int, QString, int, QString, QString, bool)));
+        connect(m_signalSource, SIGNAL(errorOccurred(int, QString, int, QString, QString, bool)),
+                this, SLOT(handlePlayerError(int, QString, int, QString, QString, bool)));
         connect(m_signalSource, SIGNAL(trackSwitchSettled()), this,
                 SLOT(playerTrackSwitchSettled()));
     }
@@ -319,7 +317,7 @@ void MainWindow::createMusicWidgets()
     mNowPlayingSubtitle->setObjectName("mNowPlayingSubtitle");
     mLabel[2]->setObjectName("mPositionLabel");
     mLabel[3]->setObjectName("mDurationLabel");
-    mAutoSkipCheck      = new QCheckBox("Auto skip on error");
+    mAutoSkipCheck = new QCheckBox("Auto skip on error");
     mAutoSkipCheck->setObjectName("mAutoSkipCheck");
 
     for (int i = 0; i < 3; i++) {
@@ -509,7 +507,7 @@ void MainWindow::setupCenterLayout()
     QSpacerItem *vSpacer4 = layoutSpacer(320, 30, QSizePolicy::Minimum, QSizePolicy::Maximum);
     /* 歌词区（§8.12）：占原封面位的 320×320 方框，几何与让位前一致——右栏高度
        需求不变，§7 更正六的 `UI-V2` 口径才继续成立。 */
-    mLyricsView = new LyricsView();
+    mLyricsView           = new LyricsView();
     mLyricsView->setObjectName("mLyricsView");
     mLyricsView->setMinimumSize(320, 320);
     mLyricsView->setEmpty();
@@ -631,11 +629,11 @@ void MainWindow::setupRightLayout()
 void MainWindow::setupTransportLayout()
 {
     /* H3 layout */
-    QSpacerItem *hSpacer5 = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer6 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer7 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer8 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
-    QSpacerItem *hSpacer9 = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer5  = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer6  = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer7  = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer8  = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
+    QSpacerItem *hSpacer9  = layoutSpacer(0, 60, QSizePolicy::Minimum, QSizePolicy::Maximum);
     QSpacerItem *hSpacer10 = layoutSpacer(80, 60, QSizePolicy::Maximum, QSizePolicy::Maximum);
 
     for (int i = 3; i < 7; i++) {
@@ -705,7 +703,7 @@ void MainWindow::restoreWindowState()
     const int storedVolume = settings.value("playback/volume", 100).toInt(&volumeOk);
     // 取值范围的真源在 SDK（Player::setVolume 自己按端点钳制），app 侧这次钳制只负责
     // 修复被外部改坏的存量值，并把修正后的值回写——与 playback/mode 的既有先例一致。
-    const int volume = qBound(0, volumeOk ? storedVolume : 100, 100);
+    const int volume       = qBound(0, volumeOk ? storedVolume : 100, 100);
     if (volume != storedVolume) {
         settings.setValue("playback/volume", volume);
     }
@@ -769,8 +767,8 @@ void MainWindow::updateVolumeUi()
 {
     const int volume = m_commands->volume();
     const bool muted = m_commands->muted();
-    const QString tip = muted ? QStringLiteral("Volume: muted")
-                              : QStringLiteral("Volume: %1%").arg(volume);
+    const QString tip
+        = muted ? QStringLiteral("Volume: muted") : QStringLiteral("Volume: %1%").arg(volume);
     if (mPushButton[6] != nullptr) {
         mPushButton[6]->setToolTip(tip);
         mPushButton[6]->setAccessibleDescription(tip);
@@ -847,8 +845,7 @@ bool MainWindow::stepWithinHits(int delta)
         }
         break;
     case PlaybackMode::Loop:
-        targetRow = (cursor < 0) ? (delta > 0 ? 0 : hits - 1)
-                                 : (cursor + delta + hits) % hits;
+        targetRow = (cursor < 0) ? (delta > 0 ? 0 : hits - 1) : (cursor + delta + hits) % hits;
         break;
     case PlaybackMode::Random: {
         if (hits == 1) {
@@ -925,10 +922,10 @@ void MainWindow::btn_playList_clicked()
         mPlaylistPopup->hide();
         return;
     }
-    mPlaylistPopup->setTracks(
-        PlaylistView::allRows(viewState.playlist, viewState.playlistDurationsMs,
-                              viewState.playlistDirectories),
-        mMusicDirectory, viewState.currentTrackIndex, -1);
+    mPlaylistPopup->setTracks(PlaylistView::allRows(viewState.playlist,
+                                                    viewState.playlistDurationsMs,
+                                                    viewState.playlistDirectories),
+                              mMusicDirectory, viewState.currentTrackIndex, -1);
     mPlaylistPopup->popup();
     LogPrintf(LogLevel::Debug, kTag, "panel popup visible=%d size=%dx%d pos=%d,%d",
               mPlaylistPopup->isVisible() ? 1 : 0, mPlaylistPopup->width(),
@@ -1090,12 +1087,12 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 void MainWindow::listItemClicked(QListWidgetItem *item)
 {
     /* 行号 → 全局下标（§3.8.1 的唯一映射）：过滤态下两者不同。 */
-    const int row           = mListWidget->row(item);
-    const int clickedIndex  = mPlaylistView.rowToGlobal(row);
+    const int row          = mListWidget->row(item);
+    const int clickedIndex = mPlaylistView.rowToGlobal(row);
     if (clickedIndex < 0) {
         return;
     }
-    int selectedCount      = 0;
+    int selectedCount = 0;
     if (mListWidget && mListWidget->selectionModel()) {
         selectedCount = mListWidget->selectionModel()->selectedIndexes().size();
     }
@@ -1214,18 +1211,18 @@ void MainWindow::rebuildRows(const PlayerViewState &viewState)
     mListWidget->clear();
     const QVector<PlaylistRow> rows = mPlaylistView.visibleRows();
     for (int row = 0; row < rows.size(); ++row) {
-        const PlaylistRow &entry = rows.at(row);
+        const PlaylistRow &entry      = rows.at(row);
         QListWidgetItem *playlistItem = new QListWidgetItem(entry.name, mListWidget);
         /* 行内时长（§3.1 注记 / §3.7）：与 playlist 同序的快照，缺项按 0 = 未知，
            委托据此渲染 `--:--`；位置帧不重写本角色（`UI-S12`）。 */
         playlistItem->setData(listrow::kRoleDuration, entry.durationMs);
         /* 长名与同名出口（§3.1 注记）：组装收敛到 listrow::composeToolTip——
            第一行条目文本原文、第二行时长、第三行相对曲库根的目录（空则两行）。 */
-        playlistItem->setToolTip(listrow::composeToolTip(
-            entry.name, entry.durationMs,
-            listrow::relativeDirectory(entry.directory, mMusicDirectory)));
-        LogPrintf(LogLevel::Debug, kTag, "onPlaylist: row=%d global=%d %s", row,
-                  entry.globalIndex, entry.name.toUtf8().constData());
+        playlistItem->setToolTip(
+            listrow::composeToolTip(entry.name, entry.durationMs,
+                                    listrow::relativeDirectory(entry.directory, mMusicDirectory)));
+        LogPrintf(LogLevel::Debug, kTag, "onPlaylist: row=%d global=%d %s", row, entry.globalIndex,
+                  entry.name.toUtf8().constData());
     }
 }
 
@@ -1383,8 +1380,7 @@ void MainWindow::syncSubtitleLabel()
 
 void MainWindow::btn_add_clicked()
 {
-    LogPrintf(LogLevel::Debug, kTag, "btn_add_clicked visible=%d",
-              mAddPopup->isVisible() ? 1 : 0);
+    LogPrintf(LogLevel::Debug, kTag, "btn_add_clicked visible=%d", mAddPopup->isVisible() ? 1 : 0);
     if (mAddPopup->isVisible()) {
         mAddPopup->hide();
         return;
@@ -1399,8 +1395,8 @@ void MainWindow::requestOpenFiles()
     if (mSelectFiles) {
         paths = mSelectFiles();
     } else {
-        paths = QFileDialog::getOpenFileNames(this, "Open files", mMusicDirectory,
-                                              audioFileFilter());
+        paths
+            = QFileDialog::getOpenFileNames(this, "Open files", mMusicDirectory, audioFileFilter());
     }
     /* 按返回顺序逐个下发（§8.10）；取消/空返回零命令。UI 侧不去重、不预过滤：
        对话框已按注册扩展名过滤，手输路径交 SDK sniff。 */
@@ -1418,8 +1414,7 @@ void MainWindow::requestSetLibraryFolder()
     if (mSelectDirectory) {
         directory = mSelectDirectory();
     } else {
-        directory = QFileDialog::getExistingDirectory(this, "Set library folder",
-                                                      mMusicDirectory);
+        directory = QFileDialog::getExistingDirectory(this, "Set library folder", mMusicDirectory);
     }
     if (directory.isEmpty()) {
         return; /* 取消：零命令、零可见变化（§8.10）。 */
@@ -1560,7 +1555,7 @@ void MainWindow::mediaPlayerInit(PlayerCommandPort *injectedPort)
 }
 
 void MainWindow::applyViewStateChrome(const PlayerViewState &viewState, PlayerState state,
-                                       PlaybackMode mode, int index)
+                                      PlaybackMode mode, int index)
 {
     LogPrintf(LogLevel::Debug, kTag, "thread renderPlayerViewState cur=%p ui=%p",
               QThread::currentThread(), qApp ? qApp->thread() : nullptr);
@@ -1638,8 +1633,7 @@ void MainWindow::applyViewStateChrome(const PlayerViewState &viewState, PlayerSt
     }
 
     /* 空列表不变量（§8.9）：只禁用按钮会留下一个空面板，必须顺手关掉。 */
-    if (mPlaylistPopup != nullptr && viewState.playlist.isEmpty()
-        && mPlaylistPopup->isVisible()) {
+    if (mPlaylistPopup != nullptr && viewState.playlist.isEmpty() && mPlaylistPopup->isVisible()) {
         mPlaylistPopup->hide();
     }
 }
@@ -1650,7 +1644,7 @@ void MainWindow::applyViewStateList(const PlayerViewState &viewState, int index)
         = mPlaylistView.isPlaylistChanged(viewState.playlist, viewState.playlistDirectories);
     const bool trackChanged = mPlaylistView.isTrackChanged(index);
     /* 重排落点（§8.14）：条数不变 ⇒ 不设条数守卫，消费一次即清零；**只喂面板**。 */
-    int panelMoveRow = -1;
+    int panelMoveRow        = -1;
     if (playlistChanged) {
         /* 重建只写「命中集」（§8.15）：过滤态下模型里的映射是唯一的行号真源。 */
         mListWidget->setUpdatesEnabled(false);
@@ -1666,8 +1660,7 @@ void MainWindow::applyViewStateList(const PlayerViewState &viewState, int index)
         if (playlistChanged) {
             const PlaylistView::AnchorFrame frame = mPlaylistView.consumeAnchors();
             if (frame.selectRow >= 0) {
-                mListWidget->setCurrentRow(frame.selectRow,
-                                           QItemSelectionModel::ClearAndSelect);
+                mListWidget->setCurrentRow(frame.selectRow, QItemSelectionModel::ClearAndSelect);
             }
             panelMoveRow = frame.panelRow;
         }
@@ -1690,10 +1683,10 @@ void MainWindow::applyViewStateList(const PlayerViewState &viewState, int index)
         if (playlistChanged) {
             /* 面板只吃**面板口径**的落点（全局下标，列表编辑命令那一帧才有值）；
                主列表那个落点是可见行，两个坐标系不能混用。 */
-            mPlaylistPopup->setTracks(
-                PlaylistView::allRows(viewState.playlist, viewState.playlistDurationsMs,
-                                      viewState.playlistDirectories),
-                mMusicDirectory, index, panelMoveRow);
+            mPlaylistPopup->setTracks(PlaylistView::allRows(viewState.playlist,
+                                                            viewState.playlistDurationsMs,
+                                                            viewState.playlistDirectories),
+                                      mMusicDirectory, index, panelMoveRow);
         } else if (trackChanged) {
             mPlaylistPopup->updateCurrentIndex(index);
         }
