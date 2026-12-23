@@ -17,7 +17,7 @@
 
 ## CONVENTIONS
 - 调试 `ASFExtractor` 时先看 `initWithFFmpegDemux()` 是否已经成功；只有 demux 失败或拿不到可用音频流时，才继续看手写 parser 路径。
-- `ASFExtractor` 的局部职责不只是 metadata；它还要产出 `m_codecExtraData`、`m_bitRate`、`m_blockAlign` 和拼接后的 payload buffer，供上游 decode 使用。
+- `ASFExtractor` 的局部职责不只是 metadata；它还要产出 `m_initState.codecExtraData`、`m_initState.bitRate`、`m_initState.blockAlign`（`AvformatInitState`，见 `../AvformatInitProbe.h`），供上游 decode 使用。
 - `formatTag2AudioCodecID()` 与 `WAVEFormatEx2AudioSpec()` 一起决定 `AudioCodecID` 和 `AudioSpec`；碰到 WMA 行为异常时先核这层转换。**这张表里没有 AMR 的 WAVE tag**（只有 `0x161`/`0x162`/`0x163` 三个 WMA 与 `0x7A21`/`0x7A22` 两个 GSM），`0x0057` / `0x0058`（AMR-NB / AMR-WB）一律落到 `AUDIO_CODEC_ID_NONE`——ASF 容器里装 AMR 是未支持组合，不要按「本目录承接 `.amr`」去找缺失分支。
 - `m_audioStreamNumber` 是 packet 过滤关键字段；data object 里看到 payload 但没有音频输出时，优先核 stream number 是否对上。
 

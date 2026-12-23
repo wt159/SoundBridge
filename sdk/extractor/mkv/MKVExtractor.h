@@ -3,6 +3,7 @@
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
 #include "MKVPacketReader.h"
+#include "AvformatInitProbe.h"
 #include "NonCopyable.hpp"
 #include "SequentialPacketSource.hpp"
 #include <memory>
@@ -27,11 +28,11 @@ public:
     static bool sniff(DataSourceBase *source);
     ~MKVExtractor();
     virtual sdk_utils::status_t initCheck() { return m_initCheck; }
-    virtual AudioSpec getAudioSpec() { return m_audioSpec; }
-    virtual AudioCodecID getAudioCodecID() { return m_audioCodecID; }
-    virtual AudioBuffer::AudioBufferPtr getCodecExtraData() { return m_codecExtraData; }
-    virtual int getBitRate() { return m_bitRate; }
-    virtual int getBlockAlign() { return m_blockAlign; }
+    virtual AudioSpec getAudioSpec() { return m_initState.spec; }
+    virtual AudioCodecID getAudioCodecID() { return m_initState.codecId; }
+    virtual AudioBuffer::AudioBufferPtr getCodecExtraData() { return m_initState.codecExtraData; }
+    virtual int getBitRate() { return m_initState.bitRate; }
+    virtual int getBlockAlign() { return m_initState.blockAlign; }
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
 
     // —— 包工厂的单包面（#63 / ADR 0003）——
@@ -55,21 +56,13 @@ public:
 
 private:
     sdk_utils::status_t initWithFFmpegDemux();
-    // demux 面在**播放期**创建（规格 4.3 所有权清单：demux 句柄由解码侧创建、随任务释放）。
-    MKVPacketReader *reader();
 
 private:
     DataSourceBase *m_dataSource;
-    AudioCodecID m_audioCodecID;
-    // 只留 codec 的 extradata（几字节到几十字节的定长摘要），不是音频负载。
-    AudioBuffer::AudioBufferPtr m_codecExtraData;
     sdk_utils::status_t m_initCheck;
-    AudioSpec m_audioSpec;
-    int m_bitRate;
-    int m_blockAlign;
-    int64_t m_fileSize;
-    // init 只读扫描数到的音频块数：只用来判「有没有音频」，不随播放增长。
-    size_t m_audioPacketCount;
+    // init 只读扫描留下的 O(1) 摘要（文件大小 / codec / spec / 码率 / 块对齐 / extradata）；
+    // 播放期懒建 Reader 的构造闭包从 fileSize 取值。extradata 只有几到几十字节，不是音频负载。
+    AvformatInitState m_initState;
     // 顺序包序列（ADR 0003）：Reader 懒建、游标守卫、段起点与 seek 下限都在外壳里；
     // demux 面在**播放期**才创建（规格 4.3 所有权清单）。
     SequentialPacketSource<MKVPacketReader> m_sequence;

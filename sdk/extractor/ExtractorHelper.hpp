@@ -13,6 +13,9 @@
 #include <unordered_map>
 #include <vector>
 
+class AvformatInitHooks;
+struct AvformatInitState;
+
 // 提取器共用的头部读取（#610 D1 单一真源）：从偏移 0 读满 size 字节，否则返回 false。
 // 各族不再各自复制 readHeader；AAC 需要从 ID3 前缀之后的偏移读，使用 offset 重载。
 inline bool readHeader(DataSourceBase *source, uint8_t *buf, size_t size)
@@ -274,6 +277,14 @@ protected:
     // 按统一规则发至多一条 LOGW（path / reason / bytes，不打印正文）。无标签 / 仅空白 /
     // 成功静默。实现集中在 ExtractorHelper.cpp；各格式在 init 末尾调用一次。
     void finishLyrics(DataSourceBase *source);
+
+    // avformat 四格式（ape / asf / m4a / mkv）的 init 收尾（ADR 0003）：
+    // probe → 成功才写摘要 state → finishLyrics → normalizeAudioSpec；失败原样返回。
+    // 定义在 AvformatInitProbe.h（需要 probe 模板）；ASF 手写回退路径不经过这里。
+    template <typename Reader>
+    sdk_utils::status_t initAvformatExtractor(DataSourceBase *source,
+                                              const AvformatInitHooks *hooks,
+                                              AvformatInitState &state);
 
     static size_t bufferBytes(const AudioBuffer::AudioBufferPtr &buffer)
     {

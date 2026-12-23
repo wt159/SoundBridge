@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ASFPacketReader.h"
+#include "AvformatInitProbe.h"
 #include "AudioDecode.h"
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
@@ -221,11 +222,11 @@ public:
     explicit ASFExtractor(DataSourceBase *source);
     static bool sniff(DataSourceBase *source);
     virtual sdk_utils::status_t initCheck() { return m_initCheck; }
-    virtual AudioSpec getAudioSpec() { return m_audioSpec; }
-    virtual AudioCodecID getAudioCodecID() { return m_audioCodecID; }
-    virtual AudioBuffer::AudioBufferPtr getCodecExtraData() { return m_codecExtraData; }
-    virtual int getBitRate() { return m_bitRate; }
-    virtual int getBlockAlign() { return m_blockAlign; }
+    virtual AudioSpec getAudioSpec() { return m_initState.spec; }
+    virtual AudioCodecID getAudioCodecID() { return m_initState.codecId; }
+    virtual AudioBuffer::AudioBufferPtr getCodecExtraData() { return m_initState.codecExtraData; }
+    virtual int getBitRate() { return m_initState.bitRate; }
+    virtual int getBlockAlign() { return m_initState.blockAlign; }
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
     virtual ~ASFExtractor();
 
@@ -273,20 +274,15 @@ private:
     DataSourceBase *m_dataSource;
     sdk_utils::status_t m_initCheck;
     bool m_validFormat;
-    AudioSpec m_audioSpec;
-    AudioCodecID m_audioCodecID;
     // 手写回退路径的 O(1) 解析上下文（Header / Data 对象头、音频流号），无随包数增长的常驻表。
     ASF::HeaderObject m_headerObj;
     ASF::DataObject m_dataObj;
     uint8_t m_audioStreamNumber;
-    int m_bitRate;
-    int m_blockAlign;
-    AudioBuffer::AudioBufferPtr m_codecExtraData;
-    int64_t m_fileSize;
-    // init 只读扫描数到的音频包数：只用来判「有没有音频」，不随播放增长。
-    size_t m_audioPacketCount;
+    // init 只读扫描留下的 O(1) 摘要（文件大小 / codec / spec / 码率 / 块对齐 / extradata）。
+    // 手写回退路径只写 spec / codec / 码率 / 块对齐 / extradata，fileSize 保持 0。
+    AvformatInitState m_initState;
     // 顺序包序列外壳：Reader 懒建（数据源有效且探测到文件大小）、游标守卫、段起点与
     // seek 下限都在这里；demux 面在播放期才创建（规格 4.3 所有权清单）。
-    // 手写回退路径不设置 seek（m_fileSize 保持 0 → 播放期 reader 不被懒建），与迁移前等价。
+    // 手写回退路径不设置 seek（m_initState.fileSize 保持 0 → 播放期 reader 不被懒建），与迁移前等价。
     SequentialPacketSource<ASFPacketReader> m_sequence;
 };

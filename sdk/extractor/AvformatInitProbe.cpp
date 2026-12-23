@@ -28,6 +28,16 @@ AvformatInitResult::AvformatInitResult()
 {
 }
 
+AvformatInitState::AvformatInitState()
+    : fileSize(0)
+    , codecId(AUDIO_CODEC_ID_NONE)
+    , spec()
+    , bitRate(0)
+    , blockAlign(0)
+    , codecExtraData(nullptr)
+{
+}
+
 namespace avformat_init {
 
 void applyStreamFields(int sampleRate, int channels, int bitsPerCodedSample, int bitsPerRawSample,
