@@ -1,6 +1,7 @@
 #include "HttpSource.h"
 #include "AbortInterrupt.hpp"
 #include "LogWrapper.h"
+#include "SourceUrlRules.hpp"
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -289,28 +290,6 @@ bool parseUrl(const std::string &url, Url &out)
     out.port = port;
     out.path = path;
     return true;
-}
-
-bool isPlaylistExtension(const std::string &path)
-{
-    std::string p     = path;
-    const size_t frag = p.find('#');
-    if (frag != std::string::npos)
-        p = p.substr(0, frag);
-    const size_t q = p.find('?');
-    if (q != std::string::npos)
-        p = p.substr(0, q);
-    const size_t slash = p.rfind('/');
-    const size_t dot   = p.rfind('.');
-    if (dot == std::string::npos)
-        return false;
-    if (slash != std::string::npos && dot < slash)
-        return false;
-    std::string ext;
-    for (size_t i = dot; i < p.size(); ++i) {
-        ext += (char)std::tolower((unsigned char)p[i]);
-    }
-    return ext == ".m3u8" || ext == ".mpd";
 }
 
 std::string trim(const std::string &s)
@@ -621,25 +600,8 @@ bool looksLikePlaylist(const Response &resp)
         || ct.find("dash+xml") != std::string::npos) {
         return true;
     }
-    size_t i = 0;
-    if (resp.body.size() >= 3 && (unsigned char)resp.body[0] == 0xEF
-        && (unsigned char)resp.body[1] == 0xBB && (unsigned char)resp.body[2] == 0xBF) {
-        i = 3; // 跳过 UTF-8 BOM
-    }
-    while (i < resp.body.size()
-           && (resp.body[i] == ' ' || resp.body[i] == '\t' || resp.body[i] == '\r'
-               || resp.body[i] == '\n')) {
-        ++i;
-    }
-    std::string start;
-    if (i < resp.body.size()) {
-        start.assign((const char *)resp.body.data() + i, resp.body.size() - i);
-    }
-    if (start.compare(0, 7, "#EXTM3U") == 0)
-        return true;
-    if (start.compare(0, 5, "<?xml") == 0)
-        return true;
-    return false;
+    // 响应体前缀分支与 UrlSource::classifyHead 共用同一规则（SourceUrlRules.hpp）。
+    return source_url_rules::isPlaylistStart(resp.body.data(), resp.body.size());
 }
 
 // 伪长度二次校验：再取最后一个字节，要求 206、total 一致、body 恰好 1 字节。
@@ -700,7 +662,7 @@ HttpSource::HttpSource(const char *url)
         LOG_ERROR(LOG_TAG, "invalid http url: %s", u.c_str());
         return;
     }
-    if (isPlaylistExtension(parsed.path)) {
+    if (source_url_rules::isPlaylistExtension(parsed.path)) {
         LOG_ERROR(LOG_TAG, "playlist source rejected in P0: %s", u.c_str());
         return; // 明确拒绝且不联网
     }
@@ -808,7 +770,7 @@ bool HttpSource::probe()
             m_port = port;
             m_path = path;
             // 重定向更新 m_path 后复查清单类，明确拒绝，避免 P0-1 的漏检。
-            if (isPlaylistExtension(m_path)) {
+            if (source_url_rules::isPlaylistExtension(m_path)) {
                 LOG_ERROR(LOG_TAG, "redirect target is a playlist, reject: %s", m_path.c_str());
                 return false;
             }

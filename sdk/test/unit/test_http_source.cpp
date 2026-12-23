@@ -7,6 +7,7 @@
 #include <ExtractorFactory.h>
 #include <HttpSource.h>
 #include <MusicPlayList.h>
+#include <SourceUrlRules.hpp>
 #include <UrlSource.h>
 #include <doctest/doctest.h>
 #include <extractor/hls/HlsExtractor.h>
@@ -1338,5 +1339,75 @@ TEST_SUITE("AbortInterruptContract")
         source.setAbortFlag(nullptr);
         CHECK(sbAbortRequested(&source) == false);
         CHECK(sbAbortInterruptCallback(&source) == 0);
+    }
+}
+
+// 网络源扩展名 / 路径 / 清单前缀共用规则（SourceUrlRules.hpp）的纯函数契约。
+TEST_SUITE("SourceUrlRules")
+{
+    TEST_CASE("urlPath strips scheme, authority, query and fragment")
+    {
+        CHECK(source_url_rules::urlPath("http://example.com/a/b.m3u8?x=1#frag") == "/a/b.m3u8");
+        CHECK(source_url_rules::urlPath("https://example.com") == "/");
+        CHECK(source_url_rules::urlPath("http://example.com/list?token=abc") == "/list");
+        CHECK(source_url_rules::urlPath("not-a-url") == "not-a-url");
+    }
+
+    TEST_CASE("pathExtensionLower returns the lowercase extension of the last segment")
+    {
+        CHECK(source_url_rules::pathExtensionLower("/a/b.M3U8") == ".m3u8");
+        CHECK(source_url_rules::pathExtensionLower("/a.b/c") == "");
+        CHECK(source_url_rules::pathExtensionLower("/a/b") == "");
+        CHECK(source_url_rules::pathExtensionLower("/a.b/c.mp3") == ".mp3");
+    }
+
+    TEST_CASE("playlist extension predicates match paths and URLs")
+    {
+        CHECK(source_url_rules::isPlaylistExtension("/list.m3u8?token=1") == true);
+        CHECK(source_url_rules::isPlaylistExtension("/manifest.MPD#frag") == true);
+        CHECK(source_url_rules::isPlaylistExtension("/music.wav") == false);
+        CHECK(source_url_rules::isPlaylistExtensionUrl("http://h/live.m3u8?x=1") == true);
+        CHECK(source_url_rules::isPlaylistExtensionUrl("http://h/a.mpd") == true);
+        CHECK(source_url_rules::isPlaylistExtensionUrl("http://h/a.mp3") == false);
+        CHECK(source_url_rules::isMpdExtensionUrl("http://h/manifest.mpd?x=1") == true);
+        CHECK(source_url_rules::isMpdExtensionUrl("http://h/live.m3u8") == false);
+    }
+
+    TEST_CASE("skipBomAndBlank skips UTF-8 BOM and ASCII whitespace")
+    {
+        const uint8_t bomBody[] = { 0xEF, 0xBB, 0xBF, ' ', '\t', '\r', '\n', '#', 'E' };
+        CHECK(source_url_rules::skipBomAndBlank(bomBody, sizeof(bomBody)) == 7);
+        const uint8_t blank[] = { ' ', '\t', '\r', '\n' };
+        CHECK(source_url_rules::skipBomAndBlank(blank, sizeof(blank)) == sizeof(blank));
+        CHECK(source_url_rules::skipBomAndBlank(nullptr, 0) == 0);
+    }
+
+    TEST_CASE("playlist start predicates require #EXTM3U or <?xml after BOM and whitespace")
+    {
+        const std::string extm3u = "\xEF\xBB\xBF \r\n#EXTM3U\r\n";
+        CHECK(source_url_rules::isPlaylistStart(reinterpret_cast<const uint8_t *>(extm3u.data()),
+                                                extm3u.size())
+              == true);
+        CHECK(source_url_rules::isExtM3uStart(reinterpret_cast<const uint8_t *>(extm3u.data()),
+                                              extm3u.size())
+              == true);
+        const std::string xml = "  <?xml version=\"1.0\"?>";
+        CHECK(source_url_rules::isPlaylistStart(reinterpret_cast<const uint8_t *>(xml.data()),
+                                                xml.size())
+              == true);
+        CHECK(source_url_rules::isExtM3uStart(reinterpret_cast<const uint8_t *>(xml.data()),
+                                              xml.size())
+              == false);
+        const std::string binary = "RIFF....WAVE";
+        CHECK(source_url_rules::isPlaylistStart(reinterpret_cast<const uint8_t *>(binary.data()),
+                                                binary.size())
+              == false);
+        const std::string blank = " \r\n\t";
+        CHECK(source_url_rules::isPlaylistStart(reinterpret_cast<const uint8_t *>(blank.data()),
+                                                blank.size())
+              == false);
+        CHECK(source_url_rules::isExtM3uStart(reinterpret_cast<const uint8_t *>(blank.data()),
+                                              blank.size())
+              == false);
     }
 }

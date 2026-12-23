@@ -1,6 +1,7 @@
 #include "UrlSource.h"
 #include "AbortInterrupt.hpp"
 #include "LogWrapper.h"
+#include "SourceUrlRules.hpp"
 
 extern "C" {
 #include "libavformat/avformat.h"
@@ -28,39 +29,6 @@ const size_t kHeadScanMaxBytes    = 4 * 1024 * 1024;
 const size_t kFeatureOverlapBytes = 23; // 最长特征词 "#EXT-X-PLAYLIST-TYPE:VOD" 24 字节 - 1
 const int kHeadSniffTimeoutUs = 3 * 1000 * 1000; // 3s，与 HttpSource socket 超时口径一致
 
-std::string urlPath(const std::string &url)
-{
-    const size_t schemeEnd = url.find("://");
-    if (schemeEnd == std::string::npos)
-        return url;
-    const size_t slash = url.find('/', schemeEnd + 3);
-    std::string path   = (slash == std::string::npos) ? std::string("/") : url.substr(slash);
-    const size_t frag  = path.find('#');
-    if (frag != std::string::npos)
-        path = path.substr(0, frag);
-    const size_t q = path.find('?');
-    if (q != std::string::npos)
-        path = path.substr(0, q);
-    if (path.empty())
-        path = "/";
-    return path;
-}
-
-std::string pathExtensionLower(const std::string &path)
-{
-    const size_t slash = path.rfind('/');
-    const size_t dot   = path.rfind('.');
-    if (dot == std::string::npos)
-        return std::string();
-    if (slash != std::string::npos && dot < slash)
-        return std::string();
-    std::string ext;
-    for (size_t i = dot; i < path.size(); ++i) {
-        ext += (char)std::tolower((unsigned char)path[i]);
-    }
-    return ext;
-}
-
 bool containsAscii(const std::vector<uint8_t> &bytes, const char *text)
 {
     const size_t len = std::strlen(text);
@@ -78,14 +46,7 @@ bool containsAscii(const std::vector<uint8_t> &bytes, const char *text)
 // 上限处即停，避免构造期嗅探卡在无限字节流上（ICY 直播端点不回 EOF）。
 bool prefixMayBePlaylist(const std::vector<uint8_t> &head)
 {
-    size_t i = 0;
-    if (head.size() >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) {
-        i = 3;
-    }
-    while (i < head.size()
-           && (head[i] == ' ' || head[i] == '\t' || head[i] == '\r' || head[i] == '\n')) {
-        ++i;
-    }
+    const size_t i = source_url_rules::skipBomAndBlank(head.data(), head.size());
     if (i >= head.size())
         return true; // 仍全是空白：前缀未定，保守继续
     return head[i] == '#' || head[i] == '<';
@@ -141,15 +102,9 @@ std::string resolveUrl(const std::string &base, const std::string &uri)
 
 } // namespace
 
-bool UrlSource::isPlaylistExtensionUrl(const std::string &url)
-{
-    const std::string ext = pathExtensionLower(urlPath(url));
-    return ext == ".m3u8" || ext == ".mpd";
-}
-
 bool UrlSource::isMpdExtensionUrl(const std::string &url)
 {
-    return pathExtensionLower(urlPath(url)) == ".mpd";
+    return source_url_rules::isMpdExtensionUrl(url);
 }
 
 UrlSource::UrlSource(const char *url)
@@ -323,19 +278,8 @@ void UrlSource::classifyHead(const std::vector<uint8_t> &head, const HeadFeature
     // 跳过 UTF-8 BOM 与空白后，以 #EXTM3U / <?xml 起始即清单类。
     // Content-Type 分支不经此路（avio 不暴露响应头）：仅 CT 命中的清单
     // 落回 HttpSource 的探测判定，仍是明确拒绝，不静默（语义保守）。
-    size_t i = 0;
-    if (head.size() >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) {
-        i = 3;
-    }
-    while (i < head.size()
-           && (head[i] == ' ' || head[i] == '\t' || head[i] == '\r' || head[i] == '\n')) {
-        ++i;
-    }
-    const char *body     = (const char *)head.data() + i;
-    const size_t bodyLen = head.size() - i;
-    const bool extm3u    = bodyLen >= 7 && std::memcmp(body, "#EXTM3U", 7) == 0;
-    const bool xml       = bodyLen >= 5 && std::memcmp(body, "<?xml", 5) == 0;
-    m_headPlaylist       = extm3u || xml;
+    const bool extm3u = source_url_rules::isExtM3uStart(head.data(), head.size());
+    m_headPlaylist    = source_url_rules::isPlaylistStart(head.data(), head.size());
     if (m_headPlaylist) {
         // VOD 特征（#143 契约 §2）：#EXT-X-ENDLIST 或 #EXT-X-PLAYLIST-TYPE:VOD。
         // features 来自全清单扫描（不再只看 512 KiB 前缀），尾部 ENDLIST 也能命中。
