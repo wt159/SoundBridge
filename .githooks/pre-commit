@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # pre-commit：对暂存区里的自有 C/C++ 源码按仓库根 .clang-format 运行 clang-format。
 # 启用：每个克隆执行一次 `git config core.hooksPath .githooks`。
-# 范围：暂存的新增/修改 C/C++ 文件，排除供应商目录
-#       sdk/3rdparty/ 与 sdk/test/thirdparty/（与仓库全量格式化口径一致）。
+# 范围：暂存的新增/修改 C/C++ 文件，排除供应商目录（路径中任意一层为
+#       3rdparty/ 或 thirdparty/，即 sdk/3rdparty/、sdk/test/thirdparty/ 等）。
 # 只格式化本次要提交的内容（读暂存区 blob → 格式化 → 写回暂存区）；
 # 工作区文件与旧暂存内容一致时同步写回工作区，避免提交后残留格式差异。
 set -euo pipefail
@@ -20,10 +20,12 @@ trap 'rm -f "$tmp_in" "$tmp_out"' EXIT
 
 formatted=0
 while IFS= read -r -d '' file; do
-    case "$file" in
-        sdk/3rdparty/*|sdk/test/thirdparty/*)
+    case "/$file" in
+        */3rdparty/*|*/thirdparty/*)
             continue
             ;;
+    esac
+    case "$file" in
         *.c|*.cc|*.cpp|*.cxx|*.h|*.hh|*.hpp|*.hxx|*.inl|*.ipp|*.tpp)
             ;;
         *)

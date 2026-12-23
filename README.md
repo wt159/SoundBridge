@@ -92,7 +92,7 @@ cmake --build .
 ## 代码格式化（pre-commit 钩子）
 
 仓库通过 `.githooks/pre-commit` 在提交前自动对暂存区里的自有 C/C++ 源码运行 `clang-format`
-（按根目录 `.clang-format`，排除 `sdk/3rdparty/` 与 `sdk/test/thirdparty/`；需本机安装 `clang-format`）。
+（按根目录 `.clang-format`，排除 `3rdparty/`、`thirdparty/` 供应商目录；需本机安装 `clang-format`）。
 每个克隆执行一次即可启用：
 
 ```bash
