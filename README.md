@@ -89,6 +89,16 @@ cmake .. --no-warn-unused-cli -DCMAKE_BUILD_TYPE=Debug \
 cmake --build .
 ```
 
+## 代码格式化（pre-commit 钩子）
+
+仓库通过 `.githooks/pre-commit` 在提交前自动对暂存区里的自有 C/C++ 源码运行 `clang-format`
+（按根目录 `.clang-format`，排除 `3rdparty/`、`thirdparty/` 及其拼写变体的供应商目录；需本机安装 `clang-format`）。
+每个克隆执行一次即可启用：
+
+```bash
+git config core.hooksPath .githooks
+```
+
 ## 运行
 
 ### 开发态运行（构建目录）

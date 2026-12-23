@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# pre-commit：对暂存区里的自有 C/C++ 源码按仓库根 .clang-format 运行 clang-format。
+# 启用：每个克隆执行一次 `git config core.hooksPath .githooks`。
+# 范围：暂存的新增/修改 C/C++ 文件，排除供应商目录（路径中任意一层为
+#       3rdparty / thirdparty，含 _ / - 分隔与大小写变体）。
+# 只格式化本次要提交的内容（读暂存区 blob → 格式化 → 写回暂存区）；
+# 工作区文件与旧暂存内容一致时同步写回工作区，避免提交后残留格式差异。
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+if ! command -v clang-format >/dev/null 2>&1; then
+    echo "pre-commit: clang-format 未安装，跳过格式化" >&2
+    exit 0
+fi
+
+tmp_in=$(mktemp)
+tmp_out=$(mktemp)
+trap 'rm -f "$tmp_in" "$tmp_out"' EXIT
+
+formatted=0
+while IFS= read -r -d '' file; do
+    lower_file=$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')
+    case "/$lower_file" in
+        */3rdparty/*|*/3rd_party/*|*/3rd-party/*|*/thirdparty/*|*/third_party/*|*/third-party/*)
+            continue
+            ;;
+    esac
+    case "$file" in
+        *.c|*.cc|*.cpp|*.cxx|*.h|*.hh|*.hpp|*.hxx|*.inl|*.ipp|*.tpp)
+            ;;
+        *)
+            continue
+            ;;
+    esac
+
+    git show ":$file" >"$tmp_in"
+    clang-format --style=file --assume-filename="$file" <"$tmp_in" >"$tmp_out"
+    if cmp -s "$tmp_in" "$tmp_out"; then
+        continue
+    fi
+
+    blob=$(git hash-object -w --stdin <"$tmp_out")
+    mode=$(git ls-files -s -- "$file" | awk 'NR==1 { print $1 }')
+    git update-index --cacheinfo "$mode" "$blob" "$file"
+    if cmp -s "$tmp_in" "$file"; then
+        cat "$tmp_out" >"$file"
+    fi
+    echo "pre-commit: clang-format 已格式化 $file"
+    formatted=1
+done < <(git diff --cached --name-only --diff-filter=ACM --no-renames -z)
+
+if [ "$formatted" -eq 1 ]; then
+    echo "pre-commit: 已将格式化后的内容写回暂存区" >&2
+fi
+exit 0

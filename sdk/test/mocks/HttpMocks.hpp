@@ -315,6 +315,10 @@ namespace {
             std::string liveWindowPath;
             int failFromRequest;
             int failRequests;
+            // 单请求监听：处理到第 closeListenerAtRequest 个请求（0-based）时先关闭监听
+            // socket 再应答——本次响应仍正常送达，之后的新连接被拒（用于让「首跳 ICY
+            // 命中 → 二跳原生 URL 重开失败」确定性复现）。
+            int closeListenerAtRequest;
             std::string icyStreamPath;
             Config()
                 : emitIcy(false)
@@ -339,6 +343,7 @@ namespace {
                 , liveWindowPath()
                 , failFromRequest(-1)
                 , failRequests(0)
+                , closeListenerAtRequest(-1)
                 , icyStreamPath()
             {
             }
@@ -518,6 +523,11 @@ namespace {
                     return;
             }
             const int index = m_requests.fetch_add(1);
+            if (m_config.closeListenerAtRequest >= 0 && index >= m_config.closeListenerAtRequest
+                && m_listen != kInvalidSocket) {
+                closeSocket(m_listen);
+                m_listen = kInvalidSocket;
+            }
             if (handleRedirect(client, index))
                 return;
             // P2-1/P2-2 清单端点：命中 playlistMap / playlistPath（剥 query）返回
