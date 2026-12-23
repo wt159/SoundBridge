@@ -5,6 +5,7 @@
 #include <ExtractorFactory.h>
 #include <ExtractorHelper.hpp>
 #include <FileSource.h>
+#include <SequentialPacketSource.hpp>
 #include <algorithm>
 #include <cstring>
 #include <doctest/doctest.h>
@@ -227,6 +228,71 @@ void checkWavAiffPacketFactoryCase(const RealMediaFixture &fixture, const std::s
     MESSAGE(std::string(name) << ": packets " << count << ", totalBytes " << totalBytes
                  << ", maxPacketBytes " << maxPacketBytes << ", held " << heldAtEnd);
 }
+
+
+// 顺序包序列外壳（SequentialPacketSource）的契约探针（ADR 0003 / #57）：
+// 九个顺序包提取器共用这一份状态机；真实素材上的行为由本套件其余格式用例覆盖。
+// 这里用合成 Reader 锁外壳自身的接口语义，不依赖任何媒体文件。
+class FakePacketReader {
+public:
+    FakePacketReader(int64_t firstByte, int64_t endByte, int64_t packetBytes)
+        : m_firstByte(firstByte)
+        , m_endByte(endByte)
+        , m_packetBytes(packetBytes)
+        , m_position(firstByte)
+        , m_seekOffset(-1)
+        , m_rewindCount(0)
+        , m_seekAccepts(true)
+    {
+    }
+
+    // 一包 = 定长切片；字节值取偏移低 7 位，方便断言「取到的是哪一段」。
+    bool nextPacket(AudioBuffer::AudioBufferPtr &packet)
+    {
+        packet.reset();
+        if (m_position + m_packetBytes > m_endByte) {
+            return false;
+        }
+        packet = std::make_shared<AudioBuffer>(static_cast<size_t>(m_packetBytes));
+        for (int64_t i = 0; i < m_packetBytes; ++i) {
+            packet->data()[i] = static_cast<char>((m_position + i) & 0x7f);
+        }
+        m_position += m_packetBytes;
+        return true;
+    }
+
+    // avformat / 帧读取器类的重开动作（avformat 类透传失败）。
+    bool seekTo(int64_t offset)
+    {
+        m_seekOffset = offset;
+        if (!m_seekAccepts) {
+            return false;
+        }
+        m_position = offset;
+        return true;
+    }
+
+    // Pcm 类读取器只有回到起点（不报失败）。
+    void rewind()
+    {
+        ++m_rewindCount;
+        m_position = m_firstByte;
+    }
+
+    int64_t position() const { return m_position; }
+    int64_t lastSeekOffset() const { return m_seekOffset; }
+    int rewindCount() const { return m_rewindCount; }
+    void setSeekAccepts(bool accepts) { m_seekAccepts = accepts; }
+
+private:
+    int64_t m_firstByte;
+    int64_t m_endByte;
+    int64_t m_packetBytes;
+    int64_t m_position;
+    int64_t m_seekOffset;
+    int m_rewindCount;
+    bool m_seekAccepts;
+};
 
 } // namespace
 
@@ -718,5 +784,152 @@ TEST_SUITE("PacketFactory")
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
             checkWavAiffPacketFactoryCase(fixture, cases[i].name, cases[i].extension);
         }
+    }
+    // 顺序包序列外壳（SequentialPacketSource）的契约（ADR 0003）：
+    // 懒建时机、只允许顺序拉取的游标守卫、index == 0 回段起点、以及
+    // packetBytePosition 不触发懒建。九个格式提取器共用这一份实现。
+    TEST_CASE("sequential packet source builds its reader lazily and guards the cursor")
+    {
+        int factoryCalls = 0;
+        bool preconditionsMet = false;
+        SequentialPacketSource<FakePacketReader> source(
+            [&]() -> std::unique_ptr<FakePacketReader> {
+                ++factoryCalls;
+                // 前置条件不满足时构造器返回空（与各提取器的懒建条件同构：下次拉包再试）。
+                if (!preconditionsMet) {
+                    return std::unique_ptr<FakePacketReader>();
+                }
+                return std::unique_ptr<FakePacketReader>(new FakePacketReader(100, 118, 4));
+            },
+            [](FakePacketReader *reader, int64_t offset) { return reader->seekTo(offset); });
+        source.setStart(100);
+        source.setSeek(100);
+
+        // 构造与观测都不触发懒建。
+        CHECK(factoryCalls == 0);
+        CHECK(source.reader() == nullptr);
+        CHECK(source.packetBytePosition() == 0);
+
+        // 构造器返回空：本次不出包、不缓存失败，下次拉包会再调一次。
+        CHECK(source.packetAt(0) == nullptr);
+        CHECK(factoryCalls == 1);
+        CHECK(source.reader() == nullptr);
+
+        preconditionsMet = true;
+        AudioBuffer::AudioBufferPtr packet = source.packetAt(0);
+        REQUIRE(packet != nullptr);
+        CHECK(factoryCalls == 2);
+        CHECK(source.reader() != nullptr);
+        CHECK(packet->size() == 4);
+        // 段起点 100：首包之后位置推进一包（104），而不是回到文件 0。
+        CHECK(source.packetBytePosition() == 104);
+
+        // 越序的 index 不被接受：不消费、不移动游标，也不会触发重开。
+        CHECK(source.packetAt(5) == nullptr);
+        CHECK(source.packetAt(2) == nullptr);
+        CHECK(source.packetBytePosition() == 104);
+
+        // 顺序下一包按游标序号接受。
+        AudioBuffer::AudioBufferPtr second = source.packetAt(1);
+        REQUIRE(second != nullptr);
+        CHECK(source.packetBytePosition() == 108);
+
+        // index == 0 回到本段起点重来（顺序重放 seek）。
+        AudioBuffer::AudioBufferPtr replay = source.packetAt(0);
+        REQUIRE(replay != nullptr);
+        CHECK(source.packetBytePosition() == 104);
+        REQUIRE(replay->size() == packet->size());
+        CHECK(std::memcmp(replay->data(), packet->data(), packet->size()) == 0);
+    }
+
+    TEST_CASE("sequential packet source clamps seek offsets and propagates reader failure")
+    {
+        FakePacketReader *created = nullptr;
+        int restartCalls          = 0;
+        int64_t lastRestart       = -1;
+        SequentialPacketSource<FakePacketReader> source(
+            [&]() -> std::unique_ptr<FakePacketReader> {
+                return std::unique_ptr<FakePacketReader>(new FakePacketReader(100, 180, 10));
+            },
+            [&](FakePacketReader *reader, int64_t offset) {
+                ++restartCalls;
+                lastRestart = offset;
+                return reader->seekTo(offset);
+            });
+        source.setStart(100);
+        // 下限 = 段起点（mp3 / aac 的音频首帧）：更小的偏移 clamp 到这里。
+        source.setSeek(100);
+
+        // seek 小于下限 → clamp 到 100 再透传，段起点跟着走。
+        CHECK(source.seekPacketByte(0) == true);
+        CHECK(restartCalls == 1);
+        CHECK(lastRestart == 100);
+        created = source.reader();
+        REQUIRE(created != nullptr);
+        CHECK(created->lastSeekOffset() == 100);
+
+        AudioBuffer::AudioBufferPtr packet = source.packetAt(0);
+        REQUIRE(packet != nullptr);
+        CHECK(source.packetBytePosition() == 110);
+
+        // 读取器报告重开失败：seekPacketByte 返回 false，且不改段起点与游标。
+        created->setSeekAccepts(false);
+        CHECK(source.seekPacketByte(160) == false);
+        CHECK(lastRestart == 160);
+        CHECK(source.packetBytePosition() == 110);
+        // packetAt(0) 同样透传重开失败：不出包。
+        CHECK(source.packetAt(0) == nullptr);
+        CHECK(source.packetBytePosition() == 110);
+
+        // 重开恢复后，index == 0 回到上一次成功的段起点（100）重放，而不是 160。
+        created->setSeekAccepts(true);
+        CHECK(source.packetAt(0) != nullptr);
+        CHECK(lastRestart == 100);
+        CHECK(source.packetBytePosition() == 110);
+    }
+
+    TEST_CASE("sequential packet source rewinds when seek is unsupported and post-processes packets")
+    {
+        int postProcessed = 0;
+        SequentialPacketSource<FakePacketReader> source(
+            [&]() -> std::unique_ptr<FakePacketReader> {
+                return std::unique_ptr<FakePacketReader>(new FakePacketReader(100, 116, 4));
+            },
+            [](FakePacketReader *reader, int64_t) {
+                reader->rewind();
+                return true;
+            },
+            [&](AudioBuffer::AudioBufferPtr &packet) {
+                ++postProcessed;
+                // 模拟 aiff 的字节序转换：交出前改写首字节。
+                packet->data()[0] = 0x5a;
+            });
+
+        // 没调 setSeek：不支持 seekPacketByte（基类默认 false），且不触发懒建。
+        CHECK(source.seekPacketByte(104) == false);
+        CHECK(source.reader() == nullptr);
+        CHECK(source.packetBytePosition() == 0);
+
+        AudioBuffer::AudioBufferPtr packet = source.packetAt(0);
+        REQUIRE(packet != nullptr);
+        FakePacketReader *reader = source.reader();
+        REQUIRE(reader != nullptr);
+        CHECK(postProcessed == 1);
+        CHECK(packet->data()[0] == 0x5a);
+        CHECK(source.packetBytePosition() == 104);
+        CHECK(reader->rewindCount() == 1);
+
+        AudioBuffer::AudioBufferPtr second = source.packetAt(1);
+        REQUIRE(second != nullptr);
+        CHECK(postProcessed == 2);
+        CHECK(source.packetBytePosition() == 108);
+
+        // index == 0 通过 rewind 回数据起点重来；后处理同样作用在重放的包上。
+        AudioBuffer::AudioBufferPtr replay = source.packetAt(0);
+        REQUIRE(replay != nullptr);
+        CHECK(source.packetBytePosition() == 104);
+        CHECK(reader->rewindCount() == 2);
+        CHECK(postProcessed == 3);
+        CHECK(replay->data()[0] == 0x5a);
     }
 }

@@ -92,53 +92,27 @@ WAVExtractor::WAVExtractor(DataSourceBase *source)
     , m_dataSize(0)
     , m_audioSpec()
     , m_audioCodecID(AUDIO_CODEC_ID_NONE)
-    , m_reader()
-    , m_nextPacketIndex(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<PcmPacketReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效即可（不看长度）。
+              if (m_dataSource == nullptr) {
+                  return std::unique_ptr<PcmPacketReader>();
+              }
+              const size_t frameBytes = static_cast<size_t>(m_audioSpec.numChannel)
+                  * static_cast<size_t>(m_audioSpec.bytesPerSample);
+              return std::unique_ptr<PcmPacketReader>(new PcmPacketReader(
+                  m_dataSource, m_dataOffset, static_cast<off64_t>(m_dataSize), frameBytes));
+          },
+          [](PcmPacketReader *reader, int64_t) {
+              // 原始 PCM 没有随机定位：回到数据块起点重来。
+              reader->rewind();
+              return true;
+          })
 {
     m_initCheck = init();
 }
 
 WAVExtractor::~WAVExtractor() { }
-
-PcmPacketReader *WAVExtractor::reader()
-{
-    if (m_reader == nullptr && m_dataSource != nullptr) {
-        const size_t frameBytes = static_cast<size_t>(m_audioSpec.numChannel)
-            * static_cast<size_t>(m_audioSpec.bytesPerSample);
-        m_reader.reset(new PcmPacketReader(m_dataSource, m_dataOffset,
-                                           static_cast<off64_t>(m_dataSize), frameBytes));
-        m_nextPacketIndex = 0;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr WAVExtractor::packetAt(size_t index)
-{
-    PcmPacketReader *packetReader = reader();
-    if (packetReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到数据块起点重来
-    //（新任务与顺序重放 seek 都从这里起）。其余跳跃不接受。
-    if (index == 0) {
-        packetReader->rewind();
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!packetReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-int64_t WAVExtractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
-}
 
 status_t WAVExtractor::parseFmtChunk(off64_t offset, uint32_t chunkSize)
 {

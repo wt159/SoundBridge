@@ -313,9 +313,20 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     , m_fixedHeader(0)
     , m_dataSize(0)
     , m_audioEnd(0)
-    , m_reader()
-    , m_nextPacketIndex(0)
-    , m_sequenceOffset(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<MP3FrameReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效即可（不看长度）。
+              if (m_dataSource == nullptr) {
+                  return std::unique_ptr<MP3FrameReader>();
+              }
+              return std::unique_ptr<MP3FrameReader>(
+                  new MP3FrameReader(m_dataSource, m_firstFramePos, m_audioEnd));
+          },
+          [](MP3FrameReader *reader, int64_t offset) {
+              // 帧读取器的 seekTo 不报失败：超出范围由后续 nextPacket 返回 false 兜底。
+              reader->seekTo(offset);
+              return true;
+          })
 {
     off64_t pos = 0;
     off64_t post_id3_pos;
@@ -401,63 +412,12 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     }
     m_audioEnd = m_dataSize;
     m_audioEnd = computeMp3AudioEnd(m_dataSource, m_dataSize, m_firstFramePos);
-    m_sequenceOffset = m_firstFramePos;
+    // 段起点是音频首帧（ID3v2 之后）：新任务与顺序重放都从这里开始；
+    // seek 偏移小于首帧时 clamp 到这里（0 在调用方语境里是「流头」）。
+    m_sequence.setStart(m_firstFramePos);
+    m_sequence.setSeek(m_firstFramePos);
     LOGI("dataSize: %lld, firstFramePos: %lld, audioEnd: %lld", (long long)m_dataSize,
          (long long)m_firstFramePos, (long long)m_audioEnd);
-}
-
-MP3FrameReader *MP3Extractor::reader()
-{
-    if (m_reader == nullptr && m_dataSource != nullptr) {
-        m_reader.reset(new MP3FrameReader(m_dataSource, m_firstFramePos, m_audioEnd));
-        m_nextPacketIndex = 0;
-        m_sequenceOffset  = m_firstFramePos;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr MP3Extractor::packetAt(size_t index)
-{
-    // 解复用面在播放期（解码线程第一次拉包时）创建，init 期只有 O(1) 摘要。
-    MP3FrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到本段起点重来。
-    if (index == 0) {
-        frameReader->seekTo(m_sequenceOffset);
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!frameReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-bool MP3Extractor::seekPacketByte(int64_t offset)
-{
-    MP3FrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return false;
-    }
-    // 0 在调用方语境里是「流头」；mp3 的流头是 ID3v2 之后的第一个音频帧。
-    if (offset < m_firstFramePos) {
-        offset = m_firstFramePos;
-    }
-    frameReader->seekTo(offset);
-    m_sequenceOffset  = offset;
-    m_nextPacketIndex = 0;
-    return true;
-}
-
-int64_t MP3Extractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
 }
 
 AudioBuffer::AudioBufferPtr MP3Extractor::getMetaData()

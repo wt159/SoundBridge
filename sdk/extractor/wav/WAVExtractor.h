@@ -5,6 +5,7 @@
 #include "ExtractorHelper.hpp"
 #include "NonCopyable.hpp"
 #include "PcmPacketReader.hpp"
+#include "SequentialPacketSource.hpp"
 #include <memory>
 
 class WAVExtractor : public ExtractorHelper, public NonCopyable {
@@ -22,9 +23,9 @@ public:
     // 负载在播放期按 offset 现场切片读出，不再整首常驻。总数事先未知，
     // 用 kUnknownPacketCount 表示「读到为止」；一包 = 一段对齐到帧的定长 PCM 切片。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index);
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
     // 下一包的文件偏移（数据块内按整数帧推进）。
-    virtual int64_t packetBytePosition() const;
+    virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：init 不持 payload，交出去的包归解码侧记账（alloc/free 增量）。
     virtual size_t heldPayloadBytes() const { return 0; }
@@ -34,8 +35,6 @@ private:
     sdk_utils::status_t init();
     sdk_utils::status_t parseFmtChunk(off64_t offset, uint32_t chunkSize);
     sdk_utils::status_t parseDataChunk(off64_t offset, uint32_t chunkSize);
-    // 切片面在**播放期**创建（规格 4.3：demux 由解码侧持有、随任务释放）。
-    PcmPacketReader *reader();
 
 private:
     DataSourceBase *m_dataSource;
@@ -49,6 +48,7 @@ private:
     size_t m_dataSize;
     AudioSpec m_audioSpec;
     AudioCodecID m_audioCodecID;
-    std::unique_ptr<PcmPacketReader> m_reader;
-    size_t m_nextPacketIndex;
+    // 顺序包序列外壳（切片面在**播放期**才创建，规格 4.3：demux 由解码侧持有、随任务释放）；
+    // 原始 PCM 无随机定位，只有回到数据块起点的重开（seekPacketByte 沿用基类默认 false）。
+    SequentialPacketSource<PcmPacketReader> m_sequence;
 };

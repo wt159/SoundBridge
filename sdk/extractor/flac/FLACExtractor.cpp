@@ -19,69 +19,25 @@ FLACExtractor::FLACExtractor(DataSourceBase *source)
     , m_audioDataOffset(0)
     , m_dataSize(0)
     , m_maxFrameBytes(0)
-    , m_reader()
-    , m_nextPacketIndex(0)
-    , m_sequenceOffset(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<FLACFrameReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效即可（不看长度）。
+              if (m_dataSource == nullptr) {
+                  return std::unique_ptr<FLACFrameReader>();
+              }
+              return std::unique_ptr<FLACFrameReader>(new FLACFrameReader(
+                  m_dataSource, m_audioDataOffset, m_dataSize, m_maxFrameBytes));
+          },
+          [](FLACFrameReader *reader, int64_t offset) {
+              // 帧读取器的 seekTo 不报失败：超出范围由后续 nextPacket 返回 false 兜底。
+              reader->seekTo(offset);
+              return true;
+          })
 {
     m_initCheck = init();
 }
 
 FLACExtractor::~FLACExtractor() { }
-
-FLACFrameReader *FLACExtractor::reader()
-{
-    if (m_reader == nullptr && m_dataSource != nullptr) {
-        m_reader.reset(new FLACFrameReader(m_dataSource, m_audioDataOffset, m_dataSize,
-                                           m_maxFrameBytes));
-        m_nextPacketIndex = 0;
-        m_sequenceOffset  = 0;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr FLACExtractor::packetAt(size_t index)
-{
-    // 解复用面在播放期（解码线程第一次拉包时）创建，init 期只有 O(1) 摘要。
-    FLACFrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到本段起点重来
-    // （新任务从流头开始，native seek 之后从目标偏移开始）。其余跳跃不接受，
-    // 随机定位只能走 seekPacketByte()。
-    if (index == 0) {
-        frameReader->seekTo(m_sequenceOffset);
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!frameReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-bool FLACExtractor::seekPacketByte(int64_t offset)
-{
-    FLACFrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return false;
-    }
-    frameReader->seekTo(offset);
-    // 段起点跟着走：随后游标 rewind 到 0 时，packetAt(0) 从这里重新开始，
-    // 而不是把流拉回文件头（那样 native seek 会被自己的第一包抵消掉）。
-    m_sequenceOffset  = offset;
-    m_nextPacketIndex = 0;
-    return true;
-}
-
-int64_t FLACExtractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
-}
 
 // STREAMINFO 块读取（#608 D1：从 init 抽出，语句与顺序不变）。
 // 成功返回 NO_ERROR，并把摘要写入 spec / maxFrameBytes；失败返回 NO_INIT。
@@ -247,5 +203,7 @@ status_t FLACExtractor::init()
     LOGI("durationMs: %lu", m_spec.durationMs);
     finishLyrics(m_dataSource);
     normalizeAudioSpec(m_spec);
+    // 段起点 0；native seek 的偏移与段起点一起走（seekTo 不报失败，恒 true）。
+    m_sequence.setSeek(0);
     return NO_ERROR;
 }

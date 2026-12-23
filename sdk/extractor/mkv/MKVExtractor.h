@@ -4,6 +4,7 @@
 #include "ExtractorHelper.hpp"
 #include "MKVPacketReader.h"
 #include "NonCopyable.hpp"
+#include "SequentialPacketSource.hpp"
 #include <memory>
 #include <vector>
 
@@ -37,9 +38,9 @@ public:
     // 总数事先未知（kUnknownPacketCount = 读到为止）：边界按 offset 现场重算，
     // 任何「先把整份文件数一遍再建表」的做法都会把常驻内存按包数放大。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index);
-    virtual bool seekPacketByte(int64_t offset);
-    virtual int64_t packetBytePosition() const;
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index) { return m_sequence.packetAt(index); }
+    virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
+    virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：init 不持有 payload，播放期的 demux 面只持 AVIO 缓冲（判据公式里的
     // 独立项，口径上不混进这个数）；交出去的包归解码侧 alloc/free 记账。
@@ -48,7 +49,8 @@ public:
     // 现场重算包边界的 CPU 成本（独立指标，不设阈值；见规格第 5 节末段）。
     virtual uint64_t packetBoundaryMicros() const
     {
-        return m_reader != nullptr ? m_reader->boundaryMicros() : 0;
+        const MKVPacketReader *reader = m_sequence.reader();
+        return reader != nullptr ? reader->boundaryMicros() : 0;
     }
 
 private:
@@ -68,8 +70,7 @@ private:
     int64_t m_fileSize;
     // init 只读扫描数到的音频块数：只用来判「有没有音频」，不随播放增长。
     size_t m_audioPacketCount;
-    std::unique_ptr<MKVPacketReader> m_reader;
-    size_t m_nextPacketIndex;
-    // 本段包序列的起点（顺序重放 seek 之后为 0：mkv 只有这一档）。
-    int64_t m_sequenceOffset;
+    // 顺序包序列（ADR 0003）：Reader 懒建、游标守卫、段起点与 seek 下限都在外壳里；
+    // demux 面在**播放期**才创建（规格 4.3 所有权清单）。
+    SequentialPacketSource<MKVPacketReader> m_sequence;
 };

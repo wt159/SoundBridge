@@ -123,9 +123,15 @@ ASFExtractor::ASFExtractor(DataSourceBase *source)
     , m_codecExtraData(nullptr)
     , m_fileSize(0)
     , m_audioPacketCount(0)
-    , m_reader()
-    , m_nextPacketIndex(0)
-    , m_sequenceOffset(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<ASFPacketReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效且探测到了文件大小。
+              if (m_dataSource == nullptr || m_fileSize <= 0) {
+                  return std::unique_ptr<ASFPacketReader>();
+              }
+              return std::unique_ptr<ASFPacketReader>(new ASFPacketReader(m_dataSource, m_fileSize));
+          },
+          [](ASFPacketReader *reader, int64_t offset) { return reader->seekTo(offset); })
 {
     m_initCheck = init();
 }
@@ -242,62 +248,9 @@ status_t ASFExtractor::initWithFFmpegDemux()
     m_audioPacketCount = result.packetCount;
     finishLyrics(m_dataSource);
     normalizeAudioSpec(m_audioSpec);
+    // 段起点 0；seekTo 的结果透传给调用方（失败即 false / packetAt(0) 返回 nullptr）。
+    m_sequence.setSeek(0);
     return OK;
-}
-
-ASFPacketReader *ASFExtractor::reader()
-{
-    // 解复用面在播放期（解码线程第一次拉包时）创建：init 期的 demux 在扫描结束后已经关掉了。
-    if (m_reader == nullptr && m_dataSource != nullptr && m_fileSize > 0) {
-        m_reader.reset(new ASFPacketReader(m_dataSource, m_fileSize));
-        m_nextPacketIndex = 0;
-        m_sequenceOffset  = 0;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr ASFExtractor::packetAt(size_t index)
-{
-    ASFPacketReader *packetReader = reader();
-    if (packetReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到本段起点重来
-    // （新任务从流头开始，顺序重放 seek 之后同样回到流头）。其余跳跃不接受。
-    if (index == 0) {
-        if (!packetReader->seekTo(m_sequenceOffset)) {
-            return nullptr;
-        }
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!packetReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-bool ASFExtractor::seekPacketByte(int64_t offset)
-{
-    ASFPacketReader *packetReader = reader();
-    if (packetReader == nullptr) {
-        return false;
-    }
-    if (!packetReader->seekTo(offset)) {
-        return false;
-    }
-    m_sequenceOffset  = offset;
-    m_nextPacketIndex = 0;
-    return true;
-}
-
-int64_t ASFExtractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
 }
 
 void ASFExtractor::getGuidObjByArray(const uint8_t *array, ASF::Object &obj)
