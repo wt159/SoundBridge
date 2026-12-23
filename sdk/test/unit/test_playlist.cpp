@@ -668,7 +668,7 @@ TEST_SUITE("MusicPlayList Edit")
         REQUIRE_MESSAGE(waitForCount(*playlist, 10), "十条曲目没有入列完成");
 
         for (int i = 0; i < 10; ++i) {
-            const size_t payloadsBefore = callback.payloadIndices.size();
+            const size_t payloadsBefore       = callback.payloadIndices.size();
             const PlaylistEditOutcome outcome = playlist->removeTrackSync(0);
             REQUIRE_MESSAGE(outcome != PlaylistEditOutcome::Dropped, "第 " << i << " 次删除被丢弃");
             REQUIRE(callback.payloadIndices.size() == payloadsBefore + 1);
@@ -822,8 +822,7 @@ TEST_SUITE("DataSource Lifecycle")
         CHECK(FileSource::openHandleCount() == 0);
 
         for (int round = 0; round < 50; ++round) {
-            REQUIRE_MESSAGE(playlist->setCurrentIndexSync(round % 8),
-                            "switch round " << round);
+            REQUIRE_MESSAGE(playlist->setCurrentIndexSync(round % 8), "switch round " << round);
         }
         CHECK(FileSource::peakOpenHandleCount() <= 2);
         CHECK(FileSource::openHandleCount() <= 2);
@@ -832,8 +831,8 @@ TEST_SUITE("DataSource Lifecycle")
         // 「退役后无条件 close」的实现在这里会把句柄降到 0，新任务随即读到已关闭的 fd。
         REQUIRE(playlist->setCurrentIndexSync(0));
         REQUIRE(playlist->setCurrentIndexSync(0));
-        for (int waited = 0; waited < 2000 && !playlist->retiredTaskForTest().expired();
-             waited += 20) {
+        for (int waited  = 0; waited < 2000 && !playlist->retiredTaskForTest().expired();
+             waited     += 20) {
             playlist->reapRetiredTaskIfFinished();
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
@@ -924,7 +923,7 @@ TEST_SUITE("DataSource Lifecycle")
 
         EditRecordingCallback callback;
         std::shared_ptr<MusicPlayList> playlist = makeEditPlayList(callback);
-        const size_t payloadsOnEmpty = callback.payloadIndices.size();
+        const size_t payloadsOnEmpty            = callback.payloadIndices.size();
         CHECK_FALSE(playlist->moveTrackSync(0, 0));
         CHECK(callback.payloadIndices.size() == payloadsOnEmpty);
 
@@ -968,7 +967,7 @@ TEST_SUITE("DataSource Lifecycle")
         }
 
         const size_t payloadsBefore = callback.payloadIndices.size();
-        CHECK(playlist->setPlaylistOrderSync({3, 0, 2, 1}));
+        CHECK(playlist->setPlaylistOrderSync({ 3, 0, 2, 1 }));
         REQUIRE(callback.payloadIndices.size() == payloadsBefore + 1);
         CHECK(callback.payloadSizes.back() == 4);
         CHECK(indicesConsecutive(callback.payloadIndices.back()));
@@ -978,10 +977,10 @@ TEST_SUITE("DataSource Lifecycle")
         CHECK(playlist->trackUidForTest(3) == before[1]);
 
         const size_t payloadsAfterApply = callback.payloadIndices.size();
-        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 1, 2}));    // 长度不符
-        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 0, 1, 2})); // 重复元素
-        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 1, 2, 4})); // 越界元素
-        CHECK_FALSE(playlist->setPlaylistOrderSync({0, 1, 2, -1})); // 负下标
+        CHECK_FALSE(playlist->setPlaylistOrderSync({ 0, 1, 2 })); // 长度不符
+        CHECK_FALSE(playlist->setPlaylistOrderSync({ 0, 0, 1, 2 })); // 重复元素
+        CHECK_FALSE(playlist->setPlaylistOrderSync({ 0, 1, 2, 4 })); // 越界元素
+        CHECK_FALSE(playlist->setPlaylistOrderSync({ 0, 1, 2, -1 })); // 负下标
         CHECK(callback.payloadIndices.size() == payloadsAfterApply);
         CHECK(playlist->getMusicCount() == 4);
     }

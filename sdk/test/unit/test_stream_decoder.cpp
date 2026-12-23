@@ -1,10 +1,7 @@
 #include "../fixtures/RealMediaFixture.hpp"
-#include "../fixtures/TestHelpers.hpp"
 #include "../fixtures/SkipGuard.hpp"
-#include <string>
-#include <algorithm>
-#include <vector>
 #include "../fixtures/SyntheticWavFixture.hpp"
+#include "../fixtures/TestHelpers.hpp"
 #include <AudioBuffer.h>
 #include <AudioCommon.hpp>
 #include <AudioDecode.h>
@@ -13,9 +10,12 @@
 #include <AudioStreamDecoder.h>
 #include <ExtractorHelper.hpp>
 #include <FileSource.h>
+#include <algorithm>
 #include <doctest/doctest.h>
 #include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 AudioSpec makeDevSpec()
@@ -360,7 +360,6 @@ TEST_CASE("24-bit source is resampled to the device format instead of failing at
 
     decoder.stop();
 }
-
 
 // #527：`.opus` / `.amr` 走的是「通用 avformat 提取器 + ffmpeg 逐包解码」这条生产路径
 // （`MKVExtractor` + `runFfmpegPacketLoop`），判据分三段，各挡一种已知失败形态：
@@ -991,7 +990,7 @@ TEST_SUITE("AbortSignalWiring Decoder")
         CHECK(source.injectedFlag() == firstFlag);
 
         first.stop();
-        CHECK(source.injectedFlag() == nullptr);   // 显式 stop 解绑
+        CHECK(source.injectedFlag() == nullptr); // 显式 stop 解绑
 
         // 换一个 decoder：注入它自己的信号，不是 first 的悬垂 flag。
         REQUIRE(second.start(&extractor, false) == sdk_utils::OK);
@@ -1027,9 +1026,9 @@ TEST_SUITE("AbortSignalWiring Decoder")
         decoder.seekToMs(500);
         decoder.seekToMs(1200);
 
-        CHECK(flag->load() == false);             // 唯一取消信号未被 seek 置起
+        CHECK(flag->load() == false); // 唯一取消信号未被 seek 置起
         CHECK(source.abortRequested() == false); // 数据源层不误判中断
-        CHECK(source.injectedFlag() == flag);    // 注入仍在
+        CHECK(source.injectedFlag() == flag); // 注入仍在
 
         decoder.stop();
         CHECK(source.injectedFlag() == nullptr);

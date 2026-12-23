@@ -24,17 +24,14 @@ QVector<PlaylistRow> rowsForGlobals(const QVector<int> &globals, const QStringLi
 
 } // namespace
 
-PlaylistView::PlaylistView()
-{
-}
+PlaylistView::PlaylistView() { }
 
 bool PlaylistView::isQueryActive(const QString &query)
 {
     return !query.trimmed().isEmpty();
 }
 
-bool PlaylistView::isPlaylistChanged(const QStringList &names,
-                                     const QStringList &directories) const
+bool PlaylistView::isPlaylistChanged(const QStringList &names, const QStringList &directories) const
 {
     return m_renderedNames != names || m_renderedDirectories != directories;
 }
@@ -141,8 +138,7 @@ PlaylistView::AnchorFrame PlaylistView::consumeAnchors()
         m_pendingSelectCount = -1;
         /* 条数不是「恰好少一条」⇒ 这次重建不是本命令的结果（命令被丢弃或期间重扫），
            不做落点，避免选中跳到与编辑无关的行。 */
-        if (m_visibleGlobals.size() == expected && pendingRow >= 0
-            && m_visibleGlobals.size() > 0) {
+        if (m_visibleGlobals.size() == expected && pendingRow >= 0 && m_visibleGlobals.size() > 0) {
             frame.selectRow = qMin(pendingRow, m_visibleGlobals.size() - 1);
         }
     }
@@ -170,7 +166,7 @@ bool PlaylistView::resetSortIfEmpty(bool playlistEmpty)
 std::vector<int> PlaylistView::nextSortOrder(const QStringList &names)
 {
     const bool descending = (m_sortState == SortState::Ascending);
-    m_sortState = descending ? SortState::Descending : SortState::Ascending;
+    m_sortState           = descending ? SortState::Descending : SortState::Ascending;
 
     const int count = names.size();
     QVector<QString> folded;

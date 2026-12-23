@@ -6,6 +6,7 @@
 #include "ExtractorHelper.hpp"
 #include "FLACFrameReader.h"
 #include "NonCopyable.hpp"
+#include "SequentialPacketSource.hpp"
 #include <memory>
 #include <vector>
 
@@ -232,22 +233,24 @@ public:
     // 帧边界由 FLACFrameReader 在播放期按 offset 现场重算。首包是流头（fLaC + 元数据块），
     // 之后每包一帧；总数事先未知，用 kUnknownPacketCount 表示「读到为止」。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index);
-    virtual bool seekPacketByte(int64_t offset);
-    virtual int64_t packetBytePosition() const;
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
+    virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
+    virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：只报播放期解复用缓冲的实际容量（O(1)）。init 期不持有 payload，
     // 交出去的包归解码侧记账（alloc/free 增量），这里不再重复计一份。
     virtual size_t heldPayloadBytes() const
     {
-        return m_reader != nullptr ? m_reader->heldBytes() : 0;
+        const FLACFrameReader *reader = m_sequence.reader();
+        return reader != nullptr ? reader->heldBytes() : 0;
     }
     virtual ~FLACExtractor();
 
 private:
     sdk_utils::status_t init();
-    // demux 面在**播放期**创建（规格 4.3 所有权清单：demux 句柄由解码侧创建、随任务释放）。
-    FLACFrameReader *reader();
 
 private:
     DataSourceBase *m_dataSource;
@@ -259,8 +262,7 @@ private:
     off64_t m_dataSize;
     // STREAMINFO 声明的最大帧字节数（0 表示未知）：只用来定扫描缓冲上限，不建索引。
     size_t m_maxFrameBytes;
-    std::unique_ptr<FLACFrameReader> m_reader;
-    size_t m_nextPacketIndex;
-    // 当前包序列的起点：新任务为 0，native seek 之后为目标偏移
-    int64_t m_sequenceOffset;
+    // 顺序包序列外壳：Reader 懒建、游标守卫、段起点（新任务 0，native seek 之后为目标偏移）；
+    // demux 面在**播放期**才创建（规格 4.3 所有权清单）。
+    SequentialPacketSource<FLACFrameReader> m_sequence;
 };

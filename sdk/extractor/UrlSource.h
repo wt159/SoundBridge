@@ -57,13 +57,16 @@ private:
     // 不能只看头部保留前缀。
     struct HeadFeatures {
         HeadFeatures()
-            : endList(false), playlistTypeVod(false), extInf(false), streamInf(false)
+            : endList(false)
+            , playlistTypeVod(false)
+            , extInf(false)
+            , streamInf(false)
         {
         }
-        bool endList;           // #EXT-X-ENDLIST
-        bool playlistTypeVod;   // #EXT-X-PLAYLIST-TYPE:VOD
-        bool extInf;            // #EXTINF
-        bool streamInf;         // #EXT-X-STREAM-INF
+        bool endList; // #EXT-X-ENDLIST
+        bool playlistTypeVod; // #EXT-X-PLAYLIST-TYPE:VOD
+        bool extInf; // #EXTINF
+        bool streamInf; // #EXT-X-STREAM-INF
     };
 
     bool sniffHead();

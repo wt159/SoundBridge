@@ -1,10 +1,10 @@
 ﻿#pragma once
+#include "lyricssession.h"
 #include "playercontroller.h"
 #include "playlistview.h"
 #include "popuppanel.h"
-#include "lyricssession.h"
-#include "subtitlestate.h"
 #include "soundbridge/sdk.h"
+#include "subtitlestate.h"
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QColor>
@@ -79,8 +79,8 @@ private:
     /* 命令口（ADR 0016）：生产指向 mController.get()，注入时指向替身。
        mController 仅在生产路径持有（唯一构造点不变）。 */
     std::unique_ptr<PlayerController> mController;
-    PlayerCommandPort *m_commands    = nullptr;
-    QObject *m_signalSource = nullptr;
+    PlayerCommandPort *m_commands = nullptr;
+    QObject *m_signalSource       = nullptr;
     QString mMusicDirectory;
     /* 曲库根的扫描快照（§8.13）：真 = 扫描那一刻根目录存在。默认真——「还没扫」
        按可用处理，宁可沉默也不要误报档 2。只在 scanLibraryRoot() 内刷新；
@@ -240,8 +240,7 @@ protected:
 
     /* 歌词跟随（§8.12）：身份键变化即「清空 + 重载」，位置只改当前行。
        两步在同一次渲染内完成，不产生中间空白帧。 */
-    void updateLyrics(const QString &trackId, qulonglong positionMs,
-                      const QString &embeddedLyrics);
+    void updateLyrics(const QString &trackId, qulonglong positionMs, const QString &embeddedLyrics);
 
 protected:
 private slots:

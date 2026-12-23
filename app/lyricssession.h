@@ -11,9 +11,9 @@
 
 enum class LyricsOutcome {
     Unchanged, // 身份键与内嵌原文都没变：本帧不重载（位置帧只推当前行）
-    Empty,     // 无当前曲目：沉默口径，不显示占位文案
-    NoLyrics,  // 两源皆无（定位失败 / 打开失败 / 空文件 / 零可读行）
-    Lines      // 至少一源产出可读行
+    Empty, // 无当前曲目：沉默口径，不显示占位文案
+    NoLyrics, // 两源皆无（定位失败 / 打开失败 / 空文件 / 零可读行）
+    Lines // 至少一源产出可读行
 };
 
 struct LyricsLoad {

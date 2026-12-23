@@ -5,6 +5,7 @@
 #include "AvformatPacketReader.h"
 #include "DataSource.hpp"
 #include "ErrorUtils.h"
+#include "ExtractorHelper.hpp"
 #include <cstdint>
 #include <memory>
 
@@ -59,6 +60,19 @@ struct AvformatInitResult {
     size_t packetCount;
 };
 
+// 一次 avformat init 只读扫描落进提取器的 O(1) 摘要（ADR 0003）：探测成功时由
+// ExtractorHelper::initAvformatExtractor 一次写入；ASF 的手写回退路径不经过探测，
+// 直接写同一份字段（fileSize 保持 0、不调用 finishLyrics，与迁移前等价）。
+struct AvformatInitState {
+    AvformatInitState();
+    int64_t fileSize;
+    AudioCodecID codecId;
+    AudioSpec spec;
+    int bitRate;
+    int blockAlign;
+    AudioBuffer::AudioBufferPtr codecExtraData;
+};
+
 namespace avformat_init {
 
 // 流事实 → 采样描述（sampleRate / channels / bits（coded 优先，raw 兜底）/
@@ -76,8 +90,8 @@ bool resolveFileSize(DataSourceBase *source, int64_t &fileSize);
 // 歌词候选投进 collector → 逐包累加标称时长（包时间轴优先，容器声明兜底）→ 关 demux →
 // 0 包判错。成功时 result 自包含。歌词收尾仍归调用方的 ExtractorHelper::finishLyrics()。
 sdk_utils::status_t probeOpened(AvformatPacketReader &reader, DataSourceBase *source,
-                                const AvformatInitHooks *hooks,
-                                lyrics_tag::Collector *collector, AvformatInitResult &result);
+                                const AvformatInitHooks *hooks, lyrics_tag::Collector *collector,
+                                AvformatInitResult &result);
 
 // 取文件大小 + 构造该格式的读取器后交给 probeOpened；失败时按统一日志口径返回 NO_INIT。
 template <typename Reader>
@@ -94,3 +108,27 @@ inline sdk_utils::status_t probe(DataSourceBase *source, const AvformatInitHooks
 }
 
 } // namespace avformat_init
+
+// avformat 四格式的 init 收尾：探测 → 成功才写摘要 → 歌词收尾 → spec 归一化。
+// 失败时 state 保持原样（与迁移前「probe 失败直接返回、不碰成员、不进收尾」等价）。
+template <typename Reader>
+inline sdk_utils::status_t ExtractorHelper::initAvformatExtractor(DataSourceBase *source,
+                                                                  const AvformatInitHooks *hooks,
+                                                                  AvformatInitState &state)
+{
+    AvformatInitResult result;
+    const sdk_utils::status_t status
+        = avformat_init::probe<Reader>(source, hooks, &lyricsCollector(), result);
+    if (status != sdk_utils::OK) {
+        return status;
+    }
+    state.fileSize       = result.fileSize;
+    state.codecId        = result.codecId;
+    state.spec           = result.spec;
+    state.bitRate        = result.bitRate;
+    state.blockAlign     = result.blockAlign;
+    state.codecExtraData = result.codecExtraData;
+    finishLyrics(source);
+    normalizeAudioSpec(state.spec);
+    return sdk_utils::OK;
+}

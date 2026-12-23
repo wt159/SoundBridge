@@ -95,24 +95,23 @@ AudioDecodeProcess::~AudioDecodeProcess() { }
 
 void AudioDecodeProcess::appendPlanarChunk(const SourcePcmChunk &chunk)
 {
-    const AudioSpec &spec = chunk.spec;
-    const size_t samples = static_cast<size_t>(spec.samples);
-    const int channels = spec.numChannel;
-    const size_t bytesPerSample = static_cast<size_t>(spec.bytesPerSample);
-    const size_t size = samples * static_cast<size_t>(channels) * bytesPerSample;
+    const AudioSpec &spec           = chunk.spec;
+    const size_t samples            = static_cast<size_t>(spec.samples);
+    const int channels              = spec.numChannel;
+    const size_t bytesPerSample     = static_cast<size_t>(spec.bytesPerSample);
+    const size_t size               = samples * static_cast<size_t>(channels) * bytesPerSample;
     AudioBuffer::AudioBufferPtr buf = std::make_shared<AudioBuffer>(size);
-    off64_t offset = 0;
+    off64_t offset                  = 0;
     for (size_t i = 0; i < samples; ++i) {
         for (int ch = 0; ch < channels; ++ch) {
-            if (chunk.lineData != nullptr && chunk.lineData[ch] != nullptr
-                && bytesPerSample > 0) {
+            if (chunk.lineData != nullptr && chunk.lineData[ch] != nullptr && bytesPerSample > 0) {
                 std::memcpy(buf->data() + offset, chunk.lineData[ch] + bytesPerSample * i,
                             bytesPerSample);
             }
             offset += static_cast<off64_t>(bytesPerSample);
         }
     }
-    m_spec = spec;
+    m_spec     = spec;
     m_decSize += static_cast<size_t>(offset);
     m_decBufVec.push_back(buf);
 }
@@ -164,8 +163,8 @@ status_t AudioDecodeProcess::init()
     // 逐块拉取源格式 PCM 块直到 EOS；FFmpeg 适配器在 EOS 处需要补一次 flush() 取完延迟帧。
     const AudioSpec sourceSpec = m_spec;
     PacketCountObserver observer;
-    std::unique_ptr<CodecAdapter> adapter = createCodecAdapter(
-        m_codecID, m_extractor, &observer, sourceSpec, nullptr);
+    std::unique_ptr<CodecAdapter> adapter
+        = createCodecAdapter(m_codecID, m_extractor, &observer, sourceSpec, nullptr);
     if (!adapter) {
         LOG_ERROR(LOG_TAG, "no codec adapter for codec %#x", m_codecID);
         return INVALID_OPERATION;

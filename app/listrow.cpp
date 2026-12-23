@@ -13,9 +13,9 @@ namespace listrow {
 
 QString formatTime(qulonglong timeMs)
 {
-    int second = static_cast<int>(timeMs / 1000);
-    int minute = second / 60;
-    second %= 60;
+    int second  = static_cast<int>(timeMs / 1000);
+    int minute  = second / 60;
+    second     %= 60;
 
     QString formatted
         = (minute >= 10 ? QString::number(minute, 10) : "0" + QString::number(minute, 10));
@@ -161,8 +161,8 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
        文本色不承载行状态——它由 palettes / ForegroundRole 决定，与三态无关。 */
     const QString name = index.data(Qt::DisplayRole).toString();
     opt.text.clear();
-    opt.state &= ~QStyle::State_Selected;
-    opt.backgroundBrush = Qt::NoBrush;
+    opt.state           &= ~QStyle::State_Selected;
+    opt.backgroundBrush  = Qt::NoBrush;
 
     QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
     style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
@@ -170,11 +170,11 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
     const QFontMetrics metrics(opt.font);
     /* 内边距由调用方给：主列表 qss 是 `padding: 4px 8px`、面板是 `2px 6px`，
        名称起点与槽右边界都用它，视觉留白与既有行一致。 */
-    const int gutter = gutterWidth(metrics, m_padding);
+    const int gutter     = gutterWidth(metrics, m_padding);
     const QRect nameArea = nameRect(opt.rect, gutter, m_padding);
     const QRect slotArea = gutterRect(opt.rect, gutter, m_padding);
 
-    QColor textColor = opt.palette.color(QPalette::Text);
+    QColor textColor          = opt.palette.color(QPalette::Text);
     const QVariant foreground = index.data(Qt::ForegroundRole);
     if (foreground.canConvert<QBrush>()) {
         const QBrush brush = qvariant_cast<QBrush>(foreground);

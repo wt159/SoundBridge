@@ -30,11 +30,11 @@ class PcmOutputStage {
 public:
     enum class InitOutcome { Ok, ResamplerInitFailed };
     enum class WriteOutcome {
-        Ok,                  // 已按口径处理（可能全部丢弃或写入）
-        NoFrame,             // planar 帧无效（0 字节或无 lineData），未交付
-        Canceled,            // ring 等待期被取消
-        ResamplerFailed,      // 运行期重采样失败
-        ResamplerInitFailed   // 首帧覆盖后重建重采样器失败
+        Ok, // 已按口径处理（可能全部丢弃或写入）
+        NoFrame, // planar 帧无效（0 字节或无 lineData），未交付
+        Canceled, // ring 等待期被取消
+        ResamplerFailed, // 运行期重采样失败
+        ResamplerInitFailed // 首帧覆盖后重建重采样器失败
     };
     struct WriteResult {
         WriteOutcome outcome;
@@ -85,8 +85,8 @@ public:
     }
 
 private:
-    WriteOutcome writeDecodedBytes(const char *pcm, size_t pcmSize,
-                                   const DecodeCancelProbe &cancel, WriteResult &result);
+    WriteOutcome writeDecodedBytes(const char *pcm, size_t pcmSize, const DecodeCancelProbe &cancel,
+                                   WriteResult &result);
     std::shared_ptr<AudioResample> createResampler();
     bool deviceSpecSupportsResample() const;
     // 与 ring 内容同一档的 bytesPerMs：重采样生效时是设备格式，否则是源格式。

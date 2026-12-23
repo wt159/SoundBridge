@@ -61,7 +61,8 @@ public:
     bool nextPacket(AudioBuffer::AudioBufferPtr &packet);
     // 上一包的时长（stream time_base 刻度）：只给 init 的只读扫描累加标称时长用。
     int lastPacketDuration() const { return m_lastPacketDuration; }
-    // 容器声明的时长（微秒，0 表示未知）：只是兜底来源，默认不用它（见各提取器 init 的时长归属注释）。
+    // 容器声明的时长（微秒，0 表示未知）：只是兜底来源，默认不用它（见各提取器 init
+    // 的时长归属注释）。
     int64_t declaredDurationUs() const;
 
     // 定位到文件偏移：顺序重放 seek 只用 0（回到流头重新迭代）。

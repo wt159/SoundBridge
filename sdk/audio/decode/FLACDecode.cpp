@@ -104,8 +104,8 @@ bool FLACDecode::initFromPacketFactory(ExtractorHelper *extractor, DecodeSupplyO
     if (extractor == nullptr) {
         return false;
     }
-    m_extractor      = extractor;
-    m_observer       = observer;
+    m_extractor = extractor;
+    m_observer  = observer;
     m_cursor.reset(new PacketCursor(extractor));
     // 新任务从流头开始：包序列可能还停在上一任务的位置（提取器跨任务存活）。
     extractor->seekPacketByte(0);
@@ -271,7 +271,7 @@ void FLACDecode::setAbortFlag(std::atomic<bool> *flag)
     const size_t count     = std::min(*bytes, available);
     std::memcpy(buffer, m_packet->data() + m_packetOffset, count);
     m_packetOffset += count;
-    *bytes = count;
+    *bytes          = count;
     return FLAC__STREAM_DECODER_READ_STATUS_CONTINUE;
 }
 
@@ -414,13 +414,12 @@ bool FLACDecode::eof_callback()
              m_decSpec.spec.numChannel, m_decSpec.spec.bitsPerSample, m_decSpec.spec.bytesPerSample,
              m_decSpec.spec.sampleRate);
     }
-    if (m_decSpec.spec.samples != frame->header.blocksize
-        || m_decSpec.lineData[0] == nullptr) {
+    if (m_decSpec.spec.samples != frame->header.blocksize || m_decSpec.lineData[0] == nullptr) {
         m_decSpec.spec.samples = frame->header.blocksize;
         for (int ch = 0; ch < m_decSpec.spec.numChannel; ch++) {
             delete[] m_decSpec.lineData[ch];
-            m_decSpec.lineSize[ch] = static_cast<int>(m_decSpec.spec.samples)
-                * m_decSpec.spec.bytesPerSample;
+            m_decSpec.lineSize[ch]
+                = static_cast<int>(m_decSpec.spec.samples) * m_decSpec.spec.bytesPerSample;
             m_decSpec.lineData[ch] = new uint8_t[m_decSpec.lineSize[ch]];
         }
     }

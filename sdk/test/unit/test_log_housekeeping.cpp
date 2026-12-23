@@ -125,8 +125,7 @@ TEST_SUITE("TestLogHousekeeping")
         TempMediaDir dir("log_prune_live");
         // 先造这两个，并给最小的时间戳名字 ⇒ 它们既最旧（按 mtime 与按名字都最旧）。
         // 少了存活性判断时它们会被当成最该删的那批，红色就落在这两条断言上。
-        const std::string self
-            = oldestLogName(sb_test::kUnitTestLogPrefix, sb_test::processId());
+        const std::string self = oldestLogName(sb_test::kUnitTestLogPrefix, sb_test::processId());
         const std::string live = oldestLogName(sb_test::kSuiteLogPrefix, otherLivePid());
         REQUIRE(makeFile(dir, self));
         REQUIRE(makeFile(dir, live));

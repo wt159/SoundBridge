@@ -164,10 +164,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         event_sequence.push_back("error");
         last_error_code.store(code);
-        last_error_detail      = detail;
+        last_error_detail = detail;
         last_error_track_index.store(trackIndex);
-        last_error_path        = path;
-        last_trace_id          = traceId;
+        last_error_path = path;
+        last_trace_id   = traceId;
         error_count.fetch_add(1);
     }
 
@@ -232,8 +232,7 @@ public:
     // （last_current_index）再累加计数（index_change_count），因此持锁读到的两个值
     // 必然属于同一时刻。分两次 load() 会在读取间隙撕裂成「旧下标 + 新计数」，
     // 后续断言就会指向错误的量。
-    struct IndexSnapshot
-    {
+    struct IndexSnapshot {
         int index;
         int count;
     };

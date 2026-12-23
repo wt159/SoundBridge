@@ -55,7 +55,7 @@ AudioDevice::Impl::Impl()
     m_devSpecList.clear();
     m_driverList.clear();
     // SDL2 要求先 SDL_Init 再枚举设备；失败时保留空的枚举结果并记录错误
-    //（无音频后端的 headless 环境属可预期降级，不改变构造接口语义）。
+    // （无音频后端的 headless 环境属可预期降级，不改变构造接口语义）。
     if (SDL_Init(SDL_INIT_AUDIO) != 0) {
         LOG_ERROR(LOG_TAG, "SDL_Init(SDL_INIT_AUDIO) failed: %s", SDL_GetError());
     } else {

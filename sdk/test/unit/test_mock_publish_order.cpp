@@ -112,8 +112,9 @@ TEST_SUITE("Mock Publish Order")
             callbacks.mutex, [&callbacks]() { callbacks.onTrackChanged(7); },
             [&callbacks]() {
                 const bool recorded = containsEvent(callbacks.event_sequence, "track");
-                CHECK_MESSAGE(!(callbacks.last_track_index.load() == 7 && !recorded),
-                              "标量超前于事件：last_track_index 已发布，event_sequence 里还没有 track");
+                CHECK_MESSAGE(
+                    !(callbacks.last_track_index.load() == 7 && !recorded),
+                    "标量超前于事件：last_track_index 已发布，event_sequence 里还没有 track");
             });
         REQUIRE(callbacks.event_sequence.size() == 1);
         CHECK(callbacks.last_track_index.load() == 7);
@@ -126,8 +127,9 @@ TEST_SUITE("Mock Publish Order")
             callbacks.mutex, [&callbacks]() { callbacks.onDurationChanged(2000); },
             [&callbacks]() {
                 const bool recorded = containsEvent(callbacks.event_sequence, "duration");
-                CHECK_MESSAGE(!(callbacks.last_duration.load() == 2000 && !recorded),
-                              "标量超前于事件：last_duration 已发布，event_sequence 里还没有 duration");
+                CHECK_MESSAGE(
+                    !(callbacks.last_duration.load() == 2000 && !recorded),
+                    "标量超前于事件：last_duration 已发布，event_sequence 里还没有 duration");
             });
         REQUIRE(callbacks.event_sequence.size() == 1);
         CHECK(callbacks.last_duration.load() == 2000);
@@ -138,7 +140,9 @@ TEST_SUITE("Mock Publish Order")
         MockMusicPlayerListener listener;
         checkScalarDoesNotLead(
             listener.mutex,
-            [&listener]() { listener.onMusicPlayerStateChanged(sdk::MusicPlayerState::PlayingState); },
+            [&listener]() {
+                listener.onMusicPlayerStateChanged(sdk::MusicPlayerState::PlayingState);
+            },
             [&listener]() {
                 const bool recorded = containsEvent(listener.event_sequence, "state");
                 CHECK_MESSAGE(!(listener.last_state.load() == sdk::MusicPlayerState::PlayingState
@@ -156,8 +160,9 @@ TEST_SUITE("Mock Publish Order")
             listener.mutex, [&listener]() { listener.onMusicPlayerListCurrentIndexChanged(7); },
             [&listener]() {
                 const bool recorded = containsEvent(listener.event_sequence, "track");
-                CHECK_MESSAGE(!(listener.last_current_index.load() == 7 && !recorded),
-                              "标量超前于事件：last_current_index 已发布，event_sequence 里还没有 track");
+                CHECK_MESSAGE(
+                    !(listener.last_current_index.load() == 7 && !recorded),
+                    "标量超前于事件：last_current_index 已发布，event_sequence 里还没有 track");
             });
         REQUIRE(listener.event_sequence.size() == 1);
         CHECK(listener.last_current_index.load() == 7);
@@ -170,8 +175,9 @@ TEST_SUITE("Mock Publish Order")
             listener.mutex, [&listener]() { listener.onMusicPlayerDurationChanged(2000); },
             [&listener]() {
                 const bool recorded = containsEvent(listener.event_sequence, "duration");
-                CHECK_MESSAGE(!(listener.last_duration.load() == 2000 && !recorded),
-                              "标量超前于事件：last_duration 已发布，event_sequence 里还没有 duration");
+                CHECK_MESSAGE(
+                    !(listener.last_duration.load() == 2000 && !recorded),
+                    "标量超前于事件：last_duration 已发布，event_sequence 里还没有 duration");
             });
         REQUIRE(listener.event_sequence.size() == 1);
         CHECK(listener.last_duration.load() == 2000);
@@ -184,8 +190,9 @@ TEST_SUITE("Mock Publish Order")
             listener.mutex, [&listener]() { listener.onMusicPlayerPositionChanged(1234); },
             [&listener]() {
                 const bool recorded = containsEvent(listener.event_sequence, "position");
-                CHECK_MESSAGE(!(listener.last_position.load() == 1234 && !recorded),
-                              "标量超前于事件：last_position 已发布，event_sequence 里还没有 position");
+                CHECK_MESSAGE(
+                    !(listener.last_position.load() == 1234 && !recorded),
+                    "标量超前于事件：last_position 已发布，event_sequence 里还没有 position");
             });
         REQUIRE(listener.event_sequence.size() == 1);
         CHECK(listener.last_position.load() == 1234);
@@ -214,8 +221,9 @@ TEST_SUITE("Mock Publish Order")
             listener.mutex, [&listener]() { listener.onMusicPlayerListCurrentIndexChanged(7); },
             [&listener]() {
                 const bool recorded = containsEvent(listener.event_sequence, "track");
-                CHECK_MESSAGE(!(listener.index_change_count.load() > 0 && !recorded),
-                              "计数超前于事件：index_change_count 已增加，event_sequence 里还没有 track");
+                CHECK_MESSAGE(
+                    !(listener.index_change_count.load() > 0 && !recorded),
+                    "计数超前于事件：index_change_count 已增加，event_sequence 里还没有 track");
             });
         REQUIRE(listener.event_sequence.size() == 1);
         CHECK(listener.index_change_count.load() == 1);

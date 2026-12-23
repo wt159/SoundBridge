@@ -7,7 +7,7 @@ namespace {
 // 与旧 GetMPEGAudioFrameSize 的报错顺序保持一致：先同步码，再 version / layer，
 // 再码率 / 采样率索引。码表也逐项照抄，避免 init 期与播放期对同一份素材给出不同边界。
 const size_t kMinHeaderBytes = 4;
-const size_t kReadChunk       = 8 * 1024;
+const size_t kReadChunk      = 8 * 1024;
 
 uint32_t readBe32(const uint8_t *data)
 {
@@ -56,8 +56,8 @@ FrameInfo parseFrameHeader(uint32_t header)
 
     const unsigned padding = (header >> 9) & 1;
 
-    size_t frameSize  = 0;
-    int bitrate       = 0;
+    size_t frameSize    = 0;
+    int bitrate         = 0;
     int samplesPerFrame = 1152;
 
     if (layer == 3) {
@@ -67,9 +67,9 @@ FrameInfo parseFrameHeader(uint32_t header)
         static const int kBitrateV2[]
             = { 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 };
 
-        bitrate = (version == 3 /* V1 */) ? kBitrateV1[bitrateIndex - 1]
-                                          : kBitrateV2[bitrateIndex - 1];
-        frameSize = (12000 * bitrate / sampleRate + padding) * 4;
+        bitrate
+            = (version == 3 /* V1 */) ? kBitrateV1[bitrateIndex - 1] : kBitrateV2[bitrateIndex - 1];
+        frameSize       = (12000 * bitrate / sampleRate + padding) * 4;
         samplesPerFrame = 384;
     } else {
         // layer II or III
@@ -81,8 +81,8 @@ FrameInfo parseFrameHeader(uint32_t header)
             = { 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 };
 
         if (version == 3 /* V1 */) {
-            bitrate = (layer == 2 /* L2 */) ? kBitrateV1L2[bitrateIndex - 1]
-                                            : kBitrateV1L3[bitrateIndex - 1];
+            bitrate         = (layer == 2 /* L2 */) ? kBitrateV1L2[bitrateIndex - 1]
+                                                    : kBitrateV1L3[bitrateIndex - 1];
             samplesPerFrame = 1152;
         } else {
             bitrate         = kBitrateV2[bitrateIndex - 1];
@@ -101,12 +101,12 @@ FrameInfo parseFrameHeader(uint32_t header)
         return info;
     }
 
-    info.frameSize      = frameSize;
-    info.sampleRate     = sampleRate;
-    info.channels       = ((header >> 6) & 3) == 3 ? 1 : 2;
-    info.bitrateKbps    = bitrate;
+    info.frameSize       = frameSize;
+    info.sampleRate      = sampleRate;
+    info.channels        = ((header >> 6) & 3) == 3 ? 1 : 2;
+    info.bitrateKbps     = bitrate;
     info.samplesPerFrame = samplesPerFrame;
-    info.valid          = true;
+    info.valid           = true;
     return info;
 }
 
@@ -252,7 +252,7 @@ bool MP3FrameReader::appendChunk(size_t want)
     if (m_source == nullptr || atEnd()) {
         return false;
     }
-    const size_t loaded = m_buf.size();
+    const size_t loaded  = m_buf.size();
     const off64_t remain = m_audioEnd - (m_nextOffset + static_cast<off64_t>(loaded));
     if (remain <= 0) {
         return false;

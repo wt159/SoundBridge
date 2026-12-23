@@ -46,14 +46,13 @@ DecodedSummary decodeWithInstrument(ExtractorHelper *extractor)
         return summary;
     }
 
-    const uint64_t frameBytes = static_cast<uint64_t>(decoded.numChannel)
-                                * static_cast<uint64_t>(decoded.bytesPerSample);
+    const uint64_t frameBytes
+        = static_cast<uint64_t>(decoded.numChannel) * static_cast<uint64_t>(decoded.bytesPerSample);
     summary.pcmBytes   = pcm->size();
-    summary.measuredMs
-        = static_cast<uint64_t>(summary.pcmBytes) / frameBytes * 1000ULL
-          / static_cast<uint64_t>(decoded.sampleRate);
+    summary.measuredMs = static_cast<uint64_t>(summary.pcmBytes) / frameBytes * 1000ULL
+        / static_cast<uint64_t>(decoded.sampleRate);
     summary.packetCount = process.payloadPacketCount();
-    summary.ok           = true;
+    summary.ok          = true;
     return summary;
 }
 
@@ -61,7 +60,8 @@ DecodedSummary decodeWithInstrument(ExtractorHelper *extractor)
 
 TEST_SUITE("PacketSupply")
 {
-    TEST_CASE("packet iteration instrument decodes the advertised duration through the packet factory")
+    TEST_CASE(
+        "packet iteration instrument decodes the advertised duration through the packet factory")
     {
         RealMediaFixture fixture;
         const struct {

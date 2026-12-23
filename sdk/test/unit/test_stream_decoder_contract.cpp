@@ -37,7 +37,10 @@ public:
     AudioCodecID getAudioCodecID() override { return m_codecId; }
     AudioBuffer::AudioBufferPtr getMetaData() override { return m_metaData; }
     DataSourceBase *getDataSource() override { return nullptr; }
-    off64_t getDataSize() override { return m_metaData ? static_cast<off64_t>(m_metaData->size()) : 0; }
+    off64_t getDataSize() override
+    {
+        return m_metaData ? static_cast<off64_t>(m_metaData->size()) : 0;
+    }
     off64_t getAudioDataOffset() override { return 0; }
 
 private:
@@ -106,7 +109,7 @@ TEST_SUITE("AudioStreamDecoder format trust policy")
         ContractExtractor extractor(AUDIO_CODEC_ID_AAC, guessed);
         REQUIRE(decoder.start(&extractor, false) == sdk_utils::OK);
 
-        float sample = 0.0f;
+        float sample        = 0.0f;
         uint8_t *lineData[] = { reinterpret_cast<uint8_t *>(&sample) };
         int lineSizes[]     = { static_cast<int>(sizeof(sample)) };
 

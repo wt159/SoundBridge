@@ -5,6 +5,7 @@
 #include "ExtractorHelper.hpp"
 #include "NonCopyable.hpp"
 #include "PcmPacketReader.hpp"
+#include "SequentialPacketSource.hpp"
 #include <memory>
 
 namespace AIFF {
@@ -14,7 +15,7 @@ enum {
     kChunkID_COMM = 0x434F4D4D, /* 'COMM' */
     kChunkID_SSND = 0x53534E44, /* 'SSND' */
     kChunkID_FVER = 0x46564552, /* 'FVER' */
-    kChunkID_ID3 = 0x49443320, /* 'ID3 ' */
+    kChunkID_ID3  = 0x49443320, /* 'ID3 ' */
 };
 
 struct Chunk {
@@ -48,8 +49,11 @@ public:
     // 负载在播放期按 offset 现场切片读出。总数事先未知，用 kUnknownPacketCount 表示「读到为止」；
     // 一包 = 一段对齐到帧的定长 PCM 切片，交出之前换成主机字节序（AIFF 的 PCM 是大端）。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index);
-    virtual int64_t packetBytePosition() const;
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
+    virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：init 只留 O(1) 标量摘要，不持 payload；
     // 交出去的包归解码侧记账（alloc/free 增量）。
@@ -59,8 +63,6 @@ public:
 private:
     sdk_utils::status_t init();
     bool parseSoundChunk(const AIFF::Chunk &ck, off64_t &offset, off64_t fileSize);
-    // 切片面在**播放期**创建（规格 4.3：demux 由解码侧持有、随任务释放）。
-    PcmPacketReader *reader();
     void commonChunk2AudioSpec(const AIFF::CommonChunk *cChunk, AudioSpec &audioSpec);
     void AudioBuffer2HostEndian(AudioBuffer::AudioBufferPtr &audioBuf, const AudioSpec &spec);
 
@@ -75,6 +77,8 @@ private:
     // SSND 的阴影数据起点与长度（clamp 到文件剩余）：O(1) 摘要。
     int64_t m_dataOffset;
     size_t m_dataSize;
-    std::unique_ptr<PcmPacketReader> m_reader;
-    size_t m_nextPacketIndex;
+    // 顺序包序列外壳（切片面在**播放期**才创建，规格 4.3：demux 由解码侧持有、随任务释放）；
+    // 原始 PCM 无随机定位（seekPacketByte 沿用基类默认 false）；AIFF 的 PCM 是大端，
+    // 交出前的字节序转换挂在外壳的后处理钩子上（与旧的整段转换语义一致）。
+    SequentialPacketSource<PcmPacketReader> m_sequence;
 };

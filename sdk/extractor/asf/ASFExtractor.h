@@ -2,9 +2,11 @@
 
 #include "ASFPacketReader.h"
 #include "AudioDecode.h"
+#include "AvformatInitProbe.h"
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
 #include "NonCopyable.hpp"
+#include "SequentialPacketSource.hpp"
 #include <cstring>
 #include <memory>
 #include <string>
@@ -220,20 +222,23 @@ public:
     explicit ASFExtractor(DataSourceBase *source);
     static bool sniff(DataSourceBase *source);
     virtual sdk_utils::status_t initCheck() { return m_initCheck; }
-    virtual AudioSpec getAudioSpec() { return m_audioSpec; }
-    virtual AudioCodecID getAudioCodecID() { return m_audioCodecID; }
-    virtual AudioBuffer::AudioBufferPtr getCodecExtraData() { return m_codecExtraData; }
-    virtual int getBitRate() { return m_bitRate; }
-    virtual int getBlockAlign() { return m_blockAlign; }
+    virtual AudioSpec getAudioSpec() { return m_initState.spec; }
+    virtual AudioCodecID getAudioCodecID() { return m_initState.codecId; }
+    virtual AudioBuffer::AudioBufferPtr getCodecExtraData() { return m_initState.codecExtraData; }
+    virtual int getBitRate() { return m_initState.bitRate; }
+    virtual int getBlockAlign() { return m_initState.blockAlign; }
     virtual DataSourceBase *getDataSource() { return m_dataSource; }
     virtual ~ASFExtractor();
 
     // 包工厂的单包面（#64 / ADR 0003）：总数事先未知，边界按 offset 现场重算，
     // 任何「先把整份文件数一遍再建表」的做法都会把常驻内存按包数放大。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index);
-    virtual bool seekPacketByte(int64_t offset);
-    virtual int64_t packetBytePosition() const;
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
+    virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
+    virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：init 不持有 payload，播放期的 demux 面只持 AVIO 缓冲（判据公式里的
     // 独立项，口径上不混进这个数）；交出去的包归解码侧 alloc/free 记账。
@@ -242,14 +247,13 @@ public:
     // 现场重算包边界的 CPU 成本（独立指标，不设阈值；见规格第 5 节末段）。
     virtual uint64_t packetBoundaryMicros() const
     {
-        return m_reader != nullptr ? m_reader->boundaryMicros() : 0;
+        const ASFPacketReader *reader = m_sequence.reader();
+        return reader != nullptr ? reader->boundaryMicros() : 0;
     }
 
 private:
     sdk_utils::status_t init();
     sdk_utils::status_t initWithFFmpegDemux();
-    // demux 面在播放期创建（规格 4.3 所有权清单）。
-    ASFPacketReader *reader();
     // 以下手写 object parser 只在 ffmpeg demux 失败时回退使用：解析 spec 并做快速终止判定，
     // 不再产出常驻 payload；播放期的包边界统一由 ASFPacketReader 现场重算。
     void getGuidObjByArray(const uint8_t *array, ASF::Object &obj);
@@ -259,34 +263,28 @@ private:
     sdk_utils::status_t parsePayloadData(off64_t offset, ASF::DataPacket &dataPacket,
                                          off64_t packetStart, uint32_t packetLen,
                                          std::vector<uint8_t> &audioData);
-    sdk_utils::status_t readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt,
-                                             bool &stopLoop);
+    sdk_utils::status_t readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt, bool &stopLoop);
     sdk_utils::status_t appendMultiplePayloads(off64_t &offset, off64_t packetEnd,
                                                ASF::DataPacket &dataPacket,
                                                std::vector<uint8_t> &audioData);
     sdk_utils::status_t appendSinglePayload(off64_t &offset, off64_t packetEnd,
                                             ASF::DataPacket &dataPacket,
-                                            std::vector<uint8_t> &audioData,
-                                            bool &skipExitLog);
+                                            std::vector<uint8_t> &audioData, bool &skipExitLog);
 
 private:
     DataSourceBase *m_dataSource;
     sdk_utils::status_t m_initCheck;
     bool m_validFormat;
-    AudioSpec m_audioSpec;
-    AudioCodecID m_audioCodecID;
     // 手写回退路径的 O(1) 解析上下文（Header / Data 对象头、音频流号），无随包数增长的常驻表。
     ASF::HeaderObject m_headerObj;
     ASF::DataObject m_dataObj;
     uint8_t m_audioStreamNumber;
-    int m_bitRate;
-    int m_blockAlign;
-    AudioBuffer::AudioBufferPtr m_codecExtraData;
-    int64_t m_fileSize;
-    // init 只读扫描数到的音频包数：只用来判「有没有音频」，不随播放增长。
-    size_t m_audioPacketCount;
-    std::unique_ptr<ASFPacketReader> m_reader;
-    size_t m_nextPacketIndex;
-    // 本段包序列的起点（顺序重放 seek 之后为 0）。
-    int64_t m_sequenceOffset;
+    // init 只读扫描留下的 O(1) 摘要（文件大小 / codec / spec / 码率 / 块对齐 / extradata）。
+    // 手写回退路径只写 spec / codec / 码率 / 块对齐 / extradata，fileSize 保持 0。
+    AvformatInitState m_initState;
+    // 顺序包序列外壳：Reader 懒建（数据源有效且探测到文件大小）、游标守卫、段起点与
+    // seek 下限都在这里；demux 面在播放期才创建（规格 4.3 所有权清单）。
+    // 手写回退路径不设置 seek（m_initState.fileSize 保持 0 → 播放期 reader
+    // 不被懒建），与迁移前等价。
+    SequentialPacketSource<ASFPacketReader> m_sequence;
 };

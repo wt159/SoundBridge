@@ -1,28 +1,28 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include "../fixtures/SkipGuard.hpp"
 #include "../fixtures/SyntheticAiff.hpp"
-#include <cstring>
-#include "../fixtures/TempMediaDir.hpp"
-#include <cstdint>
-#include <string>
-#include <vector>
 #include "../fixtures/SyntheticWavFixture.hpp"
+#include "../fixtures/TempMediaDir.hpp"
 #include <AudioCommon.hpp>
 #include <ExtractorFactory.h>
 #include <FileSource.h>
+#include <cstdint>
+#include <cstring>
 #include <doctest/doctest.h>
+#include <string>
+#include <vector>
 
 namespace {
 // #585：合成 WAV 字节（IEEE float 等任意 formatTag）。extensible 时写 40 字节 fmt chunk，
 // SubFormat GUID 尾 14 字节与 WAVExtractor 的 WAVEEXT_SUBFORMAT 一致，前 2 字节为 formatTag。
 std::vector<char> makeFloatWavBytes(uint16_t formatTag, uint16_t bitsPerSample, bool extensible)
 {
-    const uint16_t channels    = 1;
-    const uint32_t sampleRate  = 8000;
-    const uint16_t bytesEach   = static_cast<uint16_t>(bitsPerSample / 8);
-    const uint16_t blockAlign  = static_cast<uint16_t>(channels * bytesEach);
-    const uint32_t dataSize    = static_cast<uint32_t>(blockAlign) * 2;
-    const uint32_t fmtSize     = extensible ? 40u : 16u;
+    const uint16_t channels   = 1;
+    const uint32_t sampleRate = 8000;
+    const uint16_t bytesEach  = static_cast<uint16_t>(bitsPerSample / 8);
+    const uint16_t blockAlign = static_cast<uint16_t>(channels * bytesEach);
+    const uint32_t dataSize   = static_cast<uint32_t>(blockAlign) * 2;
+    const uint32_t fmtSize    = extensible ? 40u : 16u;
 
     auto putU16 = [](std::vector<char> &b, size_t off, uint16_t v) {
         b[off]     = static_cast<char>(v & 0xFF);
@@ -50,13 +50,12 @@ std::vector<char> makeFloatWavBytes(uint16_t formatTag, uint16_t bitsPerSample, 
     putU16(bytes, off + 12, blockAlign);
     putU16(bytes, off + 14, bitsPerSample);
     if (extensible) {
-        putU16(bytes, off + 16, 22);            // cbSize
+        putU16(bytes, off + 16, 22); // cbSize
         putU16(bytes, off + 18, bitsPerSample); // validBitsPerSample
-        putU32(bytes, off + 20, channels);      // channelMask
+        putU32(bytes, off + 20, channels); // channelMask
         putU16(bytes, off + 24, formatTag);
         static const unsigned char kSubFormatTail[14] = {
-            0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80,
-            0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71
+            0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71
         };
         std::memcpy(&bytes[off + 26], kSubFormatTail, sizeof(kSubFormatTail));
     }
@@ -311,9 +310,9 @@ TEST_SUITE("ExtractorIsolated")
         RealMediaFixture fixture;
         // real-media: amr
         // #527 起指向**真 AMR-NB**：此前这条用的是 `小镇姑娘-陶喆.96.amr`，而那份素材的头是
-        // ASF GUID（`3026b275…`）、实际内容是 WMA，能过全靠「扩展名未注册 ⇒ 内容嗅探走 ASFExtractor」。
-        // 现在 `.amr` 已注册到通用 avformat 读取器，伪素材会按内容解复用成 WMA、把这类的故意
-        // 验证变成「测了别的格式」——真 AMR 的 spec 与 codec 在下面直接断言。
+        // ASF GUID（`3026b275…`）、实际内容是 WMA，能过全靠「扩展名未注册 ⇒ 内容嗅探走
+        // ASFExtractor」。 现在 `.amr` 已注册到通用 avformat 读取器，伪素材会按内容解复用成
+        // WMA、把这类的故意 验证变成「测了别的格式」——真 AMR 的 spec 与 codec 在下面直接断言。
         if (!fixture.exists("music-amr.amr")) {
             skipCase("real-media: music-amr.amr 未随仓库下发");
             return;
@@ -441,10 +440,10 @@ TEST_SUITE("ExtractorIsolated")
     TEST_CASE("AIFF odd-sized SSND consumes its trailing pad byte")
     {
         synthetic_aiff::AiffLayout layout;
-        layout.sampleRate        = 44100;
-        layout.channels          = 1;
-        layout.bitsPerSample     = 24;
-        layout.framesOverride    = 101; // 101 × 3 B = 303 ⇒ SSND chunkSize 311（奇数）
+        layout.sampleRate         = 44100;
+        layout.channels           = 1;
+        layout.bitsPerSample      = 24;
+        layout.framesOverride     = 101; // 101 × 3 B = 303 ⇒ SSND chunkSize 311（奇数）
         layout.formSizeShortByOne = true; // TagLib 那份的 formSize = 4391（文件 4400）
         layout.unknownChunkSizes.push_back(4034);
 
@@ -491,9 +490,9 @@ TEST_SUITE("ExtractorIsolated")
     TEST_CASE("AIFF 4-channel 8 kHz keeps 8 bytes per frame")
     {
         synthetic_aiff::AiffLayout layout;
-        layout.sampleRate             = 8000;
-        layout.channels               = 4;
-        layout.seconds                = 1;
+        layout.sampleRate              = 8000;
+        layout.channels                = 4;
+        layout.seconds                 = 1;
         layout.unknownChunksBeforeComm = 1;
         layout.unknownChunkSizes.push_back(12); // CHAN：4 × 2 字节标签 + 4 字节位深表
 
@@ -574,9 +573,9 @@ TEST_SUITE("ExtractorIsolated")
     TEST_CASE("AIFF COMM rejects zero sample rate, sub-byte sample size and short chunk")
     {
         synthetic_aiff::AiffLayout layout;
-        layout.sampleRate = 16000;
-        layout.channels   = 1;
-        layout.seconds    = 1;
+        layout.sampleRate            = 16000;
+        layout.channels              = 1;
+        layout.seconds               = 1;
         const std::vector<char> good = synthetic_aiff::makeAiffBytes(layout);
         REQUIRE(good.size() > 40);
 
@@ -598,8 +597,8 @@ TEST_SUITE("ExtractorIsolated")
         }
         {
             std::vector<char> bytes = good;
-            bytes[26]              = 0; // sampleSize = 4（bytesPerSample 0 死循环）
-            bytes[27]              = 4;
+            bytes[26]               = 0; // sampleSize = 4（bytesPerSample 0 死循环）
+            bytes[27]               = 4;
             TempMediaDir temp("aifBadBits");
             const std::string path = temp.write("badbits.aif", bytes);
             REQUIRE_FALSE(path.empty());
@@ -660,8 +659,8 @@ TEST_SUITE("ExtractorIsolated")
         TempMediaDir temp("wavFloat64");
         const std::string plainPath
             = temp.write("float64.wav", makeFloatWavBytes(kWaveFormatIeeeFloat, 64, false));
-        const std::string extPath = temp.write("float64-ext.wav",
-                                               makeFloatWavBytes(kWaveFormatIeeeFloat, 64, true));
+        const std::string extPath
+            = temp.write("float64-ext.wav", makeFloatWavBytes(kWaveFormatIeeeFloat, 64, true));
         REQUIRE_FALSE(plainPath.empty());
         REQUIRE_FALSE(extPath.empty());
 

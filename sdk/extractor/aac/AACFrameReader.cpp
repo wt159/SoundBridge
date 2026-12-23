@@ -24,8 +24,7 @@ bool AACFrameReader::parseHeader(const uint8_t *data, size_t available, size_t &
     return true;
 }
 
-size_t AACFrameReader::scanFrameCount(DataSourceBase *source, int64_t audioStart,
-                                      int64_t audioEnd)
+size_t AACFrameReader::scanFrameCount(DataSourceBase *source, int64_t audioStart, int64_t audioEnd)
 {
     if (source == nullptr || audioStart < 0 || audioEnd <= audioStart) {
         return 0;
@@ -34,8 +33,7 @@ size_t AACFrameReader::scanFrameCount(DataSourceBase *source, int64_t audioStart
     off64_t pos  = audioStart;
     while (pos + static_cast<off64_t>(kHeaderBytes) <= audioEnd) {
         uint8_t header[kHeaderBytes];
-        if (source->readAt(pos, header, sizeof(header))
-            != static_cast<ssize_t>(sizeof(header))) {
+        if (source->readAt(pos, header, sizeof(header)) != static_cast<ssize_t>(sizeof(header))) {
             break;
         }
         size_t length = 0;
@@ -170,7 +168,7 @@ bool AACFrameReader::appendChunk(size_t want)
     if (m_source == nullptr || atEnd()) {
         return false;
     }
-    const size_t loaded = m_buf.size();
+    const size_t loaded  = m_buf.size();
     const off64_t remain = m_audioEnd - (m_nextOffset + static_cast<off64_t>(loaded));
     if (remain <= 0) {
         return false;

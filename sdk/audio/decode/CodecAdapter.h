@@ -40,36 +40,36 @@ class CodecAdapter;
 class CodecAdapterHost {
 public:
     enum class EofDiagnosis {
-        NotHandled,    // 不走读诊断旁路（普通文件 / 量测仪器）
-        ContinueLoop,  // 旁路已处理（重连成功 / 被取消）：调用方继续主循环
-        Stop           // 旁路已定错：调用方退出主循环
+        NotHandled, // 不走读诊断旁路（普通文件 / 量测仪器）
+        ContinueLoop, // 旁路已处理（重连成功 / 被取消）：调用方继续主循环
+        Stop // 旁路已定错：调用方退出主循环
     };
 
     virtual ~CodecAdapterHost() { }
 
     // —— 定位协议的原子动作 ——
     // LIVE 直通流（无限时长 + 支持重连）：格式可据此短路 seek。
-    virtual bool livePassthrough() const = 0;
-    virtual uint64_t durationMs() const = 0;
+    virtual bool livePassthrough() const                         = 0;
+    virtual uint64_t durationMs() const                          = 0;
     // 进入 SEEKING 并等定位窗口（12ms），让消费端先看到状态。
-    virtual void enterSeeking() = 0;
+    virtual void enterSeeking()                                  = 0;
     // 输出阶段开定位：replay = 需要从源游标起点重放。
     virtual void beginOutputSeek(uint64_t targetMs, bool replay) = 0;
-    virtual void clearAbort() = 0;
-    virtual void markDecoding() = 0;
+    virtual void clearAbort()                                    = 0;
+    virtual void markDecoding()                                  = 0;
 
     // —— EOS 协议的原子动作 / 查询 ——
     // 读诊断旁路（消费一次读错误；LIVE 上失败进重连状态机）。
     virtual EofDiagnosis diagnoseEof(CodecAdapter &adapter) = 0;
-    virtual bool stopRequested() const = 0;
-    virtual bool abortRequested() const = 0;
-    virtual bool seekPending() const = 0;
+    virtual bool stopRequested() const                      = 0;
+    virtual bool abortRequested() const                     = 0;
+    virtual bool seekPending() const                        = 0;
 
     // —— 共用出口 ——
     // 汇总 EOS：md5Mismatch 由适配器给出（仅 FLAC 可能为真）。
     virtual void finishAtEndOfStream(bool md5Mismatch) = 0;
     // 定位 / 冲刷失败：泵按 DataCorrupted 收口，量测仪器按一次失败收口。
-    virtual void reportError(const char *detail) = 0;
+    virtual void reportError(const char *detail)       = 0;
 };
 
 // 码流适配器（CodecAdapter 接缝）：播放任务泵与某一种 codec 之间的窄 pull 式接口。
@@ -78,11 +78,11 @@ public:
 class CodecAdapter {
 public:
     enum class Status {
-        Chunk,        // 产出一块源格式 PCM（out 有效）
-        HoleSkipped,  // 坏页/坏包已跳过，后面还有数据
-        EndOfStream,  // 序列耗尽
-        Error,        // 解码或冲刷失败（detail 由 decodeErrorDetail() 给出）
-        Continue      // 本次拉取没有产出（例如只处理了 metadata），泵继续下一拍
+        Chunk, // 产出一块源格式 PCM（out 有效）
+        HoleSkipped, // 坏页/坏包已跳过，后面还有数据
+        EndOfStream, // 序列耗尽
+        Error, // 解码或冲刷失败（detail 由 decodeErrorDetail() 给出）
+        Continue // 本次拉取没有产出（例如只处理了 metadata），泵继续下一拍
     };
     // 协议方法的循环控制：Continue = 主循环继续下一拍；Stop = 退出主循环。
     enum class LoopAction { Continue, Stop };
@@ -90,15 +90,15 @@ public:
     virtual ~CodecAdapter() { }
 
     // 打开：创建格式对象与包游标；失败时 detail 由 initErrorDetail() 给出。
-    virtual bool open() = 0;
+    virtual bool open()                           = 0;
     // 拉取下一块。out 在返回 Chunk 时有效，调用方消费完必须调用 releaseChunk()。
     virtual Status nextChunk(SourcePcmChunk &out) = 0;
     // 释放当前块背后的包持有（interleaved 包在输出阶段写完 ring 之后才放）。
     virtual void releaseChunk() { }
     // 格式定位协议：是否短路、输出阶段是否重放、取消位何时清、状态何时切、
     // 越界是否交 EOS 汇总，都由适配器自己按格式时序完成。
-    virtual LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs,
-                            CodecAdapterHost &host) = 0;
+    virtual LoopAction seek(const AudioSpec &sourceSpec, uint64_t targetMs, CodecAdapterHost &host)
+        = 0;
     // 供给节拍协议：此刻是否可拉下一块（默认恒可；逐包适配器按 ring 空间把门）。
     virtual bool canPull(size_t availableWrite, size_t minWriteSpace) const
     {

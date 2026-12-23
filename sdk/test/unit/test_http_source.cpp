@@ -1,30 +1,30 @@
 #include "../fixtures/RealMediaFixture.hpp"
 #include "../fixtures/TestHelpers.hpp"
 #include "../fixtures/TestProcess.hpp"
+#include "AbortInterrupt.hpp"
 #include <AudioRingBuffer.h>
 #include <AudioStreamDecoder.h>
 #include <ExtractorFactory.h>
 #include <HttpSource.h>
 #include <MusicPlayList.h>
 #include <UrlSource.h>
-#include <extractor/hls/HlsExtractor.h>
 #include <doctest/doctest.h>
-#include "AbortInterrupt.hpp"
+#include <extractor/hls/HlsExtractor.h>
 // P3 共享 mock 在所有 sdk 头之后 include：HttpMocks 自带 winsock2，
 // wingdi 的 ERROR 宏会污染 StreamDecoderState::ERROR（保持原文件的展开顺序）。
 #include "../mocks/HttpMocks.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <future>
 #include <map>
 #include <memory>
-#include <cctype>
-#include <cstdio>
-#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,7 +32,6 @@
 // P3：HTTP mock 抽到共享头 sdk/test/mocks/HttpMocks.hpp（LiveSmoke 同源复用），
 // 本文件沿用原匿名 namespace 的可见性语义。
 using namespace sb_httpmock;
-
 
 TEST_SUITE("HttpSource")
 {
@@ -138,10 +137,10 @@ TEST_SUITE("HttpSource")
         REQUIRE(bytes.size() > 64);
         MockHttpServer server(bytes);
         REQUIRE(server.port() > 0);
-        const std::string httpsUrl = "https://127.0.0.1:"
-            + std::to_string(server.port()) + "/music.wav";
-        const std::string m3u8Url = server.url("/list.m3u8");
-        const std::string mpdUrl = server.url("/manifest.mpd");
+        const std::string httpsUrl
+            = "https://127.0.0.1:" + std::to_string(server.port()) + "/music.wav";
+        const std::string m3u8Url      = server.url("/list.m3u8");
+        const std::string mpdUrl       = server.url("/manifest.mpd");
         const std::string m3u8QueryUrl = server.url("/live.m3u8?token=abc");
         HttpSource a(httpsUrl.c_str());
         HttpSource b(m3u8Url.c_str());
@@ -151,7 +150,7 @@ TEST_SUITE("HttpSource")
         CHECK(b.initCheck() != sdk_utils::OK);
         CHECK(c.initCheck() != sdk_utils::OK);
         CHECK(d.initCheck() != sdk_utils::OK);
-        CHECK(server.requestCount() == 0);   // 明确拒绝且不联网
+        CHECK(server.requestCount() == 0); // 明确拒绝且不联网
     }
 
     TEST_CASE("redirect is followed and the final response is probed")
@@ -166,7 +165,7 @@ TEST_SUITE("HttpSource")
         off64_t size = 0;
         REQUIRE(source.getSize(&size) == sdk_utils::OK);
         REQUIRE(size == (off64_t)bytes.size());
-        REQUIRE(server.requestCount() >= 3);   // 302 探测 + 206 探测 + 尾校验
+        REQUIRE(server.requestCount() >= 3); // 302 探测 + 206 探测 + 尾校验
     }
 
     TEST_CASE("Icy-* response header is rejected")
@@ -210,7 +209,7 @@ TEST_SUITE("HttpSource")
         cfg.growTotalAcrossRequests = true;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music.wav").c_str());
-        CHECK(source.initCheck() != sdk_utils::OK);   // 第三次探测 total 不一致即拒绝
+        CHECK(source.initCheck() != sdk_utils::OK); // 第三次探测 total 不一致即拒绝
     }
 
     TEST_CASE("server ignoring Range (200 full body) is rejected")
@@ -221,7 +220,7 @@ TEST_SUITE("HttpSource")
         cfg.ignoreRange = true;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music.wav").c_str());
-        CHECK(source.initCheck() != sdk_utils::OK);   // 探测要求 206，不降级为边下边播
+        CHECK(source.initCheck() != sdk_utils::OK); // 探测要求 206，不降级为边下边播
     }
 
     TEST_CASE("explicit Accept-Ranges: none is rejected")
@@ -255,7 +254,7 @@ TEST_SUITE("HttpSource")
         MockHttpServer::Config cfg;
         // 探测请求 Range=0-15：cap = 16 + 64 KB；声明 10 MB 应在读 body 前直接失败。
         cfg.contentLengthOverride = "10485760";
-        cfg.hangAfterHeaders = true;   // 服务端只发头不发 body；若客户端进入读循环会等到 3s 超时
+        cfg.hangAfterHeaders = true; // 服务端只发头不发 body；若客户端进入读循环会等到 3s 超时
         cfg.hangFromRequest = 1;
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
@@ -263,7 +262,8 @@ TEST_SUITE("HttpSource")
         const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         HttpSource source(server.url("/music.wav").c_str());
         const long long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start).count();
+                                        std::chrono::steady_clock::now() - start)
+                                        .count();
         CHECK(source.initCheck() != sdk_utils::OK);
         CHECK(elapsedMs < 2500);
     }
@@ -325,7 +325,7 @@ TEST_SUITE("HttpSource")
         cfg.playlistBody = true;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music").c_str());
-        CHECK(source.initCheck() != sdk_utils::OK);   // 清单式响应明确拒绝，不静默回退
+        CHECK(source.initCheck() != sdk_utils::OK); // 清单式响应明确拒绝，不静默回退
     }
 
     TEST_CASE("206 response with playlist Content-Type/body is rejected")
@@ -336,7 +336,7 @@ TEST_SUITE("HttpSource")
         cfg.playlistBodyAsRange = true;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music.wav").c_str());
-        CHECK(source.initCheck() != sdk_utils::OK);   // 清单类 206 明确拒绝，不落到 magic sniff
+        CHECK(source.initCheck() != sdk_utils::OK); // 清单类 206 明确拒绝，不落到 magic sniff
     }
 
     TEST_CASE("redirect to a playlist target is explicitly rejected")
@@ -344,12 +344,12 @@ TEST_SUITE("HttpSource")
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
-        cfg.redirects = 1;
+        cfg.redirects        = 1;
         cfg.redirectLocation = "/list.m3u8";
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/start.wav").c_str());
         CHECK(source.initCheck() != sdk_utils::OK);
-        CHECK(server.requestCount() >= 1);   // 已处理重定向，不是构造期静默拒绝
+        CHECK(server.requestCount() >= 1); // 已处理重定向，不是构造期静默拒绝
     }
 
     TEST_CASE("cancelled read exits a hanging response promptly")
@@ -358,13 +358,13 @@ TEST_SUITE("HttpSource")
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
         cfg.hangAfterHeaders = true;
-        cfg.hangFromRequest = 4;
+        cfg.hangFromRequest  = 4;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music.wav").c_str());
         REQUIRE(source.initCheck() == sdk_utils::OK);
 
-        std::atomic<bool> flag(true);   // 取消信号先置位
-        source.setAbortFlag(&flag);      // 复用 #135 的内部虚接缝
+        std::atomic<bool> flag(true); // 取消信号先置位
+        source.setAbortFlag(&flag); // 复用 #135 的内部虚接缝
         auto fut = std::async(std::launch::async, [&] {
             char buf[16];
             return source.readAt(0, buf, sizeof(buf));
@@ -382,19 +382,19 @@ TEST_SUITE("HttpSource")
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
         cfg.hangAfterHeaders = true;
-        cfg.hangFromRequest = 4;
+        cfg.hangFromRequest  = 4;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music.wav").c_str());
         REQUIRE(source.initCheck() == sdk_utils::OK);
 
-        std::atomic<bool> flag(false);   // 注入但不置取消，与取消用例形成对照
+        std::atomic<bool> flag(false); // 注入但不置取消，与取消用例形成对照
         source.setAbortFlag(&flag);
         auto fut = std::async(std::launch::async, [&] {
             char buf[16];
             return source.readAt(0, buf, sizeof(buf));
         });
         CHECK(fut.wait_for(std::chrono::seconds(2)) != std::future_status::ready);
-        CHECK(fut.get() == -1);   // 等满 3s 读超时后正常失败
+        CHECK(fut.get() == -1); // 等满 3s 读超时后正常失败
     }
 
     // 必修 1：WAV 主路径的注入口。工厂按 ".wav" 命中 WAVExtractor，
@@ -420,7 +420,7 @@ TEST_SUITE("HttpSource")
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
         cfg.hangAfterHeaders = true;
-        cfg.hangFromRequest = 4;
+        cfg.hangFromRequest  = 4;
         MockHttpServer server(bytes, cfg);
         HttpSource source(server.url("/music.wav").c_str());
         REQUIRE(source.initCheck() == sdk_utils::OK);
@@ -431,13 +431,12 @@ TEST_SUITE("HttpSource")
             char buf[16];
             return source.readAt(0, buf, sizeof(buf));
         });
-        REQUIRE(waitForHangReady(server));   // 确认 client 已进 recv 挂起
-        flag.store(true);                    // 取消此刻才发布 → 必落在 recv 循环
+        REQUIRE(waitForHangReady(server)); // 确认 client 已进 recv 挂起
+        flag.store(true); // 取消此刻才发布 → 必落在 recv 循环
         REQUIRE(fut.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
         CHECK(fut.get() == -1);
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // P0-3 端到端：URL 经既有播放列表字符串入口进 HttpSource；只验证扫描阶段的
@@ -453,10 +452,7 @@ struct DispatchCallback : public MusicPlayListCallback {
     std::vector<MusicPropertiesPtr> currentBufs;
     std::vector<ErrorCode> errors;
 
-    void putMusicPlayListCurBuf(MusicPropertiesPtr p) override
-    {
-        currentBufs.push_back(p);
-    }
+    void putMusicPlayListCurBuf(MusicPropertiesPtr p) override { currentBufs.push_back(p); }
     void updateMusicList(std::vector<MusicPropertiesPtr> &) override { }
     void onMusicPlayListError(ErrorCode code, const std::string &, int,
                               const std::string &) override
@@ -511,8 +507,7 @@ TEST_SUITE("PlaylistUrlDispatch")
         REQUIRE(fixture.exists("music.wav"));
 
         DispatchCallback urlCb;
-        std::shared_ptr<MusicPlayList> urlList
-            = loadPlayList(urlCb, { server.url("/music.wav") });
+        std::shared_ptr<MusicPlayList> urlList = loadPlayList(urlCb, { server.url("/music.wav") });
         REQUIRE(urlList->getMusicCount() == 1);
         REQUIRE(urlCb.currentBufs.size() == 1);
         MusicPropertiesPtr urlProps = urlCb.currentBufs.front();
@@ -528,8 +523,7 @@ TEST_SUITE("PlaylistUrlDispatch")
         REQUIRE(urlProps->signalProperties.durationMs > 0);
         REQUIRE(urlProps->signalProperties.spec.sampleRate
                 == fileProps->signalProperties.spec.sampleRate);
-        REQUIRE(urlProps->signalProperties.durationMs
-                == fileProps->signalProperties.durationMs);
+        REQUIRE(urlProps->signalProperties.durationMs == fileProps->signalProperties.durationMs);
 
         uint8_t urlHead[16];
         uint8_t fileHead[16];
@@ -553,8 +547,8 @@ TEST_SUITE("PlaylistUrlDispatch")
         REQUIRE(fixture.exists("music.wav"));
 
         DispatchCallback cb;
-        std::shared_ptr<MusicPlayList> playlist = loadPlayList(
-            cb, { fixture.mediaPath("music.wav"), server.url("/music.wav") });
+        std::shared_ptr<MusicPlayList> playlist
+            = loadPlayList(cb, { fixture.mediaPath("music.wav"), server.url("/music.wav") });
 
         REQUIRE(playlist->getMusicCount() == 2);
         // 沿用既有切歌语义，不为 URL 新造规则
@@ -570,8 +564,7 @@ TEST_SUITE("PlaylistUrlDispatch")
         REQUIRE(server.port() > 0);
 
         DispatchCallback cb;
-        std::shared_ptr<MusicPlayList> playlist
-            = loadPlayList(cb, { server.url("/list.m3u8") });
+        std::shared_ptr<MusicPlayList> playlist = loadPlayList(cb, { server.url("/list.m3u8") });
 
         REQUIRE(playlist->getMusicCount() == 0);
         REQUIRE(cb.errors.size() == 1);
@@ -679,14 +672,14 @@ TEST_SUITE("AbortSignalWiring")
         AbortSeamSource source;
         std::atomic<bool> first(true);
         source.setAbortFlag(&first);
-        REQUIRE(source.abortRequested() == true);    // 置位后取消可见
+        REQUIRE(source.abortRequested() == true); // 置位后取消可见
         source.setAbortFlag(nullptr);
-        CHECK(source.abortRequested() == false);     // 解绑后恢复
+        CHECK(source.abortRequested() == false); // 解绑后恢复
         std::atomic<bool> second(false);
         source.setAbortFlag(&second);
-        CHECK(source.abortRequested() == false);     // 新 flag 初值为假
+        CHECK(source.abortRequested() == false); // 新 flag 初值为假
         second.store(true);
-        CHECK(source.abortRequested() == true);      // 新 flag 仍可判定
+        CHECK(source.abortRequested() == true); // 新 flag 仍可判定
     }
 }
 
@@ -702,10 +695,9 @@ namespace {
 // EXTINF +（VOD 侧）PLAYLIST-TYPE:VOD 与 #EXT-X-ENDLIST。segment 为相对 URI。
 std::string makeHlsPlaylist(bool vod)
 {
-    std::string text =
-        "#EXTM3U\r\n"
-        "#EXT-X-VERSION:3\r\n"
-        "#EXT-X-TARGETDURATION:10\r\n";
+    std::string text = "#EXTM3U\r\n"
+                       "#EXT-X-VERSION:3\r\n"
+                       "#EXT-X-TARGETDURATION:10\r\n";
     if (vod) {
         text += "#EXT-X-PLAYLIST-TYPE:VOD\r\n";
     }
@@ -750,19 +742,22 @@ std::string makeFileEscapePlaylist(const std::string &fileUrl)
            "#EXT-X-VERSION:3\r\n"
            "#EXT-X-TARGETDURATION:10\r\n"
            "#EXT-X-PLAYLIST-TYPE:VOD\r\n"
-           "#EXTINF:10.0,\r\n" + fileUrl + "\r\n"
-           "#EXTINF:10.0,\r\n" + fileUrl + "\r\n"
-           "#EXT-X-ENDLIST\r\n";
+           "#EXTINF:10.0,\r\n"
+        + fileUrl
+        + "\r\n"
+          "#EXTINF:10.0,\r\n"
+        + fileUrl
+        + "\r\n"
+          "#EXT-X-ENDLIST\r\n";
 }
 
 // 超长 VOD 清单：只在尾部放 #EXT-X-ENDLIST（不带 PLAYLIST-TYPE:VOD），总长
 // 超过 512 KiB 头部保留上限，用于覆盖「尾部 ENDLIST」判据（全清单流式扫描）。
 std::string makeLongVodPlaylist(size_t segments)
 {
-    std::string text =
-        "#EXTM3U\r\n"
-        "#EXT-X-VERSION:3\r\n"
-        "#EXT-X-TARGETDURATION:10\r\n";
+    std::string text = "#EXTM3U\r\n"
+                       "#EXT-X-VERSION:3\r\n"
+                       "#EXT-X-TARGETDURATION:10\r\n";
     for (size_t i = 0; i < segments; ++i) {
         text += "#EXTINF:10.0,\r\nseg" + std::to_string(i) + ".ts\r\n";
     }
@@ -778,15 +773,18 @@ std::string fileUrlFromPath(const std::string &path)
 {
 #ifdef _WIN32
     char buf[MAX_PATH];
-    if (_fullpath(buf, path.c_str(), MAX_PATH) == nullptr) return std::string();
+    if (_fullpath(buf, path.c_str(), MAX_PATH) == nullptr)
+        return std::string();
     std::string out(buf);
     for (size_t i = 0; i < out.size(); ++i) {
-        if (out[i] == '\\') out[i] = '/';
+        if (out[i] == '\\')
+            out[i] = '/';
     }
     return "file:" + out;
 #else
     char buf[PATH_MAX];
-    if (realpath(path.c_str(), buf) == nullptr) return std::string();
+    if (realpath(path.c_str(), buf) == nullptr)
+        return std::string();
     return std::string("file://") + buf;
 #endif
 }
@@ -798,7 +796,7 @@ std::string fileUrlFromPath(const std::string &path)
 #pragma push_macro("ERROR")
 #undef ERROR
 namespace {
-const StreamDecoderState kDecoderErrorState = StreamDecoderState::ERROR;
+    const StreamDecoderState kDecoderErrorState = StreamDecoderState::ERROR;
 }
 #pragma pop_macro("ERROR")
 
@@ -818,7 +816,8 @@ bool drainRingBytes(AudioRingBuffer &ring, size_t bytes)
         if (avail > 0) {
             const size_t once = std::min(std::min(avail, bytes - got), buf.size());
             const size_t n    = ring.read(buf.data(), once);
-            if (n == 0) return false;
+            if (n == 0)
+                return false;
             got += n;
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -837,9 +836,9 @@ TEST_SUITE("HlsUrlDirect")
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
-        cfg.playlistPath = "/vod";
-        cfg.hlsContinuousStream = true;   // P2-2 连续流素材：多 segment 跨段供数
-        cfg.playlistText = makeHlsPlaylist(true);
+        cfg.playlistPath        = "/vod";
+        cfg.hlsContinuousStream = true; // P2-2 连续流素材：多 segment 跨段供数
+        cfg.playlistText        = makeHlsPlaylist(true);
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
 
@@ -880,7 +879,7 @@ TEST_SUITE("HlsUrlDirect")
     {
         const std::string text = makeLongVodPlaylist(20000);
         REQUIRE(text.size() > 512 * 1024);
-        REQUIRE(text.size() < 4 * 1024 * 1024);   // 在扫描上限内 → 全量扫描
+        REQUIRE(text.size() < 4 * 1024 * 1024); // 在扫描上限内 → 全量扫描
         REQUIRE(text.find("#EXT-X-PLAYLIST-TYPE:VOD") == std::string::npos);
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
@@ -944,9 +943,9 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(cb.currentBufs.size() == 1);
         CHECK(cb.errors.empty());
         MusicPropertiesPtr props = cb.currentBufs.front();
-        REQUIRE(props->signalProperties.durationMs == 0);   // LIVE 单一信号
+        REQUIRE(props->signalProperties.durationMs == 0); // LIVE 单一信号
         CHECK(props->signalProperties.spec.sampleRate > 0);
-        CHECK(server.requestCount() >= 1);   // 头部嗅探 + 直通 open 都在本地 mock 上
+        CHECK(server.requestCount() >= 1); // 头部嗅探 + 直通 open 都在本地 mock 上
     }
 
     TEST_CASE(".mpd URL keeps the P0 networkless rejection")
@@ -957,12 +956,11 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(server.port() > 0);
 
         DispatchCallback cb;
-        std::shared_ptr<MusicPlayList> playlist
-            = loadPlayList(cb, { server.url("/manifest.mpd") });
+        std::shared_ptr<MusicPlayList> playlist = loadPlayList(cb, { server.url("/manifest.mpd") });
         REQUIRE(playlist->getMusicCount() == 0);
         REQUIRE(cb.errors.size() == 1);
         REQUIRE(cb.errors.front() == ErrorCode::FileOpenFailed);
-        CHECK(server.requestCount() == 0);   // 扩展名层维持 P0：明确拒绝且不联网
+        CHECK(server.requestCount() == 0); // 扩展名层维持 P0：明确拒绝且不联网
     }
 
     // P2 判据演进（#144 review，规格 §9.3 S2 重开）：.m3u8 是 HLS VOD 最主要入口，
@@ -1054,10 +1052,10 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
         cfg.playlistPath = "/pseudo";
-        cfg.playlistText =
-            "#EXTM3U\r\n"
-            "#EXT-X-VERSION:3\r\n"
-            "#EXT-X-TARGETDURATION:10\r\n";   // 无 ENDLIST / VOD、无 EXTINF / STREAM-INF
+        cfg.playlistText
+            = "#EXTM3U\r\n"
+              "#EXT-X-VERSION:3\r\n"
+              "#EXT-X-TARGETDURATION:10\r\n"; // 无 ENDLIST / VOD、无 EXTINF / STREAM-INF
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
 
@@ -1066,7 +1064,7 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(playlist->getMusicCount() == 0);
         REQUIRE(cb.errors.size() == 1);
         REQUIRE(cb.errors.front() == ErrorCode::FileOpenFailed);
-        CHECK(server.requestCount() >= 1);   // 嗅探确认过清单形态，拒绝在分派层
+        CHECK(server.requestCount() >= 1); // 嗅探确认过清单形态，拒绝在分派层
     }
 
     // P3（票 #159）：master 的 VOD/LIVE 语义由 variant 承载；variant 取回失败
@@ -1077,18 +1075,17 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
         cfg.playlistMap["/master.m3u8"] = makeMasterPlaylist();
-        cfg.failFromRequest = 1;   // 请求 0 = master 取回成功；请求 1 = variant → 404
-        cfg.failRequests   = 1;
+        cfg.failFromRequest = 1; // 请求 0 = master 取回成功；请求 1 = variant → 404
+        cfg.failRequests    = 1;
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
 
         DispatchCallback cb;
-        std::shared_ptr<MusicPlayList> playlist
-            = loadPlayList(cb, { server.url("/master.m3u8") });
+        std::shared_ptr<MusicPlayList> playlist = loadPlayList(cb, { server.url("/master.m3u8") });
         REQUIRE(playlist->getMusicCount() == 0);
         REQUIRE(cb.errors.size() == 1);
         REQUIRE(cb.errors.front() == ErrorCode::FileOpenFailed);
-        CHECK(server.requestCount() == 2);   // 恰好 master + variant 两次嗅探
+        CHECK(server.requestCount() == 2); // 恰好 master + variant 两次嗅探
     }
 
     // P3（#152 D19，票 #159）：ICY 无限直播流 → HttpSource 探测命中 Icy-* 头
@@ -1097,7 +1094,7 @@ TEST_SUITE("HlsUrlDirect")
     // 放行本身即证明 HttpSource 的补头存在（去掉必红）。
     TEST_CASE("ICY stream URL is dispatched to the native URL path")
     {
-        REQUIRE(!mp3FixtureBytes().empty());   // 素材缺失要显式红，不许静默假绿
+        REQUIRE(!mp3FixtureBytes().empty()); // 素材缺失要显式红，不许静默假绿
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
@@ -1111,7 +1108,7 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(cb.currentBufs.size() == 1);
         CHECK(cb.errors.empty());
         MusicPropertiesPtr props = cb.currentBufs.front();
-        REQUIRE(props->signalProperties.durationMs == 0);   // 无限流：无时长单一信号
+        REQUIRE(props->signalProperties.durationMs == 0); // 无限流：无时长单一信号
         CHECK(props->signalProperties.spec.sampleRate > 0);
     }
 
@@ -1125,13 +1122,13 @@ TEST_SUITE("HlsUrlDirect")
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
-        cfg.playlistPath = "/diag";
-        cfg.playlistText = makeHlsPlaylist(true);
+        cfg.playlistPath    = "/diag";
+        cfg.playlistText    = makeHlsPlaylist(true);
         // 请求 0 = 本测 UrlSource 自身的嗅探、1 = 提取器 playlist 取回、
         // 2 = seg0 打开；此后全部 404：seg0 读尽后 seg1 打不开 → VOD 以
         // EOF 收场（研究文档 §2 的 404 跳过事实）。
         cfg.failFromRequest = 3;
-        cfg.failRequests   = 1000000;
+        cfg.failRequests    = 1000000;
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
 
@@ -1148,13 +1145,14 @@ TEST_SUITE("HlsUrlDirect")
 
         // 顺序读包至首个 nullptr：成功包期间诊断不得置位（不变量 2 的可观测形式）。
         const size_t kMaxPackets = 100000;
-        size_t consumed = 0;
+        size_t consumed          = 0;
         while (consumed < kMaxPackets) {
-            if (extractor->packetAt(consumed) == nullptr) break;
+            if (extractor->packetAt(consumed) == nullptr)
+                break;
             ++consumed;
             CHECK(extractor->consumeLastReadError(&err) == false);
         }
-        REQUIRE(consumed < kMaxPackets);   // seg0 有包、seg1 打不开收场
+        REQUIRE(consumed < kMaxPackets); // seg0 有包、seg1 打不开收场
 
         // 不变量 3 前半：失败被记入且首次消费取到非零错误码。
         REQUIRE(extractor->consumeLastReadError(&err) == true);
@@ -1174,8 +1172,7 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(bytes.size() > 64);
         // segment URL 指向确知存在的本地素材：若白名单失效（变异注入 file），
         // hls demuxer 能真打开它 → 判据必红，排除「路径打不开」造成的假绿。
-        const std::string fileUrl = fileUrlFromPath(
-            RealMediaFixture().mediaPath("music.wav"));
+        const std::string fileUrl = fileUrlFromPath(RealMediaFixture().mediaPath("music.wav"));
         REQUIRE(!fileUrl.empty());
 
         MockHttpServer::Config cfg;
@@ -1191,7 +1188,7 @@ TEST_SUITE("HlsUrlDirect")
         // ExtractorInitFailed（#143 契约 §6 错误分层），分派嗅探已确认 VOD 形态。
         REQUIRE(cb.errors.size() == 1);
         REQUIRE(cb.errors.front() == ErrorCode::ExtractorInitFailed);
-        CHECK(server.requestCount() >= 1);   // 清单本身取回过，拒绝发生在白名单外的 segment
+        CHECK(server.requestCount() >= 1); // 清单本身取回过，拒绝发生在白名单外的 segment
     }
 
     TEST_CASE("VOD media playlist scans and decodes through to EOS")
@@ -1226,14 +1223,13 @@ TEST_SUITE("HlsUrlDirect")
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
         cfg.playlistMap["/master.m3u8"] = makeMasterPlaylist();
-        cfg.hlsContinuousStream = true;   // P2-2 连续流素材：多 segment 跨段供数
+        cfg.hlsContinuousStream         = true; // P2-2 连续流素材：多 segment 跨段供数
         cfg.playlistMap["/v1.m3u8"]     = makeHlsPlaylist(true);
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
 
         DispatchCallback cb;
-        std::shared_ptr<MusicPlayList> playlist
-            = loadPlayList(cb, { server.url("/master.m3u8") });
+        std::shared_ptr<MusicPlayList> playlist = loadPlayList(cb, { server.url("/master.m3u8") });
         REQUIRE(playlist->getMusicCount() == 1);
         REQUIRE(cb.currentBufs.size() == 1);
         MusicPropertiesPtr props = cb.currentBufs.front();
@@ -1253,9 +1249,9 @@ TEST_SUITE("HlsUrlDirect")
         const std::vector<uint8_t> &bytes = fixtureBytes();
         REQUIRE(bytes.size() > 64);
         MockHttpServer::Config cfg;
-        cfg.playlistPath = "/vod";
-        cfg.hlsContinuousStream = true;   // P2-2 连续流素材：多 segment 跨段供数
-        cfg.playlistText = makeHlsPlaylist(true);
+        cfg.playlistPath        = "/vod";
+        cfg.hlsContinuousStream = true; // P2-2 连续流素材：多 segment 跨段供数
+        cfg.playlistText        = makeHlsPlaylist(true);
         MockHttpServer server(bytes, cfg);
         REQUIRE(server.port() > 0);
 
@@ -1280,9 +1276,9 @@ TEST_SUITE("HlsUrlDirect")
         bool landed = false;
         for (int waited = 0; waited <= 10000 && !landed; waited += 2) {
             if (waited % 500 == 0) {
-                std::printf("[probe] t=%dms pos=%llu state=%d ringAvail=%zu\n",
-                            waited, (unsigned long long)decoder.positionMs(),
-                            (int)decoder.state(), ring.availableRead());
+                std::printf("[probe] t=%dms pos=%llu state=%d ringAvail=%zu\n", waited,
+                            (unsigned long long)decoder.positionMs(), (int)decoder.state(),
+                            ring.availableRead());
             }
             if (decoder.positionMs() == 2000) {
                 landed = true;
@@ -1292,8 +1288,8 @@ TEST_SUITE("HlsUrlDirect")
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
         }
-        std::printf("[probe] final pos=%llu state=%d\n",
-                    (unsigned long long)decoder.positionMs(), (int)decoder.state());
+        std::printf("[probe] final pos=%llu state=%d\n", (unsigned long long)decoder.positionMs(),
+                    (int)decoder.state());
         CHECK(decoder.state() != kDecoderErrorState);
         CHECK(landed);
         // 从目标点继续消费，位置从 2000 往前推（8000 字节 = 250ms）。

@@ -22,18 +22,18 @@ public:
     virtual ~IAudioDevice() = default;
 
     virtual std::vector<AudDevPair> getDeviceList() = 0;
-    virtual int getDeviceSpec(AudioSpec &spec) = 0;
-    virtual int selectDevice(uint64_t id) = 0;
-    virtual int open() = 0;
-    virtual int close() = 0;
-    virtual bool isOpen() const = 0;
+    virtual int getDeviceSpec(AudioSpec &spec)      = 0;
+    virtual int selectDevice(uint64_t id)           = 0;
+    virtual int open()                              = 0;
+    virtual int close()                             = 0;
+    virtual bool isOpen() const                     = 0;
     // 返回真实结果：未 open 返回 -1；重复 start 是**幂等成功**（返回 0）——
     // `_play()` 在「播放中重复 play()」时会再次调用 start()，把它当失败会误报
     // AudioDeviceStartFailed（实现见 AudioDevice.cpp:148-154）。
-    virtual int start() = 0;
-    virtual int stop() = 0;
+    virtual int start()                             = 0;
+    virtual int stop()                              = 0;
     // Push mode：成功返回 0，失败返回负数（沿用 SDL_QueueAudio 的返回值语义）。
     virtual int write(const void *data, size_t len) = 0;
-    virtual size_t getQueuedBytes() const = 0;
-    virtual void clearQueue() = 0;
+    virtual size_t getQueuedBytes() const           = 0;
+    virtual void clearQueue()                       = 0;
 };

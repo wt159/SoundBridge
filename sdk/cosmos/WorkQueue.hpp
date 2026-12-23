@@ -31,7 +31,7 @@ private:
         // 承诺只允许兑现一次（true=已执行 / false=未执行被丢弃）。
         // 工作线程的兑现点与 stop() 的清算点靠 join 互斥，此标志是第二道防线，
         // 防止未来改动引入双 set_value（会抛 future_error 并 terminate 掉线程）。
-        std::atomic<bool> promiseFulfilled{false};
+        std::atomic<bool> promiseFulfilled { false };
         std::future<bool> future;
         std::promise<bool> promise;
     };
@@ -223,8 +223,7 @@ protected:
                     // 队列幽灵被再次摘除时 erase 无操作 → map 多一条 → 下一轮在
                     // 空队列上 top()（崩溃）；map 幽灵永不执行 → 任务无声丢失（挂死）。
                     // 这就是 #142 的根因链。
-                    std::cv_status state
-                        = m_taskCV.wait_for(lock, Timer::microsecond_t(difftime));
+                    std::cv_status state = m_taskCV.wait_for(lock, Timer::microsecond_t(difftime));
                     if (state == std::cv_status::no_timeout) {
                         continue;
                     }
@@ -266,6 +265,6 @@ private:
     std::mutex m_taskMtx;
     std::condition_variable m_taskCV;
     std::thread m_thread;
-    std::atomic<bool> m_running{false};
-    std::atomic<size_t> m_nextTaskID{1};
+    std::atomic<bool> m_running { false };
+    std::atomic<size_t> m_nextTaskID { 1 };
 };

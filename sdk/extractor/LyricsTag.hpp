@@ -30,7 +30,7 @@ enum class Reason {
     Malformed, // 结构畸形（帧长不足 / 描述终止符缺失 / BOM 缺失 / 坏长度）
     // 归一化后仍含内部 NUL（非尾部 NUL）：典型是未转码的 UTF-16 / 二进制原始字节直存。
     Encoding,
-    Oversize,  // 三个上限任一被超过
+    Oversize, // 三个上限任一被超过
 };
 
 const char *reasonName(Reason reason);
@@ -51,9 +51,9 @@ struct Normalized {
 struct Candidate {
     Normalized normalized;
     // 该候选原始歌词字段字节数（USLT 为描述符之后的原始文本段字节数；日志 bytes= 口径）。
-    size_t rawBytes       = 0;
+    size_t rawBytes      = 0;
     // USLT 专用：内容描述为空（帧选择时优先）。非 USLT 候选不使用。
-    bool emptyDescriptor  = false;
+    bool emptyDescriptor = false;
 };
 
 // 原始 UTF-8 候选（未归一）→ 统一归一。raw 超 256 KiB 直接判 oversize。
@@ -92,7 +92,7 @@ private:
 class VorbisCommentView {
 public:
     virtual ~VorbisCommentView() { }
-    virtual uint64_t size() const = 0;
+    virtual uint64_t size() const                                = 0;
     virtual bool read(uint64_t rel, char *out, size_t len) const = 0;
 };
 

@@ -5,8 +5,8 @@
 #include "LogWrapper.h"
 #include <climits>
 #include <cstdio>
-#include <vector>
 #include <cstring>
+#include <vector>
 
 #define LOG_TAG "ASFExtractor"
 
@@ -116,16 +116,17 @@ ASFExtractor::ASFExtractor(DataSourceBase *source)
     : m_dataSource(source)
     , m_initCheck(NO_INIT)
     , m_validFormat(false)
-    , m_audioCodecID(AUDIO_CODEC_ID_NONE)
     , m_audioStreamNumber(0)
-    , m_bitRate(0)
-    , m_blockAlign(0)
-    , m_codecExtraData(nullptr)
-    , m_fileSize(0)
-    , m_audioPacketCount(0)
-    , m_reader()
-    , m_nextPacketIndex(0)
-    , m_sequenceOffset(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<ASFPacketReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效且探测到了文件大小。
+              if (m_dataSource == nullptr || m_initState.fileSize <= 0) {
+                  return std::unique_ptr<ASFPacketReader>();
+              }
+              return std::unique_ptr<ASFPacketReader>(
+                  new ASFPacketReader(m_dataSource, m_initState.fileSize));
+          },
+          [](ASFPacketReader *reader, int64_t offset) { return reader->seekTo(offset); })
 {
     m_initCheck = init();
 }
@@ -188,9 +189,9 @@ status_t ASFExtractor::init()
                 break;
             }
             m_validFormat = true;
-            m_audioCodecID
+            m_initState.codecId
                 = formatTag2AudioCodecID(m_headerObj.audioStreamObj.waveFormatEx.formatTag);
-            WAVEFormatEx2AudioSpec(m_headerObj.audioStreamObj.waveFormatEx, m_audioSpec);
+            WAVEFormatEx2AudioSpec(m_headerObj.audioStreamObj.waveFormatEx, m_initState.spec);
         } else if (obj.id == guidData) {
             m_dataObj.id   = obj.id;
             m_dataObj.size = obj.size;
@@ -227,77 +228,13 @@ status_t ASFExtractor::initWithFFmpegDemux()
     // 逐包 duration 累加优先，File Properties 的 playDuration / 容器 fmt->duration 只兜底。
     // 手写回退路径（init() 末尾的兜底解析）不经过探测，不调用 finishLyrics，getLyrics() 保持空串。
     AsfProbeHooks hooks;
-    AvformatInitResult result;
+    // 段起点 0；seekTo 的结果透传给调用方（失败即 false / packetAt(0) 返回 nullptr）。
     const status_t status
-        = avformat_init::probe<ASFPacketReader>(m_dataSource, &hooks, &lyricsCollector(), result);
-    if (status != OK) {
-        return status;
+        = initAvformatExtractor<ASFPacketReader>(m_dataSource, &hooks, m_initState);
+    if (status == OK) {
+        m_sequence.setSeek(0);
     }
-    m_fileSize         = result.fileSize;
-    m_audioCodecID     = result.codecId;
-    m_audioSpec        = result.spec;
-    m_bitRate          = result.bitRate;
-    m_blockAlign       = result.blockAlign;
-    m_codecExtraData   = result.codecExtraData;
-    m_audioPacketCount = result.packetCount;
-    finishLyrics(m_dataSource);
-    normalizeAudioSpec(m_audioSpec);
-    return OK;
-}
-
-ASFPacketReader *ASFExtractor::reader()
-{
-    // 解复用面在播放期（解码线程第一次拉包时）创建：init 期的 demux 在扫描结束后已经关掉了。
-    if (m_reader == nullptr && m_dataSource != nullptr && m_fileSize > 0) {
-        m_reader.reset(new ASFPacketReader(m_dataSource, m_fileSize));
-        m_nextPacketIndex = 0;
-        m_sequenceOffset  = 0;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr ASFExtractor::packetAt(size_t index)
-{
-    ASFPacketReader *packetReader = reader();
-    if (packetReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到本段起点重来
-    // （新任务从流头开始，顺序重放 seek 之后同样回到流头）。其余跳跃不接受。
-    if (index == 0) {
-        if (!packetReader->seekTo(m_sequenceOffset)) {
-            return nullptr;
-        }
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!packetReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-bool ASFExtractor::seekPacketByte(int64_t offset)
-{
-    ASFPacketReader *packetReader = reader();
-    if (packetReader == nullptr) {
-        return false;
-    }
-    if (!packetReader->seekTo(offset)) {
-        return false;
-    }
-    m_sequenceOffset  = offset;
-    m_nextPacketIndex = 0;
-    return true;
-}
-
-int64_t ASFExtractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
+    return status;
 }
 
 void ASFExtractor::getGuidObjByArray(const uint8_t *array, ASF::Object &obj)
@@ -383,8 +320,8 @@ status_t ASFExtractor::parseHeaderObject(off64_t startOffset, ASF::HeaderObject 
                 headerObj.audioStreamObj = spObj;
                 foundAudioStream         = true;
                 m_audioStreamNumber      = static_cast<uint8_t>(spObj.flags & 0x7F);
-                m_bitRate                = (int)spObj.waveFormatEx.avgBytesPerSec * 8;
-                m_blockAlign             = (int)spObj.waveFormatEx.blockAlign;
+                m_initState.bitRate      = (int)spObj.waveFormatEx.avgBytesPerSec * 8;
+                m_initState.blockAlign   = (int)spObj.waveFormatEx.blockAlign;
                 if (spObj.typeSpecificDataLength > 18 && spObj.waveFormatEx.cbSize > 0) {
                     size_t extraOffset = 54 + 18;
                     size_t maxExtra    = spObj.typeSpecificDataLength - 18;
@@ -393,8 +330,8 @@ status_t ASFExtractor::parseHeaderObject(off64_t startOffset, ASF::HeaderObject 
                         extraSize = maxExtra;
                     }
                     if (extraOffset + extraSize <= obj.size && extraSize > 0) {
-                        m_codecExtraData = std::make_shared<AudioBuffer>(extraSize);
-                        memcpy(m_codecExtraData->data(), &temp[extraOffset], extraSize);
+                        m_initState.codecExtraData = std::make_shared<AudioBuffer>(extraSize);
+                        memcpy(m_initState.codecExtraData->data(), &temp[extraOffset], extraSize);
                     }
                 }
             }
@@ -415,7 +352,7 @@ status_t ASFExtractor::parseHeaderObject(off64_t startOffset, ASF::HeaderObject 
 // stopLoop = true 表示流尾部读不到首字节，调用方按原语义退出扫描循环。
 status_t ASFExtractor::readDataPacketHeader(off64_t &offset, ASF::DataPacket &pkt, bool &stopLoop)
 {
-    uint8_t firstByte   = 0;
+    uint8_t firstByte = 0;
     if (m_dataSource->readAt(offset, &firstByte, 1) < 1) {
         stopLoop = true;
         return OK;
@@ -492,7 +429,7 @@ status_t ASFExtractor::readDataPacketHeader(off64_t &offset, ASF::DataPacket &pk
     int sequenceTypeByte      = pkt.info.getSequenceTypeByte();
     int paddingLengthTypeByte = pkt.info.getPaddingLengthTypeByte();
     int packetLengthTypeByte  = pkt.info.getPacketLengthTypeByte();
-    int infoSize = sequenceTypeByte + paddingLengthTypeByte + packetLengthTypeByte + 6;
+    int infoSize              = sequenceTypeByte + paddingLengthTypeByte + packetLengthTypeByte + 6;
     if (infoSize < 6) {
         return NO_INIT;
     }
@@ -616,20 +553,23 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
 
         uint32_t mediaObjectNumber = 0;
         int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
-        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber, mediaObjNumLenTypeByte)) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber,
+                                mediaObjNumLenTypeByte)) {
             return NO_INIT;
         }
 
         uint32_t offsetIntoMediaObject = 0;
         int offsetIntoMediaObjLenTypeByte
             = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
-        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject,
+                                offsetIntoMediaObjLenTypeByte)) {
             return NO_INIT;
         }
 
         uint32_t replicatedDataLength = 0;
         int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
-        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength, replicatedDataLenTypeByte)) {
+        if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength,
+                                replicatedDataLenTypeByte)) {
             return NO_INIT;
         }
         if (replicatedDataLength > 0) {
@@ -642,7 +582,8 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
 
         uint32_t payloadLen = 0;
         if (payloadLengthTypeByte > 0) {
-            if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, payloadLen, payloadLengthTypeByte)) {
+            if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, payloadLen,
+                                    payloadLengthTypeByte)) {
                 return NO_INIT;
             }
         } else {
@@ -652,9 +593,8 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
             }
             if (i != payloadCount - 1) {
                 int remainingPayloads = payloadCount - i;
-                payloadLen            = remainingPayloads > 0
-                               ? static_cast<uint32_t>(remain / remainingPayloads)
-                               : 0;
+                payloadLen
+                    = remainingPayloads > 0 ? static_cast<uint32_t>(remain / remainingPayloads) : 0;
             } else {
                 payloadLen = static_cast<uint32_t>(remain);
             }
@@ -684,8 +624,7 @@ status_t ASFExtractor::appendMultiplePayloads(off64_t &offset, off64_t packetEnd
 // 单负载分支（原 parsePayloadData 内联段，纯搬运）。
 status_t ASFExtractor::appendSinglePayload(off64_t &offset, off64_t packetEnd,
                                            ASF::DataPacket &dataPacket,
-                                           std::vector<uint8_t> &audioData,
-                                           bool &skipExitLog)
+                                           std::vector<uint8_t> &audioData, bool &skipExitLog)
 {
     skipExitLog = false;
     if (offset + 1 > packetEnd) {
@@ -700,20 +639,22 @@ status_t ASFExtractor::appendSinglePayload(off64_t &offset, off64_t packetEnd,
 
     uint32_t mediaObjectNumber = 0;
     int mediaObjNumLenTypeByte = dataPacket.info.getMediaObjectNumberLengthTypeByte();
-    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber, mediaObjNumLenTypeByte)) {
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, mediaObjectNumber,
+                            mediaObjNumLenTypeByte)) {
         return NO_INIT;
     }
 
-    uint32_t offsetIntoMediaObject = 0;
-    int offsetIntoMediaObjLenTypeByte
-        = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
-    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject, offsetIntoMediaObjLenTypeByte)) {
+    uint32_t offsetIntoMediaObject    = 0;
+    int offsetIntoMediaObjLenTypeByte = dataPacket.info.getOffsetIntoMediaObjectLengthTypeByte();
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, offsetIntoMediaObject,
+                            offsetIntoMediaObjLenTypeByte)) {
         return NO_INIT;
     }
 
     uint32_t replicatedDataLength = 0;
     int replicatedDataLenTypeByte = dataPacket.info.getReplicatedDataLengthTypeByte();
-    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength, replicatedDataLenTypeByte)) {
+    if (!readPayloadVarUInt(m_dataSource, offset, packetEnd, replicatedDataLength,
+                            replicatedDataLenTypeByte)) {
         return NO_INIT;
     }
     if (replicatedDataLength > 0) {
@@ -776,7 +717,7 @@ status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dat
     while (offset + 1 <= dataEnd) {
         off64_t packetStart = offset;
         DataPacket pkt;
-        bool stopLoop = false;
+        bool stopLoop               = false;
         const status_t headerStatus = readDataPacketHeader(offset, pkt, stopLoop);
         if (headerStatus != OK) {
             return headerStatus;
@@ -823,16 +764,13 @@ status_t ASFExtractor::parseDataObject(off64_t startOffset, ASF::DataObject &dat
 
         // parsePayloadData 按「一个 ASF 数据包」为单位追加 payload，所以这里按增量切片，
         // 得到的就是解复用边界——wmav2 在 ffmpeg 里没有 parser，整块送解码只能解出开头（#17）。
-        const size_t before = audioData.size();
         status_t ret = parsePayloadData(offset, pkt, packetStart, pkt.info.packetLength, audioData);
         if (ret != OK) {
             return NO_INIT;
         }
-        if (audioData.size() > before) {
-            // 手写回退路径只数音频包，不再常驻逐包 payload：播放期的包边界统一由
-            // ASFPacketReader 现场重算（ADR 0003「包为唯一层间单元 / 读过 ≠ 常驻」）。
-            ++m_audioPacketCount;
-        }
+        // 手写回退路径不常驻逐包 payload：播放期的包边界统一由 ASFPacketReader 现场重算
+        // （ADR 0003「包为唯一层间单元 / 读过 ≠ 常驻」）。原先按 audioData 增量累加的
+        // m_audioPacketCount 只写不读，已随本轮删除。
 
         packetEnd = packetStart + pkt.info.packetLength;
         if (packetEnd <= offset) {
@@ -875,8 +813,7 @@ sdk_utils::status_t ASFExtractor::parsePayloadData(off64_t stOffset, ASF::DataPa
     } else {
         LOGD("Single Payload Present");
         bool skipExitLog = false;
-        status_t ret
-            = appendSinglePayload(offset, packetEnd, dataPacket, audioData, skipExitLog);
+        status_t ret = appendSinglePayload(offset, packetEnd, dataPacket, audioData, skipExitLog);
         if (ret != OK) {
             return NO_INIT;
         }

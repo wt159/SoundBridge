@@ -444,9 +444,10 @@ bool AudioDecode::Impl::skipFailedPacket(int err)
     ++m_skippedPackets;
     ++m_consecutiveFailures;
     if (m_consecutiveFailures >= kMaxConsecutiveFailedPackets) {
-        LOG_ERROR(LOG_TAG,
-                  "giving up after %d consecutive undecodable packets (skipped %d in total, last: %s)",
-                  m_consecutiveFailures, m_skippedPackets, getAVErrorString(err));
+        LOG_ERROR(
+            LOG_TAG,
+            "giving up after %d consecutive undecodable packets (skipped %d in total, last: %s)",
+            m_consecutiveFailures, m_skippedPackets, getAVErrorString(err));
         return false;
     }
     LOG_WARNING(LOG_TAG, "skipping undecodable packet #%d in a row: %s", m_consecutiveFailures,

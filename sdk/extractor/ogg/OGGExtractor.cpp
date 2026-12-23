@@ -1,8 +1,8 @@
 #include "OGGExtractor.h"
 #include "ByteUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include "type_name.hpp"
 #include <algorithm>
 #include <cstring>
@@ -20,13 +20,13 @@ constexpr uint16_t kMaxCodecParameterNum = 15;
 // 一页的 O(1) 视图：头 + 段表 + 负载位置。init 只读扫描不留页表，
 // 所以这里按 offset 逐页读，读完就丢（ADR 0003「读过 ≠ 常驻」）。
 struct PageView {
-    uint8_t headerType      = 0;
-    uint64_t granule        = 0;
-    uint32_t serial         = 0;
-    uint8_t numSegments     = 0;
+    uint8_t headerType                         = 0;
+    uint64_t granule                           = 0;
+    uint32_t serial                            = 0;
+    uint8_t numSegments                        = 0;
     uint8_t segmentTable[PAGE_SEGMENT_NUM_MAX] = { 0 };
-    off64_t payloadOffset   = 0;
-    off64_t nextOffset      = 0;
+    off64_t payloadOffset                      = 0;
+    off64_t nextOffset                         = 0;
 };
 
 // 读一页的头与段表，并算出负载范围。返回 false 表示：读不到完整页（截断 / 链断）。
@@ -38,8 +38,7 @@ bool readPage(DataSourceBase *source, off64_t fileSize, off64_t offset, PageView
         return false;
     }
     uint8_t header[kHeaderBytes];
-    if (source->readAt(offset, header, sizeof(header))
-        != static_cast<ssize_t>(sizeof(header))) {
+    if (source->readAt(offset, header, sizeof(header)) != static_cast<ssize_t>(sizeof(header))) {
         return false;
     }
     if (memcmp(header, PAGE_IDENTIFICATION, 4) != 0) {
@@ -136,8 +135,8 @@ public:
         }
         uint64_t pos       = rel + m_prefix;
         uint64_t remaining = len;
-        size_t index       = static_cast<size_t>(
-            std::upper_bound(m_ends.begin(), m_ends.end(), pos) - m_ends.begin());
+        size_t index       = static_cast<size_t>(std::upper_bound(m_ends.begin(), m_ends.end(), pos)
+                                                 - m_ends.begin());
         while (remaining > 0) {
             if (index >= m_spans.size()) {
                 return false;
@@ -180,18 +179,17 @@ enum class PacketScanResult {
 //  - 段表按 255 字节续接判定包边界；跨页由 headerType & 0x01（continued）接续；
 //  - 只收集该 packet 的字节区间（每页至多一段），区间数上限 16K ⇒ 有界内存；
 //  - 页面从文件头按偏移链读（readPage 只看 27B 头 + 段表，读完就丢）。
-PacketScanResult collectSecondPacket(DataSourceBase *source, off64_t fileSize,
-                                     uint32_t audioSerial, std::vector<PacketSpan> &spans,
-                                     uint64_t &packetBytes)
+PacketScanResult collectSecondPacket(DataSourceBase *source, off64_t fileSize, uint32_t audioSerial,
+                                     std::vector<PacketSpan> &spans, uint64_t &packetBytes)
 {
     spans.clear();
-    packetBytes = 0;
+    packetBytes            = 0;
     const size_t kMaxSpans = 16384;
 
-    off64_t offset    = 0;
-    bool inPacket     = false;
-    int currentIndex  = -1;
-    int nextIndex     = 0;
+    off64_t offset   = 0;
+    bool inPacket    = false;
+    int currentIndex = -1;
+    int nextIndex    = 0;
     while (offset < fileSize) {
         PageView page;
         if (!readPage(source, fileSize, offset, page)) {
@@ -211,8 +209,8 @@ PacketScanResult collectSecondPacket(DataSourceBase *source, off64_t fileSize,
             // 本页首段是某个未在追踪的包的续段：整段跳过到它的终止段（< 255）。
             bool ended = false;
             for (uint8_t i = 0; i < page.numSegments; ++i) {
-                const uint8_t len = page.segmentTable[i];
-                payloadPos += len;
+                const uint8_t len  = page.segmentTable[i];
+                payloadPos        += len;
                 if (len < 255) {
                     start = static_cast<int>(i) + 1;
                     ended = true;
@@ -264,8 +262,7 @@ PacketScanResult collectSecondPacket(DataSourceBase *source, off64_t fileSize,
             }
         }
     }
-    return (inPacket && currentIndex == 1) ? PacketScanResult::Malformed
-                                           : PacketScanResult::Absent;
+    return (inPacket && currentIndex == 1) ? PacketScanResult::Malformed : PacketScanResult::Absent;
 }
 
 } // namespace
@@ -363,7 +360,7 @@ status_t OGGExtractor::init()
     }
 
     // 时长归属（#15）：末页 granulePosition 是音频流累计的 PCM 采样数
-    //（Vorbis / FLAC / Speex 语义一致）。不取的话 durationMs 恒为 0。
+    // （Vorbis / FLAC / Speex 语义一致）。不取的话 durationMs 恒为 0。
     if (lastGranule > 0 && m_spec.sampleRate > 0) {
         m_spec.durationMs = lastGranule * 1000ULL / static_cast<uint64_t>(m_spec.sampleRate);
         LOGD("durationMs from last granule: %llu samples -> %llu ms",

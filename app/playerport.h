@@ -114,7 +114,7 @@ struct AppUiPorts {
     /* 命令口替身；nullptr ⇒ 自建 PlayerController（生产路径）。 */
     PlayerCommandPort *player = nullptr;
     /* 同一对象的 QObject 面（信号源），供 `SLOT()` 字符串连接复用；生产自填。 */
-    QObject *playerSignals = nullptr;
+    QObject *playerSignals    = nullptr;
     /* 曲库根；空 ⇒ 规格 §8.10 三级解析（`library/music_root` > 默认探测）。 */
     QString musicDirectory;
     /* 选择器注入；两个成员皆为空函数 ⇒ 生产路径弹 QFileDialog。 */

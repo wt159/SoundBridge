@@ -6,6 +6,7 @@
 #include "DataSource.hpp"
 #include "ExtractorHelper.hpp"
 #include "NonCopyable.hpp"
+#include "SequentialPacketSource.hpp"
 #include <memory>
 #include <vector>
 
@@ -61,21 +62,23 @@ public:
     // —— 包工厂的单包面（#62 / ADR 0003）——
     // 每个 ADTS 帧是一包，总数事先未知（kUnknownPacketCount = 读到为止）。
     virtual size_t packetCount() { return ExtractorHelper::kUnknownPacketCount; }
-    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index);
-    virtual bool seekPacketByte(int64_t offset);
-    virtual int64_t packetBytePosition() const;
+    virtual AudioBuffer::AudioBufferPtr packetAt(size_t index)
+    {
+        return m_sequence.packetAt(index);
+    }
+    virtual bool seekPacketByte(int64_t offset) { return m_sequence.seekPacketByte(offset); }
+    virtual int64_t packetBytePosition() const { return m_sequence.packetBytePosition(); }
 
     // 分配记账：扫描缓冲是 O(1)。旧整块视图被仪器请求过时才多一份。
     virtual size_t heldPayloadBytes() const
     {
-        return bufferBytes(m_metaBuf)
-            + (m_reader != nullptr ? m_reader->heldBytes() : 0);
+        const AACFrameReader *reader = m_sequence.reader();
+        return bufferBytes(m_metaBuf) + (reader != nullptr ? reader->heldBytes() : 0);
     }
     virtual ~AACExtractor();
 
 private:
     sdk_utils::status_t init();
-    AACFrameReader *reader();
 
 private:
     DataSourceBase *m_dataSource;
@@ -88,7 +91,6 @@ private:
     // ADTS 帧区间：ID3v2 前缀之后到文件尾。音频负载不含标签（规格 7.3 M6）。
     int64_t m_dataSize;
     int64_t m_audioStart;
-    std::unique_ptr<AACFrameReader> m_reader;
-    size_t m_nextPacketIndex;
-    int64_t m_sequenceOffset;
+    // 顺序包序列外壳：Reader 懒建、游标守卫、段起点（音频首帧）与 seek 下限都在这里。
+    SequentialPacketSource<AACFrameReader> m_sequence;
 };

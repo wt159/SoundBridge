@@ -23,8 +23,7 @@ const ErrorInfo &GetErrorInfo(ErrorCode code)
                   "ErrorInfo recoverable size mismatch");
 
     // #556：两份 ErrorCode 的手抄数值必须逐值相等（只钉 size 与首值挡不住中间漂移）。
-    static_assert(static_cast<int32_t>(ErrorCode::Ok)
-                      == static_cast<int32_t>(sdk::ErrorCode::Ok),
+    static_assert(static_cast<int32_t>(ErrorCode::Ok) == static_cast<int32_t>(sdk::ErrorCode::Ok),
                   "ErrorCode::Ok mismatch");
     static_assert(static_cast<int32_t>(ErrorCode::FileOpenFailed)
                       == static_cast<int32_t>(sdk::ErrorCode::FileOpenFailed),

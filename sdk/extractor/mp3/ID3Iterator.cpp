@@ -1,13 +1,12 @@
 #define LOG_TAG "ID3"
-#include "ID3.h"
 #include "ByteUtils.h"
+#include "ID3.h"
 #include "LogWrapper.h"
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
 
 using namespace sdk_utils;
-
 
 ID3::Iterator::Iterator(const ID3 &parent, const char *id)
     : mParent(parent)
@@ -102,8 +101,7 @@ void ID3::Iterator::getString(std::string *id, std::string *comment) const
 
 // 按 ID3 文本编码把 payload 追加进 id（原 getstring 内联段，纯搬运；
 // 含 0x02/0x01 未支持编码的历史注释块）。
-static void appendID3String(std::string *id, const uint8_t *frameData, size_t n,
-                            uint8_t encoding)
+static void appendID3String(std::string *id, const uint8_t *frameData, size_t n, uint8_t encoding)
 {
     if (encoding == 0x00) {
         // supposedly ISO 8859-1
@@ -256,7 +254,6 @@ void ID3::Iterator::getstring(std::string *id, bool otherdata) const
     }
 
     appendID3String(id, frameData, n, encoding);
-
 }
 
 const uint8_t *ID3::Iterator::getData(size_t *length) const
@@ -314,8 +311,7 @@ int ID3::Iterator::findV22Frame()
     }
 
     if (mOffset + mFrameSize > mParent.mSize) {
-        LOG_DEBUG(LOG_TAG,
-                  "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
+        LOG_DEBUG(LOG_TAG, "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
                   mOffset, mFrameSize, mParent.mSize - mOffset - (size_t)6);
         return 0;
     }
@@ -373,8 +369,7 @@ int ID3::Iterator::findV23Frame()
     }
 
     if (mOffset + mFrameSize > mParent.mSize) {
-        LOG_DEBUG(LOG_TAG,
-                  "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
+        LOG_DEBUG(LOG_TAG, "partial frame at offset %zu (size = %zu, bytes-remaining = %zu)",
                   mOffset, mFrameSize, mParent.mSize - mOffset - (size_t)10);
         return 0;
     }

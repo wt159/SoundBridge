@@ -2,8 +2,8 @@
 #include "ByteUtils.h"
 #include "FormatMagic.h"
 #include "ID3.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include <cstring>
 
 #define LOG_TAG  "MP3Extractor"
@@ -19,8 +19,8 @@ bool MP3Extractor::sniff(DataSourceBase *source)
 // 帧头码表搬到 MP3FrameReader.cpp：init 期的 Resync 与播放期的包工厂共用
 // 同一份解析（mp3::parseFrameHeader），「什么算合法帧头」不会出现第二套解释。
 // 同一码流里 version / layer / sampleRate 必须一致，比对掩码仍是 mp3::kFrameHeaderMask。
-using mp3::kFrameHeaderMask;
 using mp3::FrameInfo;
+using mp3::kFrameHeaderMask;
 
 static bool GetMPEGAudioFrameSize(uint32_t header, size_t *frame_size,
                                   int *out_sampling_rate = NULL, int *out_channels = NULL,
@@ -48,8 +48,7 @@ static bool skipLeadingId3Tags(DataSourceBase *source, off64_t *inout_pos)
 {
     for (;;) {
         uint8_t id3header[10];
-        if (source->readAt(*inout_pos, id3header, sizeof(id3header))
-            < (ssize_t)sizeof(id3header)) {
+        if (source->readAt(*inout_pos, id3header, sizeof(id3header)) < (ssize_t)sizeof(id3header)) {
             // If we can't even read these 10 bytes, we might as well bail
             // out, even if there _were_ 10 bytes of valid mp3 audio data...
             return false;
@@ -183,8 +182,7 @@ static bool Resync(DataSourceBase *source, uint32_t match_header, off64_t *inout
 
         uint32_t header = U32_AT(tmp);
 
-        if (match_header != 0
-            && (header & kFrameHeaderMask) != (match_header & kFrameHeaderMask)) {
+        if (match_header != 0 && (header & kFrameHeaderMask) != (match_header & kFrameHeaderMask)) {
             ++pos;
             ++tmp;
             --remainingBytes;
@@ -282,16 +280,14 @@ static void parseEmbeddedLyrics(DataSourceBase *source, lyrics_tag::Collector &c
 
 // 尾部 128 字节 ID3v1 尾标裁剪（原构造函数内联段，纯搬运）：
 // 包序列不把尾标当坏数据交给解码器。
-static int64_t computeMp3AudioEnd(DataSourceBase *source, int64_t dataSize,
-                                  off64_t firstFramePos)
+static int64_t computeMp3AudioEnd(DataSourceBase *source, int64_t dataSize, off64_t firstFramePos)
 {
     int64_t audioEnd = dataSize;
     // 尾部 128 字节 ID3v1 尾标不是音频：包序列不把它当坏数据交给解码器，
     // 否则「切在 ID3v1 里」会被误报成坏帧（规格 3.2 P0 要求完全静默）。
     if (dataSize >= 128) {
         uint8_t tail[3] = { 0 };
-        if (source->readAt(dataSize - 128, tail, sizeof(tail))
-                == static_cast<ssize_t>(sizeof(tail))
+        if (source->readAt(dataSize - 128, tail, sizeof(tail)) == static_cast<ssize_t>(sizeof(tail))
             && memcmp(tail, "TAG", 3) == 0) {
             audioEnd = dataSize - 128;
         }
@@ -313,9 +309,20 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     , m_fixedHeader(0)
     , m_dataSize(0)
     , m_audioEnd(0)
-    , m_reader()
-    , m_nextPacketIndex(0)
-    , m_sequenceOffset(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<MP3FrameReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效即可（不看长度）。
+              if (m_dataSource == nullptr) {
+                  return std::unique_ptr<MP3FrameReader>();
+              }
+              return std::unique_ptr<MP3FrameReader>(
+                  new MP3FrameReader(m_dataSource, m_firstFramePos, m_audioEnd));
+          },
+          [](MP3FrameReader *reader, int64_t offset) {
+              // 帧读取器的 seekTo 不报失败：范围由它内部 clamp，读到末尾由 nextPacket 返回 false。
+              reader->seekTo(offset);
+              return true;
+          })
 {
     off64_t pos = 0;
     off64_t post_id3_pos;
@@ -401,63 +408,12 @@ MP3Extractor::MP3Extractor(DataSourceBase *source)
     }
     m_audioEnd = m_dataSize;
     m_audioEnd = computeMp3AudioEnd(m_dataSource, m_dataSize, m_firstFramePos);
-    m_sequenceOffset = m_firstFramePos;
+    // 段起点是音频首帧（ID3v2 之后）：新任务与顺序重放都从这里开始；
+    // seek 偏移小于首帧时 clamp 到这里（0 在调用方语境里是「流头」）。
+    m_sequence.setStart(m_firstFramePos);
+    m_sequence.setSeek(m_firstFramePos);
     LOGI("dataSize: %lld, firstFramePos: %lld, audioEnd: %lld", (long long)m_dataSize,
          (long long)m_firstFramePos, (long long)m_audioEnd);
-}
-
-MP3FrameReader *MP3Extractor::reader()
-{
-    if (m_reader == nullptr && m_dataSource != nullptr) {
-        m_reader.reset(new MP3FrameReader(m_dataSource, m_firstFramePos, m_audioEnd));
-        m_nextPacketIndex = 0;
-        m_sequenceOffset  = m_firstFramePos;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr MP3Extractor::packetAt(size_t index)
-{
-    // 解复用面在播放期（解码线程第一次拉包时）创建，init 期只有 O(1) 摘要。
-    MP3FrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到本段起点重来。
-    if (index == 0) {
-        frameReader->seekTo(m_sequenceOffset);
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!frameReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-bool MP3Extractor::seekPacketByte(int64_t offset)
-{
-    MP3FrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return false;
-    }
-    // 0 在调用方语境里是「流头」；mp3 的流头是 ID3v2 之后的第一个音频帧。
-    if (offset < m_firstFramePos) {
-        offset = m_firstFramePos;
-    }
-    frameReader->seekTo(offset);
-    m_sequenceOffset  = offset;
-    m_nextPacketIndex = 0;
-    return true;
-}
-
-int64_t MP3Extractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
 }
 
 AudioBuffer::AudioBufferPtr MP3Extractor::getMetaData()
@@ -469,8 +425,7 @@ AudioBuffer::AudioBufferPtr MP3Extractor::getMetaData()
         const off64_t length = m_dataSize - m_firstFramePos;
         AudioBuffer::AudioBufferPtr buffer
             = std::make_shared<AudioBuffer>(static_cast<size_t>(length));
-        if (m_dataSource->readAt(m_firstFramePos, buffer->data(),
-                                 static_cast<size_t>(length))
+        if (m_dataSource->readAt(m_firstFramePos, buffer->data(), static_cast<size_t>(length))
             == static_cast<ssize_t>(length)) {
             m_metaBuf = buffer;
         } else {

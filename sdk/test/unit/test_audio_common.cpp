@@ -79,8 +79,8 @@ TEST_SUITE("Resample")
         std::vector<char> pcm(1024u * 2u * 2u); // 1024 帧 / 双声道 / S16
         for (size_t i = 0; i + 1 < pcm.size(); i += 2) {
             const int16_t sample = static_cast<int16_t>(((i / 2 / 32) % 2 == 0) ? 8000 : -8000);
-            pcm[i]              = static_cast<char>(sample & 0xFF);
-            pcm[i + 1]          = static_cast<char>((sample >> 8) & 0xFF);
+            pcm[i]               = static_cast<char>(sample & 0xFF);
+            pcm[i + 1]           = static_cast<char>((sample >> 8) & 0xFF);
         }
         const std::string path = temp.write("1-44100_s16le_2.pcm", pcm);
         REQUIRE(!path.empty());
@@ -184,9 +184,9 @@ TEST_SUITE("PcmGain")
     // 软件增益（ADR 0013）的纯函数部分：不需要声卡，也不碰线程。
     TEST_CASE("S16 half gain halves every sample")
     {
-        int16_t samples[4] = {1000, -1000, 32767, -32768};
-        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples), AudioFormatS16,
-                              0.5f, 0.5f));
+        int16_t samples[4] = { 1000, -1000, 32767, -32768 };
+        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples),
+                                   AudioFormatS16, 0.5f, 0.5f));
         CHECK(samples[0] == 500);
         CHECK(samples[1] == -500);
         CHECK(samples[2] == 16384);
@@ -199,8 +199,8 @@ TEST_SUITE("PcmGain")
         for (int16_t &sample : samples) {
             sample = 12345;
         }
-        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples), AudioFormatS16,
-                              0.0f, 0.0f));
+        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples),
+                                   AudioFormatS16, 0.0f, 0.0f));
         for (const int16_t sample : samples) {
             CHECK(sample == 0);
         }
@@ -208,16 +208,16 @@ TEST_SUITE("PcmGain")
 
     TEST_CASE("unsigned 8-bit scales around its midpoint")
     {
-        uint8_t samples[3] = {128, 255, 0};
-        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples), AudioFormatU8,
-                              1.0f, 1.0f));
+        uint8_t samples[3] = { 128, 255, 0 };
+        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples),
+                                   AudioFormatU8, 1.0f, 1.0f));
         CHECK(samples[0] == 128);
         CHECK(samples[1] == 255);
         CHECK(samples[2] == 0);
 
         // 零增益必须落到零点 128，而不是 0——否则静音会带一个直流偏置。
-        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples), AudioFormatU8,
-                              0.0f, 0.0f));
+        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples),
+                                   AudioFormatU8, 0.0f, 0.0f));
         for (const uint8_t sample : samples) {
             CHECK(sample == 128);
         }
@@ -227,20 +227,20 @@ TEST_SUITE("PcmGain")
     {
         // 支持的格式不止 S16（ADR 0013 的格式分派表）：S32 / FLT32 必须各按自身位宽缩放，
         // 被误当成 S16 解释的后果是样本数算成两倍、字节读串。
-        int32_t wide[2] = {1000000, -1000000};
+        int32_t wide[2] = { 1000000, -1000000 };
         REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(wide), sizeof(wide), AudioFormatS32,
                                    0.5f, 0.5f));
         CHECK(wide[0] == 500000);
         CHECK(wide[1] == -500000);
 
-        float floats[2] = {0.8f, -0.8f};
+        float floats[2] = { 0.8f, -0.8f };
         REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(floats), sizeof(floats),
                                    AudioFormatFLT32, 0.5f, 0.5f));
         CHECK(floats[0] == doctest::Approx(0.4f));
         CHECK(floats[1] == doctest::Approx(-0.4f));
 
         // 浮点按 [-1, 1] 钳制：0.9 × 2.0 不许溢出到 >1。
-        float loud[1] = {0.9f};
+        float loud[1] = { 0.9f };
         REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(loud), sizeof(loud), AudioFormatFLT32,
                                    2.0f, 2.0f));
         CHECK(loud[0] == doctest::Approx(1.0f));
@@ -248,9 +248,9 @@ TEST_SUITE("PcmGain")
 
     TEST_CASE("ramp moves monotonically to the target gain")
     {
-        int16_t samples[5] = {1000, 1000, 1000, 1000, 1000};
-        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples), AudioFormatS16,
-                              1.0f, 0.0f));
+        int16_t samples[5] = { 1000, 1000, 1000, 1000, 1000 };
+        REQUIRE(sdk::applyGainRamp(reinterpret_cast<char *>(samples), sizeof(samples),
+                                   AudioFormatS16, 1.0f, 0.0f));
         CHECK(samples[0] == 1000);
         CHECK(samples[4] == 0);
         CHECK(samples[0] > samples[2]);
@@ -259,7 +259,7 @@ TEST_SUITE("PcmGain")
 
     TEST_CASE("unsupported format is left untouched")
     {
-        char bytes[6] = {1, 2, 3, 4, 5, 6};
+        char bytes[6] = { 1, 2, 3, 4, 5, 6 };
         CHECK_FALSE(sdk::applyGainRamp(bytes, sizeof(bytes), AudioFormatS24, 0.0f, 0.0f));
         for (int i = 0; i < 6; ++i) {
             CHECK(bytes[i] == static_cast<char>(i + 1));

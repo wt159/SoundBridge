@@ -141,8 +141,7 @@ TEST_SUITE("randomShuffleBag")
 
         std::set<int> visited;
         for (int step = 1; step <= 9; ++step) {
-            REQUIRE_MESSAGE(playlist->advanceToNextTrack(),
-                            "第 " << step << " 次段末前进被拒绝");
+            REQUIRE_MESSAGE(playlist->advanceToNextTrack(), "第 " << step << " 次段末前进被拒绝");
             visited.insert(callback.lastCurrentIndex);
         }
         std::set<int> expected;
@@ -194,7 +193,7 @@ TEST_SUITE("randomShuffleBag")
 
         const std::vector<uint64_t> uids = uidsFor(*playlist, { 0, 1, 2, 3, 4 });
 
-        std::vector<std::vector<uint64_t> > captures;
+        std::vector<std::vector<uint64_t>> captures;
         ScopedShuffle shuffle(*playlist, [&captures](std::vector<uint64_t> &bag) {
             captures.push_back(bag); // 恒等：收到的向量就是建袋序
         });
@@ -206,8 +205,8 @@ TEST_SUITE("randomShuffleBag")
         REQUIRE_MESSAGE(captures.size() == 1, "建袋应恰好调用一次洗牌注入器");
         const std::vector<uint64_t> built = { uids[0], uids[1], uids[2], uids[3] };
         CHECK_MESSAGE(captures.back() == built,
-                      "建袋序 " << describeUids(captures.back()) << "，期望 "
-                                << describeUids(built) << "（全集减当前 index 4）");
+                      "建袋序 " << describeUids(captures.back()) << "，期望 " << describeUids(built)
+                                << "（全集减当前 index 4）");
         CHECK_MESSAGE(callback.lastCurrentIndex == 0,
                       "首次前进落点 " << callback.lastCurrentIndex << "，期望 0（袋首）");
         const std::vector<uint64_t> remaining = { uids[1], uids[2], uids[3] };
@@ -246,9 +245,8 @@ TEST_SUITE("randomShuffleBag")
         CHECK(playlist->removeTrackSync(2) == PlaylistEditOutcome::RemovedOther);
         const std::vector<uint64_t> expected = { uids[3], uids[4] };
         CHECK_MESSAGE(playlist->randomBagForTest() == expected,
-                      "删除后剩余袋 " << describeUids(playlist->randomBagForTest())
-                                      << "，期望 " << describeUids(expected)
-                                      << "（保序、游标不前移）");
+                      "删除后剩余袋 " << describeUids(playlist->randomBagForTest()) << "，期望 "
+                                      << describeUids(expected) << "（保序、游标不前移）");
         CHECK_MESSAGE(callback.lastCurrentIndex == 1,
                       "删除非当前条目后当前仍是 index 1，实际 " << callback.lastCurrentIndex);
     }
@@ -266,8 +264,7 @@ TEST_SUITE("randomShuffleBag")
         REQUIRE(playlist->getMusicCount() == 2);
 
         playlist->setPlaybackMode(MusicPlaybackMode::Random);
-        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false,
-                      "进入 Random 本身不得建袋");
+        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false, "进入 Random 本身不得建袋");
 
         CHECK(playlist->nextSync());
         CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false, "nextSync 不得建袋");
@@ -276,8 +273,7 @@ TEST_SUITE("randomShuffleBag")
         CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false, "previousSync 不得建袋");
 
         CHECK(playlist->setCurrentIndexSync(0));
-        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false,
-                      "setCurrentIndexSync 不得建袋");
+        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false, "setCurrentIndexSync 不得建袋");
     }
 
     // J5b：切出 Random 即丢弃（决策 5），切回视为新一轮——仍为「未建」。
@@ -297,8 +293,7 @@ TEST_SUITE("randomShuffleBag")
         CHECK_MESSAGE(playlist->randomBagBuiltForTest() == true, "段末前进后袋应已建");
 
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
-        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false,
-                      "切出 Random 后观测面应回到未建");
+        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false, "切出 Random 后观测面应回到未建");
         playlist->setPlaybackMode(MusicPlaybackMode::Random);
         CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false,
                       "切回 Random 视为新一轮，仍应是未建");
@@ -316,10 +311,9 @@ TEST_SUITE("randomShuffleBag")
             = makePlayListWithTracks(callback, std::vector<std::string>(5, path));
         REQUIRE(playlist->getMusicCount() == 5);
 
-        std::vector<std::vector<uint64_t> > captures;
-        ScopedShuffle shuffle(*playlist, [&captures](std::vector<uint64_t> &bag) {
-            captures.push_back(bag);
-        });
+        std::vector<std::vector<uint64_t>> captures;
+        ScopedShuffle shuffle(*playlist,
+                              [&captures](std::vector<uint64_t> &bag) { captures.push_back(bag); });
 
         REQUIRE(playlist->setCurrentIndexSync(0));
         playlist->setPlaybackMode(MusicPlaybackMode::Random);
@@ -333,8 +327,8 @@ TEST_SUITE("randomShuffleBag")
 
         const std::vector<uint64_t> expectedInRound = uidsFor(*playlist, { 2, 3, 4 });
         CHECK_MESSAGE(playlist->randomBagForTest() == expectedInRound,
-                      "新增后当前袋 " << describeUids(playlist->randomBagForTest())
-                                      << "，期望 " << describeUids(expectedInRound));
+                      "新增后当前袋 " << describeUids(playlist->randomBagForTest()) << "，期望 "
+                                      << describeUids(expectedInRound));
         CHECK_MESSAGE(containsUid(playlist->randomBagForTest(), newUid) == false,
                       "本轮新增的 uid 不得立即入袋");
 
@@ -387,8 +381,8 @@ TEST_SUITE("randomShuffleBag")
                       "补位落点 index=" << callback.lastCurrentIndex << "，期望 2（原第 4 条）");
         const std::vector<uint64_t> afterReplacement = { uids[4] };
         CHECK_MESSAGE(playlist->randomBagForTest() == afterReplacement,
-                      "补位后剩余袋 " << describeUids(playlist->randomBagForTest())
-                                      << "，期望 " << describeUids(afterReplacement));
+                      "补位后剩余袋 " << describeUids(playlist->randomBagForTest()) << "，期望 "
+                                      << describeUids(afterReplacement));
     }
 
     // J8：自动跳过在 Random 下取袋首，不是顺序环（决策 11 / D4）。
@@ -469,7 +463,7 @@ TEST_SUITE("randomShuffleBag")
     // J10：建袋一次、撞空重洗、切出再切回重建（决策 1/4/5）。setPlaybackMode 不动袋
     // （#331 的硬约束：API 线程零分配、零洗牌），但模式代次让切出即失效——即使中间没有
     // 任何袋操作 / 观测，切回后也不会复活旧袋。这里仍断言观测面回到未建，锁住可判定形态
-    //（同 J5b）。
+    // （同 J5b）。
     TEST_CASE("bag builds once, reshuffles on empty, rebuilds after re-entry")
     {
         TempMediaDir temp("randombag");
@@ -500,8 +494,7 @@ TEST_SUITE("randomShuffleBag")
 
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
         // 模式代次让切出即失效；这里仍断言观测面回到未建。
-        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false,
-                      "切出 Random 后观测面应回到未建");
+        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == false, "切出 Random 后观测面应回到未建");
         playlist->setPlaybackMode(MusicPlaybackMode::Random);
 
         REQUIRE(playlist->advanceToNextTrack());

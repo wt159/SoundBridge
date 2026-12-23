@@ -21,8 +21,10 @@ const int kIoBufferSize = 64 * 1024;
 // 饱和加法：SEEK_CUR / SEEK_END 的 int64_t 偏移累加不得有符号溢出（UB）。
 int64_t saturatingAdd(int64_t a, int64_t b)
 {
-    if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
-    if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+    if (b > 0 && a > INT64_MAX - b)
+        return INT64_MAX;
+    if (b < 0 && a < INT64_MIN - b)
+        return INT64_MIN;
     return a + b;
 }
 } // namespace
@@ -136,9 +138,9 @@ bool AvformatPacketReader::open()
         return false;
     }
 
-    m_avio = avio_alloc_context(ioBuffer, kIoBufferSize, 0, &m_ioData,
-                                &AvformatPacketReader::avioRead, nullptr,
-                                &AvformatPacketReader::avioSeek);
+    m_avio
+        = avio_alloc_context(ioBuffer, kIoBufferSize, 0, &m_ioData, &AvformatPacketReader::avioRead,
+                             nullptr, &AvformatPacketReader::avioSeek);
     if (!m_avio) {
         av_free(ioBuffer);
         LOGE("avio_alloc_context failed");
@@ -208,17 +210,18 @@ void AvformatPacketReader::close()
 
 bool AvformatPacketReader::streamInfo(AvformatStreamInfo &info) const
 {
-    if (m_fmt == nullptr || m_audioIndex < 0 || m_audioIndex >= static_cast<int>(m_fmt->nb_streams)) {
+    if (m_fmt == nullptr || m_audioIndex < 0
+        || m_audioIndex >= static_cast<int>(m_fmt->nb_streams)) {
         return false;
     }
     AVStream *audioStream = m_fmt->streams[m_audioIndex];
     if (audioStream == nullptr || audioStream->codecpar == nullptr) {
         return false;
     }
-    AVCodecParameters *par = audioStream->codecpar;
-    info.codecId           = static_cast<int>(par->codec_id);
-    info.sampleRate        = par->sample_rate;
-    info.channels          = par->channels;
+    AVCodecParameters *par  = audioStream->codecpar;
+    info.codecId            = static_cast<int>(par->codec_id);
+    info.sampleRate         = par->sample_rate;
+    info.channels           = par->channels;
     info.bitsPerCodedSample = par->bits_per_coded_sample;
     info.bitsPerRawSample   = par->bits_per_raw_sample;
     info.bitRate            = static_cast<int>(par->bit_rate);
@@ -249,7 +252,7 @@ bool AvformatPacketReader::nextPacket(AudioBuffer::AudioBufferPtr &packet)
     // 现场重算的 CPU 成本只记独立指标（规格第 5 节）：量的是 demux 把帧 / 块头
     // 解析成边界的那一段，不含下面的负载拷贝（拷贝由解码侧的 alloc/free 记账）。
     const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
-    int ret = 0;
+    int ret                                           = 0;
     for (;;) {
         ret = av_read_frame(m_fmt, m_pkt);
         if (ret < 0) {

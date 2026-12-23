@@ -1,8 +1,8 @@
 #include "WAVExtractor.h"
 #include "ErrorUtils.h"
 #include "FormatMagic.h"
-#include "LyricsTag.hpp"
 #include "LogWrapper.h"
+#include "LyricsTag.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -59,7 +59,7 @@ void scanWavLyricsAfterData(DataSourceBase *source, off64_t offset, size_t remai
             return;
         }
         remainingSize -= sizeof(chunkHeader);
-        offset += static_cast<off64_t>(sizeof(chunkHeader));
+        offset        += static_cast<off64_t>(sizeof(chunkHeader));
 
         const uint32_t chunkSize = U32_LE_AT(&chunkHeader[4]);
         if (chunkSize > remainingSize) {
@@ -92,53 +92,27 @@ WAVExtractor::WAVExtractor(DataSourceBase *source)
     , m_dataSize(0)
     , m_audioSpec()
     , m_audioCodecID(AUDIO_CODEC_ID_NONE)
-    , m_reader()
-    , m_nextPacketIndex(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<PcmPacketReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效即可（不看长度）。
+              if (m_dataSource == nullptr) {
+                  return std::unique_ptr<PcmPacketReader>();
+              }
+              const size_t frameBytes = static_cast<size_t>(m_audioSpec.numChannel)
+                  * static_cast<size_t>(m_audioSpec.bytesPerSample);
+              return std::unique_ptr<PcmPacketReader>(new PcmPacketReader(
+                  m_dataSource, m_dataOffset, static_cast<off64_t>(m_dataSize), frameBytes));
+          },
+          [](PcmPacketReader *reader, int64_t) {
+              // 原始 PCM 没有随机定位：回到数据块起点重来。
+              reader->rewind();
+              return true;
+          })
 {
     m_initCheck = init();
 }
 
 WAVExtractor::~WAVExtractor() { }
-
-PcmPacketReader *WAVExtractor::reader()
-{
-    if (m_reader == nullptr && m_dataSource != nullptr) {
-        const size_t frameBytes = static_cast<size_t>(m_audioSpec.numChannel)
-            * static_cast<size_t>(m_audioSpec.bytesPerSample);
-        m_reader.reset(new PcmPacketReader(m_dataSource, m_dataOffset,
-                                           static_cast<off64_t>(m_dataSize), frameBytes));
-        m_nextPacketIndex = 0;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr WAVExtractor::packetAt(size_t index)
-{
-    PcmPacketReader *packetReader = reader();
-    if (packetReader == nullptr) {
-        return nullptr;
-    }
-    // 只支持顺序拉取。index == 0 是「本段包序列的第一包」：回到数据块起点重来
-    //（新任务与顺序重放 seek 都从这里起）。其余跳跃不接受。
-    if (index == 0) {
-        packetReader->rewind();
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!packetReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-int64_t WAVExtractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
-}
 
 status_t WAVExtractor::parseFmtChunk(off64_t offset, uint32_t chunkSize)
 {
@@ -176,8 +150,7 @@ status_t WAVExtractor::parseFmtChunk(off64_t offset, uint32_t chunkSize)
 
     if (m_waveFormat != WAVE_FORMAT_EXTENSIBLE) {
         if (m_audioSpec.numChannel != 1 && m_audioSpec.numChannel != 2) {
-            LOG_WARNING(LOG_TAG,
-                        "More than 2 channels (%d) in non-WAVE_EXT, unknown channel mask",
+            LOG_WARNING(LOG_TAG, "More than 2 channels (%d) in non-WAVE_EXT, unknown channel mask",
                         m_audioSpec.numChannel);
         }
     }
@@ -270,16 +243,15 @@ status_t WAVExtractor::parseDataChunk(off64_t offset, uint32_t chunkSize)
     if (m_dataSource->getSize(&fileSize) != OK || fileSize < 0) {
         fileSize = 0;
     }
-    uint64_t available
-        = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(m_dataOffset))
-        ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(m_dataOffset)
-        : 0;
+    uint64_t available    = (static_cast<uint64_t>(fileSize) > static_cast<uint64_t>(m_dataOffset))
+           ? static_cast<uint64_t>(fileSize) - static_cast<uint64_t>(m_dataOffset)
+           : 0;
     uint64_t declaredSize = static_cast<uint64_t>(chunkSize);
     m_dataTruncated       = declaredSize > available;
     m_dataSize            = static_cast<size_t>(std::min(declaredSize, available));
-    LOG_INFO(LOG_TAG, "dataOffset=%lu, dataSize=%lu (declared %lu%s)",
-             (long unsigned)m_dataOffset, (long unsigned)m_dataSize,
-             (long unsigned)declaredSize, m_dataTruncated ? ", truncated" : "");
+    LOG_INFO(LOG_TAG, "dataOffset=%lu, dataSize=%lu (declared %lu%s)", (long unsigned)m_dataOffset,
+             (long unsigned)m_dataSize, (long unsigned)declaredSize,
+             m_dataTruncated ? ", truncated" : "");
 
     if (m_waveFormat == WAVE_FORMAT_MSGSM) {
         // 65 bytes decode to 320 8kHz samples
@@ -290,10 +262,8 @@ status_t WAVExtractor::parseDataChunk(off64_t offset, uint32_t chunkSize)
 
         // durationMs 仍报头里声明的值：文件确实声称那么长，「实测短于标称」
         // 才是可判定的信号（T2）。samples 反映真正解得出的部分。
-        size_t declaredSamples
-            = chunkSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
-        m_audioSpec.samples = m_dataSize
-            / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
+        size_t declaredSamples = chunkSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
+        m_audioSpec.samples    = m_dataSize / (m_audioSpec.numChannel * m_audioSpec.bytesPerSample);
         if (!m_audioSpec.sampleRate)
             return ERROR_MALFORMED;
 
@@ -355,8 +325,8 @@ status_t WAVExtractor::init()
                 const status_t dataStatus = parseDataChunk(offset, chunkSize);
                 // #660 P2：`data` 之后继续只读扫描定位 tag（允许 id3 chunk 出现在 data 之后）。
                 // data 的状态与边界已定，尾部扫描只影响歌词，不影响 initCheck。
-                off64_t tailOffset       = offset + static_cast<off64_t>(chunkSize);
-                size_t tailRemaining     = remainingSize - chunkSize;
+                off64_t tailOffset        = offset + static_cast<off64_t>(chunkSize);
+                size_t tailRemaining      = remainingSize - chunkSize;
                 if ((chunkSize & 1u) != 0) {
                     tailOffset += 1;
                     if (tailRemaining > 0) {

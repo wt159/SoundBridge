@@ -35,9 +35,20 @@ AACExtractor::AACExtractor(DataSourceBase *source)
     , m_header()
     , m_dataSize(0)
     , m_audioStart(0)
-    , m_reader()
-    , m_nextPacketIndex(0)
-    , m_sequenceOffset(0)
+    , m_sequence(
+          [this]() -> std::unique_ptr<AACFrameReader> {
+              // 懒建条件（与迁移前 reader() 逐字等价）：数据源有效即可（不看长度）。
+              if (m_dataSource == nullptr) {
+                  return std::unique_ptr<AACFrameReader>();
+              }
+              return std::unique_ptr<AACFrameReader>(
+                  new AACFrameReader(m_dataSource, m_audioStart, m_dataSize));
+          },
+          [](AACFrameReader *reader, int64_t offset) {
+              // 帧读取器的 seekTo 不报失败：范围由它内部 clamp，读到末尾由 nextPacket 返回 false。
+              reader->seekTo(offset);
+              return true;
+          })
 {
     m_initCheck = init();
 }
@@ -51,7 +62,7 @@ status_t AACExtractor::init()
     // m_metaBuf 仍读整份文件（payload 含 tag，规格 7.1），只挪动「解析头」的位置。
     off64_t fileSize = 0;
     m_dataSource->getSize(&fileSize);
-    uint8_t probe[10] = { 0 };
+    uint8_t probe[10]    = { 0 };
     const off64_t prefix = (m_dataSource->readAt(0, probe, 10) == 10)
         ? static_cast<off64_t>(format_magic::id3PrefixSize(probe, static_cast<size_t>(fileSize)))
         : 0;
@@ -99,8 +110,8 @@ status_t AACExtractor::init()
             LOGE("invalid ADTS channelConfiguration: 0");
             return NO_INIT;
         }
-        m_spec.sampleRate              = getSampleRate(m_header.adts.samplingFrequencyIndex);
-        m_spec.numChannel              = m_header.adts.channelConfiguration;
+        m_spec.sampleRate = getSampleRate(m_header.adts.samplingFrequencyIndex);
+        m_spec.numChannel = m_header.adts.channelConfiguration;
         if (m_spec.sampleRate == 0) {
             LOGE("invalid ADTS samplingFrequencyIndex: %d", m_header.adts.samplingFrequencyIndex);
             return NO_INIT;
@@ -116,7 +127,10 @@ status_t AACExtractor::init()
     }
     m_dataSize   = fileSize;
     m_audioStart = prefix;
-    m_sequenceOffset = prefix;
+    // 段起点是音频首帧（ID3v2 前缀之后）：新任务与顺序重放都从这里开始；
+    // seek 偏移小于首帧时 clamp 到这里（0 在调用方语境里是「流头」）。
+    m_sequence.setStart(prefix);
+    m_sequence.setSeek(prefix);
 
     m_spec.bitsPerSample  = 16;
     m_spec.format         = getAudioFormatByBitPreSample(m_spec.bitsPerSample);
@@ -137,59 +151,6 @@ status_t AACExtractor::init()
              m_spec.numChannel, m_spec.bytesPerSample);
     normalizeAudioSpec(m_spec);
     return NO_ERROR;
-}
-
-AACFrameReader *AACExtractor::reader()
-{
-    if (m_reader == nullptr && m_dataSource != nullptr) {
-        m_reader.reset(new AACFrameReader(m_dataSource, m_audioStart, m_dataSize));
-        m_nextPacketIndex = 0;
-        m_sequenceOffset  = m_audioStart;
-    }
-    return m_reader.get();
-}
-
-AudioBuffer::AudioBufferPtr AACExtractor::packetAt(size_t index)
-{
-    // 解复用面在播放期（解码线程第一次拉包时）创建，init 期只有 O(1) 摘要。
-    AACFrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return nullptr;
-    }
-    if (index == 0) {
-        frameReader->seekTo(m_sequenceOffset);
-        m_nextPacketIndex = 0;
-    } else if (index != m_nextPacketIndex) {
-        return nullptr;
-    }
-
-    AudioBuffer::AudioBufferPtr packet;
-    if (!frameReader->nextPacket(packet)) {
-        return nullptr;
-    }
-    ++m_nextPacketIndex;
-    return packet;
-}
-
-bool AACExtractor::seekPacketByte(int64_t offset)
-{
-    AACFrameReader *frameReader = reader();
-    if (frameReader == nullptr) {
-        return false;
-    }
-    // 0 在调用方语境里是「流头」；aac 的流头是 ID3v2 前缀之后的第一个 ADTS 帧。
-    if (offset < m_audioStart) {
-        offset = m_audioStart;
-    }
-    frameReader->seekTo(offset);
-    m_sequenceOffset  = offset;
-    m_nextPacketIndex = 0;
-    return true;
-}
-
-int64_t AACExtractor::packetBytePosition() const
-{
-    return m_reader != nullptr ? m_reader->position() : 0;
 }
 
 AudioBuffer::AudioBufferPtr AACExtractor::getMetaData()

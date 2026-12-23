@@ -78,7 +78,7 @@ public:
     int write(const void *data, size_t len) override
     {
         const size_t ordinal = m_writeCalls.fetch_add(1, std::memory_order_relaxed) + 1;
-        size_t zeroOrdinal     = 0;
+        size_t zeroOrdinal   = 0;
         if (isAllZero(data, len)) {
             zeroOrdinal = m_zeroWriteCalls.fetch_add(1, std::memory_order_relaxed) + 1;
         }

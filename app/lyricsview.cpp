@@ -3,8 +3,8 @@
 #include <QEvent>
 #include <QFontMetrics>
 #include <QHelpEvent>
-#include <QPainter>
 #include <QPaintEvent>
+#include <QPainter>
 #include <QToolTip>
 
 const QColor LyricsView::kActiveColor(0x5e, 0xdc, 0xf3);
@@ -13,10 +13,10 @@ const QColor LyricsView::kIdleColor(255, 255, 255, 150);
 namespace {
 /* 行高 = 字体行高 + 12：与主列表（行高 = 行高 + 10）同一量级，
    320 px 高的方框可容 11 行左右（规格 §8.12）。 */
-constexpr int kLineGap = 12;
-constexpr int kLinePixelSize = 14;
+constexpr int kLineGap         = 12;
+constexpr int kLinePixelSize   = 14;
 constexpr int kStatusPixelSize = 12;
-}  // namespace
+} // namespace
 
 LyricsView::LyricsView(QWidget *parent)
     : QWidget(parent)
@@ -167,8 +167,8 @@ bool LyricsView::isLineElided(int index) const
     }
     /* 量测字体与绘制同源：当前行加粗，字宽不同 —— 用同一份判定才不会出现
        「看起来截了但不弹」或反之。 */
-    const QFont useFont   = (index == m_currentLine) ? activeLineFont() : lineFont();
-    const QString text    = m_lyrics.lines.at(index).text;
+    const QFont useFont = (index == m_currentLine) ? activeLineFont() : lineFont();
+    const QString text  = m_lyrics.lines.at(index).text;
     return QFontMetrics(useFont).elidedText(text, Qt::ElideRight, width()) != text;
 }
 
@@ -184,8 +184,8 @@ QString LyricsView::toolTipFor(int index) const
 bool LyricsView::event(QEvent *event)
 {
     if (event->type() == QEvent::ToolTip) {
-        QHelpEvent *help       = static_cast<QHelpEvent *>(event);
-        const QString tip      = toolTipFor(lineIndexAt(help->pos().y()));
+        QHelpEvent *help  = static_cast<QHelpEvent *>(event);
+        const QString tip = toolTipFor(lineIndexAt(help->pos().y()));
         if (tip.isEmpty()) {
             /* 行间空白 / 未截断行 / 非 Lines 档：不接管。Qt 的 ToolTip 事件在
                `notify` 里沿父链冒泡，交回基类即等于「本控件无提示」。 */
@@ -222,8 +222,8 @@ void LyricsView::paintEvent(QPaintEvent *event)
         return;
     }
 
-    const QFont lineF   = lineFont();
-    const QFont activeF = activeLineFont();
+    const QFont lineF       = lineFont();
+    const QFont activeF     = activeLineFont();
     /* 绘制与命中共用同一份布局（裁决 #461 Q2）：这里不再自己算 first / originY。 */
     const LineLayout layout = lineLayout();
 
@@ -236,8 +236,8 @@ void LyricsView::paintEvent(QPaintEvent *event)
         const QFont &useFont = active ? activeF : lineF;
         painter.setFont(useFont);
         painter.setPen(active ? kActiveColor : kIdleColor);
-        const QString elided = QFontMetrics(useFont).elidedText(
-            m_lyrics.lines.at(index).text, Qt::ElideRight, width());
+        const QString elided = QFontMetrics(useFont).elidedText(m_lyrics.lines.at(index).text,
+                                                                Qt::ElideRight, width());
         painter.drawText(QRect(0, y, width(), layout.lineHeight), Qt::AlignCenter, elided);
     }
 }

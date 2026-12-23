@@ -22,8 +22,7 @@ public:
     // 坏数据也不会为了「读出下一包」把整首拉进内存。
     static const size_t kPacketBytes = 64 * 1024;
 
-    PcmPacketReader(DataSourceBase *source, int64_t dataOffset, int64_t dataSize,
-                    size_t frameBytes)
+    PcmPacketReader(DataSourceBase *source, int64_t dataOffset, int64_t dataSize, size_t frameBytes)
         : m_source(source)
         , m_dataOffset(dataOffset)
         , m_dataSize(dataSize > 0 ? dataSize : 0)
@@ -51,8 +50,8 @@ public:
 
         AudioBuffer::AudioBufferPtr block = std::make_shared<AudioBuffer>(want);
         // readAt 是 master 既有 off64_t 边界：偏移从新增的 int64_t 成员显式转回既有契约。
-        const ssize_t got = m_source->readAt(
-            static_cast<off64_t>(m_dataOffset + m_nextOffset), block->data(), want);
+        const ssize_t got = m_source->readAt(static_cast<off64_t>(m_dataOffset + m_nextOffset),
+                                             block->data(), want);
         if (got <= 0) {
             // 读不动了就是序列结束：可解性不在这里判（ADR 0002，EOS 汇总兜底）。
             return false;
@@ -65,7 +64,7 @@ public:
             block = tail;
         }
         m_nextOffset += static_cast<int64_t>(got);
-        packet = block;
+        packet        = block;
         return true;
     }
 

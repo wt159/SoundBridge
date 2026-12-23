@@ -97,7 +97,7 @@ struct AudioSpec {
 };
 
 enum AudioCodecID {
-    AUDIO_CODEC_ID_NONE = -1,
+    AUDIO_CODEC_ID_NONE   = -1,
     // 本项目枚举只镜像了 ffmpeg `AVCodecID` 的 0x15000 音频段，0x12000 段一直是空的。
     // 通用 avformat 读取器把 demuxer 给的 codec id **直接 static_cast** 成本枚举
     // （`MKVExtractor::initWithFFmpegDemux`），所以这两个值必须与 ffmpeg 逐位一致：

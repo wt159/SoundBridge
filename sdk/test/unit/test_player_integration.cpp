@@ -41,8 +41,7 @@ bool waitForState(MusicPlayer &player, MusicPlayerState want, int timeoutMs = 30
     return player.state() == want;
 }
 
-template <typename Predicate>
-bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
+template <typename Predicate> bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
 {
     for (int waited = 0; waited < timeoutMs; waited += stepMs) {
         if (predicate())
@@ -57,10 +56,10 @@ bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 20)
 // 100ms 窗口都落在 1.6x 以内作为判据，比等某个绝对位置更能适应冷/热缓存下的解码速度差。
 bool waitForSteadyPositionRate(MockMusicPlayerListener &listener, int timeoutMs)
 {
-    const int step              = 100;
-    const uint64_t steadyLimit  = static_cast<uint64_t>(step) * 16 / 10;
-    uint64_t lastPosition       = listener.last_position.load();
-    int steadyWindows           = 0;
+    const int step             = 100;
+    const uint64_t steadyLimit = static_cast<uint64_t>(step) * 16 / 10;
+    uint64_t lastPosition      = listener.last_position.load();
+    int steadyWindows          = 0;
     for (int waited = 0; waited < timeoutMs; waited += step) {
         std::this_thread::sleep_for(std::chrono::milliseconds(step));
         const uint64_t position = listener.last_position.load();
@@ -129,8 +128,8 @@ public:
 // 起播瞬间队列可能只有一拍 4096 B，拿它当分母会被 20 ms 内的自然波动淹没。
 bool waitForQueuedBytes(MusicPlayer &player, size_t bytes, int timeoutMs)
 {
-    return waitFor([&player, bytes]() { return player.queuedBytesForTest() >= bytes; },
-                   timeoutMs, 10);
+    return waitFor([&player, bytes]() { return player.queuedBytesForTest() >= bytes; }, timeoutMs,
+                   10);
 }
 
 // 按名字后缀在回调快照里定位真实下标：扫描顺序不承诺字典序（规格 §3.5），
@@ -309,12 +308,13 @@ TEST_SUITE("MusicPlayer Error Handling")
         player.play();
         // 不写成 REQUIRE：设备错误被误判为可跳轨时，同步 error→state 序列可能
         // 根本不出现；用 CHECK 让后续 C1 / C5 断言也跑完，红色信息更具体。
-        const bool sequenceArrived = waitFor([&listener, stateBaseline]() {
-            return listener.error_count.load() > 0
-                && listener.state_change_count.load() > stateBaseline;
-        }, 3000);
-        CHECK_MESSAGE(sequenceArrived,
-                      "设备错误应同步产出 error→state 序列，不得转入跳轨分支");
+        const bool sequenceArrived = waitFor(
+            [&listener, stateBaseline]() {
+                return listener.error_count.load() > 0
+                    && listener.state_change_count.load() > stateBaseline;
+            },
+            3000);
+        CHECK_MESSAGE(sequenceArrived, "设备错误应同步产出 error→state 序列，不得转入跳轨分支");
 
         // 队列屏障：onMusicPlayListError 的跳轨分支会把 _play() 再排进 WorkQueue，
         // 它的第二次 error / 索引变化是异步尾巴。等 error / state / index 三个计数
@@ -322,26 +322,29 @@ TEST_SUITE("MusicPlayer Error Handling")
         // 这是「稳定后取数」的屏障，不是绝对时长判据，也不落解码 / 消费线程。
         int quietSamples = 0;
         int lastError = -1, lastState = -1, lastIndex = -1;
-        const bool queueQuiet = waitFor([&]() {
-            const int e = listener.error_count.load();
-            const int s = listener.state_change_count.load();
-            const int i = listener.index_change_count.load();
-            if (e == lastError && s == lastState && i == lastIndex) {
-                ++quietSamples;
-            } else {
-                quietSamples = 0;
-                lastError = e; lastState = s; lastIndex = i;
-            }
-            return quietSamples >= 4;
-        }, 2000, 25);
+        const bool queueQuiet = waitFor(
+            [&]() {
+                const int e = listener.error_count.load();
+                const int s = listener.state_change_count.load();
+                const int i = listener.index_change_count.load();
+                if (e == lastError && s == lastState && i == lastIndex) {
+                    ++quietSamples;
+                } else {
+                    quietSamples = 0;
+                    lastError    = e;
+                    lastState    = s;
+                    lastIndex    = i;
+                }
+                return quietSamples >= 4;
+            },
+            2000, 25);
         CHECK_MESSAGE(queueQuiet, "队列应在 error→state 之后稳定，不得持续跳轨重试");
 
         // eventSequence() 取锁返回后，回调线程对 last_state / last_error_code 的写
         // 已对测试线程可见；与既有用例的读法一致。
         const std::vector<std::string> allEvents = listener.eventSequence();
         REQUIRE(allEvents.size() >= eventBaseline);
-        const std::vector<std::string> events(allEvents.begin() + eventBaseline,
-                                              allEvents.end());
+        const std::vector<std::string> events(allEvents.begin() + eventBaseline, allEvents.end());
         const size_t errAt = MockMusicPlayerListener::firstEvent(events, "error");
         const size_t stAt  = MockMusicPlayerListener::firstEvent(events, "state");
 
@@ -359,8 +362,7 @@ TEST_SUITE("MusicPlayer Error Handling")
         // play() 自己会上报一次当前索引（"track" 事件），所以判据用「索引值」
         // 与「只有一次 error」，而不是「没有 index 回调」。
         CHECK(player.autoSkipOnError() == true);
-        CHECK_MESSAGE(listener.last_current_index.load() == 0,
-                      "设备错误不该把当前曲目跳到第二首");
+        CHECK_MESSAGE(listener.last_current_index.load() == 0, "设备错误不该把当前曲目跳到第二首");
         CHECK_MESSAGE(MockMusicPlayerListener::countEvents(events, "error") == 1,
                       "设备错误不得触发第二次播放尝试（应且仅应上报一次）");
         player.stop();
@@ -436,9 +438,11 @@ TEST_SUITE("MusicPlayer Track Navigation")
 
         const int changesBefore = listener.index_change_count.load();
         player.next();
-        CHECK_MESSAGE(waitFor([&listener, changesBefore]() {
-                          return listener.index_change_count.load() > changesBefore;
-                      }, 2000),
+        CHECK_MESSAGE(waitFor(
+                          [&listener, changesBefore]() {
+                              return listener.index_change_count.load() > changesBefore;
+                          },
+                          2000),
                       "next() 后没有收到索引变化回调");
     }
 
@@ -748,8 +752,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK_MESSAGE(waitFor([&listener]() { return listener.last_position.load() > 300; }, 3000),
                       "播放开始后位置没有走到 300ms，无法验证 seek 位移");
 
-        const uint64_t duration = listener.last_duration.load();
-        const uint64_t target   = duration * 55 / 100;
+        const uint64_t duration  = listener.last_duration.load();
+        const uint64_t target    = duration * 55 / 100;
         const uint64_t tolerance = std::max<uint64_t>(target / 100, 150);
 
         player.setPosition(target);
@@ -770,8 +774,9 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         player.stop();
         CHECK(waitForState(player, MusicPlayerState::StoppedState));
 
-        CHECK_MESSAGE(reached, "setPosition(" << target << ") 后 2s 内位置没有到达目标附近（当前 "
-                                             << positionAfterSeek << "ms）");
+        CHECK_MESSAGE(reached,
+                      "setPosition(" << target << ") 后 2s 内位置没有到达目标附近（当前 "
+                                     << positionAfterSeek << "ms）");
         CHECK_MESSAGE(positionAfterSeek + tolerance >= target,
                       "seek 落点比目标早太多（target=" << target << "，实际=" << positionAfterSeek
                                                        << "）");
@@ -781,8 +786,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK_MESSAGE(positionLater > positionAfterSeek,
                       "seek 后位置停住了：800ms 后仍是 " << positionLater << "ms");
         CHECK_MESSAGE(positionLater >= positionAfterSeek + 500,
-                      "seek 后 800ms 只推进了 "
-                          << (positionLater - positionAfterSeek) << "ms，播放没有真正继续");
+                      "seek 后 800ms 只推进了 " << (positionLater - positionAfterSeek)
+                                                << "ms，播放没有真正继续");
     }
 
     // #72 / P1-4：列表边界的导航不能越界，也不能发错误回调。
@@ -822,16 +827,17 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             return;
         }
 
-        const int errorsBeforePrevious = listener.error_count.load();
+        const int errorsBeforePrevious  = listener.error_count.load();
         const int changesBeforePrevious = listener.index_change_count.load();
         player.previous();
         // #305（#302 决议）：守卫必须宽于被测链路预算（#140 先例），且返回值不能丢。
         // previous() 经 WorkQueue 异步生效，冷启动下 2 s 会被击穿；返回值一旦丢弃，
         // 超时就会被后面的环形语义断言误报成「索引不对」（#296 首轮误诊的来源）。
-        CHECK_MESSAGE(waitFor([&listener, changesBeforePrevious]() {
-                          return listener.index_change_count.load() > changesBeforePrevious;
-                      },
-                      15000),
+        CHECK_MESSAGE(waitFor(
+                          [&listener, changesBeforePrevious]() {
+                              return listener.index_change_count.load() > changesBeforePrevious;
+                          },
+                          15000),
                       "等待索引回绕超时（15000 ms）：previous() 未在窗口内产生索引变更");
         const int indexAfterPrevious = listener.last_current_index.load();
 
@@ -840,26 +846,28 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             skipCase("cannot select the last track");
             return;
         }
-        const int errorsBeforeNext = listener.error_count.load();
+        const int errorsBeforeNext  = listener.error_count.load();
         const int changesBeforeNext = listener.index_change_count.load();
         player.next();
         // #311（接 #305）：与 previous() 那处同规格——守卫宽于被测链路预算（#140 先例），
         // 返回值不能丢。丢弃时超时会被后面的 `indexAfterNext == 0` 误报成「回绕失败」。
-        CHECK_MESSAGE(waitFor([&listener, changesBeforeNext]() {
-                          return listener.index_change_count.load() > changesBeforeNext;
-                      },
-                      15000),
+        CHECK_MESSAGE(waitFor(
+                          [&listener, changesBeforeNext]() {
+                              return listener.index_change_count.load() > changesBeforeNext;
+                          },
+                          15000),
                       "等待索引回绕超时（15000 ms）：next() 未在窗口内产生索引变更");
         const int indexAfterNext = listener.last_current_index.load();
-        const int trackCount      = player.getMusicCount();
+        const int trackCount     = player.getMusicCount();
         player.stop();
 
-        CHECK_MESSAGE(indexAfterPrevious >= 0, "previous() 在首曲把索引带成负数：" << indexAfterPrevious);
+        CHECK_MESSAGE(indexAfterPrevious >= 0,
+                      "previous() 在首曲把索引带成负数：" << indexAfterPrevious);
         CHECK_MESSAGE(indexAfterPrevious < trackCount,
                       "previous() 在首曲把索引带出范围：" << indexAfterPrevious);
         CHECK_MESSAGE(indexAfterPrevious == trackCount - 1,
-                      "按现有实现的环形语义，首曲 previous() 应回绕到末曲 " << (trackCount - 1)
-                                                                          << "，实际 " << indexAfterPrevious);
+                      "按现有实现的环形语义，首曲 previous() 应回绕到末曲 "
+                          << (trackCount - 1) << "，实际 " << indexAfterPrevious);
         CHECK_MESSAGE(listener.error_count.load() == errorsBeforePrevious,
                       "previous() 在边界上产生了错误回调");
 
@@ -908,18 +916,18 @@ TEST_SUITE("MusicPlayer Interactive Paths")
 
         const int errorsBefore = listener.error_count.load();
         player.next();
-        CHECK_MESSAGE(waitFor([&listener]() { return listener.last_current_index.load() == 0; },
-                              2000),
-                      "单曲列表 next() 后索引不是 0");
+        CHECK_MESSAGE(
+            waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000),
+            "单曲列表 next() 后索引不是 0");
         CHECK_MESSAGE(player.state() == MusicPlayerState::PlayingState,
                       "单曲列表 next() 把播放打停了");
         CHECK_MESSAGE(waitFor([&listener]() { return listener.last_position.load() > 0; }, 3000),
                       "单曲列表 next() 后位置没有重新推进");
 
         player.previous();
-        CHECK_MESSAGE(waitFor([&listener]() { return listener.last_current_index.load() == 0; },
-                              2000),
-                      "单曲列表 previous() 后索引不是 0");
+        CHECK_MESSAGE(
+            waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000),
+            "单曲列表 previous() 后索引不是 0");
         CHECK_MESSAGE(player.state() == MusicPlayerState::PlayingState,
                       "单曲列表 previous() 把播放打停了");
         CHECK_MESSAGE(waitFor([&listener]() { return listener.last_position.load() > 0; }, 3000),
@@ -1014,8 +1022,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         TempMediaDir temp("autoskip");
         const std::string goodPath = temp.file("good.wav");
         const std::string badPath  = temp.file("bad.wav");
-        if (!writeAllBytes(goodPath, intact)
-            || !writeAllBytes(badPath, keepPercent(intact, 10))) {
+        if (!writeAllBytes(goodPath, intact) || !writeAllBytes(badPath, keepPercent(intact, 10))) {
             skipCase("cannot synthesize truncated wav");
             return;
         }
@@ -1060,9 +1067,9 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         // 直接播坏文件，让它自己走到断点。窗口给 8s：2.5s 音频 + 扫描/init 的固定开销，
         // 再留出 CI 慢机的余量（issue 对真实播放类放宽到单条 8s）。
         player.setCurrentIndex(badIndex);
-        if (!waitFor([&listener, badIndex]() {
-                return listener.last_current_index.load() == badIndex;
-            }, 2000)) {
+        if (!waitFor(
+                [&listener, badIndex]() { return listener.last_current_index.load() == badIndex; },
+                2000)) {
             skipCase("cannot select the truncated track");
             return;
         }
@@ -1085,13 +1092,11 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             return;
         }
 
-        CHECK_MESSAGE(listener.error_count.load() >= 1,
-                      "截断文件没有通过 onMusicPlayerError 上报");
-        CHECK_MESSAGE(skipped, "报错后没有自动跳到完好曲目（当前索引 "
-                                   << listener.last_current_index.load() << "，期望 " << goodIndex
-                                   << "）");
-        CHECK_MESSAGE(listener.last_current_index.load() == goodIndex,
-                      "自动跳轨落在了错误曲目上");
+        CHECK_MESSAGE(listener.error_count.load() >= 1, "截断文件没有通过 onMusicPlayerError 上报");
+        CHECK_MESSAGE(skipped,
+                      "报错后没有自动跳到完好曲目（当前索引 " << listener.last_current_index.load()
+                                                              << "，期望 " << goodIndex << "）");
+        CHECK_MESSAGE(listener.last_current_index.load() == goodIndex, "自动跳轨落在了错误曲目上");
     }
 
     // #72 / P1-8：stop 之后位置必须停住，重新 play 必须从头起算。
@@ -1137,13 +1142,13 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         }
 
         player.stop();
-        const bool stopped = waitForState(player, MusicPlayerState::StoppedState);
+        const bool stopped            = waitForState(player, MusicPlayerState::StoppedState);
         const uint64_t positionAtStop = listener.last_position.load();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         const uint64_t positionAfterStop = listener.last_position.load();
 
         player.play();
-        const bool replayed = waitForState(player, MusicPlayerState::PlayingState);
+        const bool replayed  = waitForState(player, MusicPlayerState::PlayingState);
         // 从 1s 左右的位置「接着播」会一直大于 600ms；从头起算才会落到这个窗口里。
         const bool restarted = waitFor(
             [&listener]() {
@@ -1157,9 +1162,11 @@ TEST_SUITE("MusicPlayer Interactive Paths")
 
         CHECK_MESSAGE(stopped, "stop() 没有回到 StoppedState");
         CHECK_MESSAGE(positionAfterStop == positionAtStop,
-                      "停机后位置还在走：" << positionAtStop << "ms -> " << positionAfterStop << "ms");
+                      "停机后位置还在走：" << positionAtStop << "ms -> " << positionAfterStop
+                                           << "ms");
         CHECK_MESSAGE(replayed, "stop() 之后 play() 没有重新进入 PlayingState");
-        CHECK_MESSAGE(restarted, "重播没有从头起算，观测到的位置是 " << positionAfterReplay << "ms");
+        CHECK_MESSAGE(restarted,
+                      "重播没有从头起算，观测到的位置是 " << positionAfterReplay << "ms");
     }
 
     // #72 / P2-9：重复 play / 重复 pause 都是幂等的：不报错、状态不跳、位置语义不乱。
@@ -1209,10 +1216,11 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK_MESSAGE(player.state() == MusicPlayerState::PlayingState,
                       "播放中重复 play() 把状态带离了 PlayingState");
         const uint64_t runningFirst = listener.last_position.load();
-        CHECK_MESSAGE(waitFor([&listener, runningFirst]() {
-                          return listener.last_position.load() > runningFirst;
-                      }, 2000),
-                      "播放中重复 play() 后位置停止推进");
+        CHECK_MESSAGE(
+            waitFor([&listener,
+                     runningFirst]() { return listener.last_position.load() > runningFirst; },
+                    2000),
+            "播放中重复 play() 后位置停止推进");
 
         player.pause();
         if (!waitForState(player, MusicPlayerState::PausedState)) {
@@ -1249,8 +1257,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
 
         CHECK_MESSAGE(player.state() == MusicPlayerState::StoppedState,
                       "stop() 在停机状态下改变了状态");
-        CHECK_MESSAGE(listener.error_count.load() == 0,
-                      "停机状态下 stop() 产生了错误回调");
+        CHECK_MESSAGE(listener.error_count.load() == 0, "停机状态下 stop() 产生了错误回调");
         CHECK_MESSAGE(listener.last_position.load() == 0,
                       "从未播放时位置不是 0：" << listener.last_position.load());
         CHECK_MESSAGE(listener.state_change_count.load() == 0,
@@ -1381,13 +1388,13 @@ TEST_SUITE("MusicPlayer Interactive Paths")
                     && listener.index_change_count.load() > indexChangesBeforeEos;
             },
             8000);
-        // 立即读：尾音最多 256 KB（实测 ≈1.75 s @150 KB/s，见 ADR 0010），轮询间隔内不可能自然排空。
+        // 立即读：尾音最多 256 KB（实测 ≈1.75 s @150 KB/s，见 ADR
+        // 0010），轮询间隔内不可能自然排空。
         const size_t queued = player.queuedBytesForTest();
         player.stop();
 
         CHECK_MESSAGE(advanced, "2s 曲目在 8s 内没有走到 EOS 自动跳轨");
-        CHECK_MESSAGE(queued > 0,
-                      "EOS 自动跳轨把设备队列净空了（规格 §3.1 要求保留尾音）");
+        CHECK_MESSAGE(queued > 0, "EOS 自动跳轨把设备队列净空了（规格 §3.1 要求保留尾音）");
     }
 
     // 规格 §4 / §7：慢供给 + 快消费时，DECODING 且非静默窗口的 0 字节拍必须计数；
@@ -1419,16 +1426,16 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));
         const StreamMetrics metrics = player.metricsForTest();
-        const int64_t elapsedMs      = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                           std::chrono::steady_clock::now() - started)
-                                           .count();
+        const int64_t elapsedMs     = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now() - started)
+                                      .count();
         player.stop();
         CHECK_MESSAGE(metrics.underrunTicks >= 3,
                       "稳态欠流拍数没有累计到 3：" << metrics.underrunTicks);
         // 一拍 10 ms 的物理上限，防「恒真」：计数不可能超过经过的消费拍数。
         CHECK_MESSAGE(metrics.underrunTicks <= static_cast<size_t>(elapsedMs / 10),
-                      "欠流拍数 " << metrics.underrunTicks << " 超过经过时间 "
-                                  << elapsedMs << "ms / 10ms 的上限");
+                      "欠流拍数 " << metrics.underrunTicks << " 超过经过时间 " << elapsedMs
+                                  << "ms / 10ms 的上限");
         CHECK_MESSAGE(metrics.silenceFills == 0,
                       "欠流场景不应产生静音填充，实际 " << metrics.silenceFills);
     }
@@ -1459,7 +1466,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         // 首包要 500 ms 才到，门槛 300 ms 必然到点；PlayingState 在 start() 之后才置位，
         // 而等待门槛在 start() 之前 ⇒ 观察到 PlayingState 即证明走的是「超时放行」分支。
         // 上限取 10 s：链路预算 = 500 ms 读延迟 + 300 ms 门槛，约 12× 余量。
-        const bool playing = waitForState(player, MusicPlayerState::PlayingState, 10000);
+        const bool playing          = waitForState(player, MusicPlayerState::PlayingState, 10000);
         // 必须在 stop() 之前读：stopCurrentTask() 会 decoder.reset()，之后只剩全零快照。
         const StreamMetrics metrics = player.metricsForTest();
         const MusicPlayerState stateAtRead = player.state();
@@ -1471,7 +1478,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         }
         // 票面第二条：「超时后仍起播」的代理证据（PlayingState 在 m_audioDev->start() 之后置位）。
         CHECK_MESSAGE(stateAtRead == MusicPlayerState::PlayingState,
-                      "门槛超时后没有进入 Playing（实际状态 " << static_cast<int>(stateAtRead) << "）");
+                      "门槛超时后没有进入 Playing（实际状态 " << static_cast<int>(stateAtRead)
+                                                              << "）");
         // 单任务上限为 1：m_prefillWaitedTask 保证同一任务只等一次门槛（§2.3）。
         CHECK_MESSAGE(metrics.prefillTimeouts == 1,
                       "门槛超时没有记一次账，实际 " << metrics.prefillTimeouts);
@@ -1511,9 +1519,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
             return;
         }
 
-        const bool counted = waitFor([&player]() {
-            return player.metricsForTest().deviceWriteFailures >= 1;
-        }, 3000);
+        const bool counted = waitFor(
+            [&player]() { return player.metricsForTest().deviceWriteFailures >= 1; }, 3000);
         // 失败不终止播放：队列继续被喂到 64 KB，说明后续写都成功了。
         const bool recovered               = counted && waitForQueuedBytes(player, 64 * 1024, 3000);
         const StreamMetrics metrics        = player.metricsForTest();
@@ -1524,7 +1531,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK_MESSAGE(metrics.deviceWriteFailures == 1,
                       "写失败不是恰好一次，实际 " << metrics.deviceWriteFailures);
         CHECK_MESSAGE(recovered, "写失败之后队列没有继续增长（播放被终止）");
-        CHECK_MESSAGE(stateAtRead == MusicPlayerState::PlayingState, "写失败把状态带离了 PlayingState");
+        CHECK_MESSAGE(stateAtRead == MusicPlayerState::PlayingState,
+                      "写失败把状态带离了 PlayingState");
         CHECK(deviceDouble->writeCalls() > 3);
     }
 
@@ -1569,9 +1577,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         for (int attempt = 0; attempt < 6 && !counted; ++attempt) {
             deviceDouble->failZeroWriteAtCall(deviceDouble->zeroWriteCalls() + 1);
             player.setPosition(2000 + attempt * 500);
-            counted = waitFor([&player]() {
-                return player.metricsForTest().deviceWriteFailures >= 1;
-            }, 400);
+            counted = waitFor(
+                [&player]() { return player.metricsForTest().deviceWriteFailures >= 1; }, 400);
         }
 
         const StreamMetrics metrics        = player.metricsForTest();
@@ -1582,7 +1589,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         CHECK_MESSAGE(metrics.deviceWriteFailures == 1,
                       "静音分支写失败不是恰好一次，实际 " << metrics.deviceWriteFailures);
         CHECK_MESSAGE(metrics.silenceFills >= 1,
-                      "静音填充没有被计数，无法证明失败来自静音分支，实际 " << metrics.silenceFills);
+                      "静音填充没有被计数，无法证明失败来自静音分支，实际 "
+                          << metrics.silenceFills);
         CHECK(stateAtRead == MusicPlayerState::PlayingState);
     }
 
@@ -1613,7 +1621,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
         REQUIRE(player.setAudioDeviceForTest(deviceDouble));
 
         player.play();
-        const bool reported                = waitFor([&listener]() { return listener.error_count.load() > 0; }, 3000);
+        const bool reported
+            = waitFor([&listener]() { return listener.error_count.load() > 0; }, 3000);
         const MusicPlayerState stateAtRead = player.state();
         const StreamMetrics metricsAtRead  = player.metricsForTest();
         player.stop();
@@ -1631,8 +1640,9 @@ TEST_SUITE("MusicPlayer Interactive Paths")
                       "start 失败后仍残留播放任务，peakHeldBytes=" << metricsAtRead.peakHeldBytes);
         CHECK_MESSAGE(metricsAtRead.initScanUs == 0,
                       "start 失败后仍残留播放任务，initScanUs=" << metricsAtRead.initScanUs);
-        CHECK_MESSAGE(metricsAtRead.startToFirstPcmUs == 0,
-                      "start 失败后仍残留播放任务，startToFirstPcmUs=" << metricsAtRead.startToFirstPcmUs);
+        CHECK_MESSAGE(
+            metricsAtRead.startToFirstPcmUs == 0,
+            "start 失败后仍残留播放任务，startToFirstPcmUs=" << metricsAtRead.startToFirstPcmUs);
     }
 
     // 裁决 #625：start 失败先回收播放任务（_play() 失败分支 stopCurrentTask()），再走既有
@@ -1676,8 +1686,9 @@ TEST_SUITE("MusicPlayer Interactive Paths")
                       "start 失败后仍残留播放任务，peakHeldBytes=" << failedMetrics.peakHeldBytes);
         CHECK_MESSAGE(failedMetrics.initScanUs == 0,
                       "start 失败后仍残留播放任务，initScanUs=" << failedMetrics.initScanUs);
-        CHECK_MESSAGE(failedMetrics.startToFirstPcmUs == 0,
-                      "start 失败后仍残留播放任务，startToFirstPcmUs=" << failedMetrics.startToFirstPcmUs);
+        CHECK_MESSAGE(
+            failedMetrics.startToFirstPcmUs == 0,
+            "start 失败后仍残留播放任务，startToFirstPcmUs=" << failedMetrics.startToFirstPcmUs);
         // 回归护栏：该路径不写退役槽，retiredTaskExpiredForTest() 不用于判别清理。
         CHECK(player.retiredTaskExpiredForTest() == true);
 
@@ -1687,14 +1698,13 @@ TEST_SUITE("MusicPlayer Interactive Paths")
                         "start 失败后的重试没有进入 PlayingState");
         CHECK(deviceDouble->startCalls() == 2);
         CHECK(listener.error_count.load() == 1);
-        const bool retryHasMetrics = waitFor([&player]() {
-            return player.metricsForTest().packetsPulled >= 1;
-        }, 3000);
+        const bool retryHasMetrics
+            = waitFor([&player]() { return player.metricsForTest().packetsPulled >= 1; }, 3000);
         CHECK_MESSAGE(retryHasMetrics, "重试后新任务没有解码仪表数据");
 
         player.stop();
         CHECK(waitForState(player, MusicPlayerState::StoppedState, 3000));
-        player.stop();   // stop 幂等
+        player.stop(); // stop 幂等
         CHECK(player.state() == MusicPlayerState::StoppedState);
     }
 
@@ -1798,8 +1808,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             return;
         }
 
-        const bool sampled = waitFor(
-            [&callbacks]() { return callbacks.position_change_count.load() >= 2; }, 3000);
+        const bool sampled
+            = waitFor([&callbacks]() { return callbacks.position_change_count.load() >= 2; }, 3000);
         std::this_thread::sleep_for(std::chrono::milliseconds(1200));
 
         const uint64_t callbackPosition = callbacks.last_position.load();
@@ -1850,9 +1860,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         }
 
         player.play();
-        if (!waitFor(
-                [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-                3000)) {
+        if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                     3000)) {
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
@@ -1867,7 +1876,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             },
             3000);
         const std::vector<uint64_t> first = callbacks.positionValues();
-        bool monotonic = true;
+        bool monotonic                    = true;
         for (size_t i = 1; i < first.size(); ++i) {
             if (first[i] < first[i - 1]) {
                 monotonic = false;
@@ -1878,8 +1887,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         REQUIRE(first.size() >= 3);
         CHECK_MESSAGE(monotonic, "同曲会话内 position 回调出现回退");
 
-        const uint64_t before     = first.back();
-        const size_t beforeCount  = first.size();
+        const uint64_t before    = first.back();
+        const size_t beforeCount = first.size();
         REQUIRE(before > 500);
         player.seek(100);
         const bool rewound = waitFor(
@@ -1896,9 +1905,12 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         const std::vector<uint64_t> after = callbacks.positionValues();
         // seek 是异步 WorkQueue 任务；first 快照到 seek 生效之间旧会话仍会追加 position。
         // 新会话起点必须按序列内容定位实际回退点，不能用固定快照下标猜。
-        size_t rewindAt = after.size();
+        size_t rewindAt                   = after.size();
         for (size_t i = beforeCount; i < after.size(); ++i) {
-            if (after[i] < before) { rewindAt = i; break; }
+            if (after[i] < before) {
+                rewindAt = i;
+                break;
+            }
         }
         bool afterMonotonic = true;
         for (size_t i = rewindAt + 1; i < after.size(); ++i) {
@@ -1963,9 +1975,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         config.logDirectory = "./log";
         soundbridge::Player player(&callbacks, config);
         player.addMusicDirectory(temp.dir());
-        if (!waitFor(
-                [&player]() { return player.trackCount() > 0 && player.duration() > 0; },
-                5000)) {
+        if (!waitFor([&player]() { return player.trackCount() > 0 && player.duration() > 0; },
+                     5000)) {
             skipCase("playlist or duration unavailable");
             return;
         }
@@ -1973,14 +1984,12 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 必须先起播：只有 currentTask 存在时 _setPosition 才会走到
         // pos > durationMs 的降级 return，否则在「无任务」处就早退了。
         player.play();
-        if (!waitFor(
-                [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-                3000)) {
+        if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                     3000)) {
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
-        if (!waitFor(
-                [&callbacks]() { return callbacks.positionValues().size() >= 2; }, 3000)) {
+        if (!waitFor([&callbacks]() { return callbacks.positionValues().size() >= 2; }, 3000)) {
             skipCase("playback never produced position callbacks");
             return;
         }
@@ -1995,12 +2004,10 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 用「又来了一个 position 回调」作为队列已推进的确定信号，再在这个窗口里
         // 检查位置没有跳到超界目标、错误与状态都没有变化。
         const bool advanced = waitFor(
-            [&callbacks, beforeCount]() {
-                return callbacks.positionValues().size() > beforeCount;
-            },
+            [&callbacks, beforeCount]() { return callbacks.positionValues().size() > beforeCount; },
             3000);
         const std::vector<uint64_t> values = callbacks.positionValues();
-        bool jumpedToTarget = false;
+        bool jumpedToTarget                = false;
         for (size_t i = beforeCount; i < values.size(); ++i) {
             if (values[i] >= target) {
                 jumpedToTarget = true;
@@ -2037,8 +2044,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         player.addMusicDirectory(temp.dir());
         if (!waitFor(
                 [&]() {
-                    return player.trackCount() > 0
-                        && callbacks.duration_change_count.load() > 0;
+                    return player.trackCount() > 0 && callbacks.duration_change_count.load() > 0;
                 },
                 5000)) {
             skipCase("playlist or duration callback unavailable");
@@ -2046,9 +2052,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         }
 
         const std::vector<std::string> events = callbacks.eventSequence();
-        const size_t track = MockPlayerCallbacks::firstEvent(events, "track");
-        const size_t duration = MockPlayerCallbacks::firstEvent(events, "duration");
-        const size_t position = MockPlayerCallbacks::firstEvent(events, "position");
+        const size_t track                    = MockPlayerCallbacks::firstEvent(events, "track");
+        const size_t duration                 = MockPlayerCallbacks::firstEvent(events, "duration");
+        const size_t position                 = MockPlayerCallbacks::firstEvent(events, "position");
         CHECK_MESSAGE(track < events.size(), "曲目切换没有发 onTrackChanged");
         CHECK_MESSAGE(track < duration, "onTrackChanged 必须早于 onDurationChanged");
         CHECK_MESSAGE(duration < position, "onDurationChanged 必须早于 onPositionChanged");
@@ -2090,9 +2096,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         }
 
         player.play();
-        if (!waitFor(
-                [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-                3000)) {
+        if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                     3000)) {
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
@@ -2100,43 +2105,39 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 每个重复命令后面接一个「必定改变状态」的哨兵命令作为队列屏障：
         // 屏障生效后再取计数，不用裸 sleep 猜命令何时出队。
         const int afterPlay = callbacks.state_change_count.load();
-        player.play();   // 重复
-        player.pause();  // 屏障：Paused
-        REQUIRE(waitFor(
-            [&player]() { return player.state() == soundbridge::PlayerState::Paused; },
-            3000));
+        player.play(); // 重复
+        player.pause(); // 屏障：Paused
+        REQUIRE(waitFor([&player]() { return player.state() == soundbridge::PlayerState::Paused; },
+                        3000));
         CHECK_MESSAGE(callbacks.state_change_count.load() == afterPlay + 1,
                       "Playing 下重复 play() 发了额外的状态回调");
 
         const int afterPause = callbacks.state_change_count.load();
-        player.pause();  // 重复
-        player.play();   // 屏障：Playing
-        REQUIRE(waitFor(
-            [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-            3000));
+        player.pause(); // 重复
+        player.play(); // 屏障：Playing
+        REQUIRE(waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                        3000));
         CHECK_MESSAGE(callbacks.state_change_count.load() == afterPause + 1,
                       "Paused 下重复 pause() 发了额外的状态回调");
 
         const int afterResume = callbacks.state_change_count.load();
         player.stop();
-        REQUIRE(waitFor(
-            [&player]() { return player.state() == soundbridge::PlayerState::Stopped; },
-            3000));
+        REQUIRE(waitFor([&player]() { return player.state() == soundbridge::PlayerState::Stopped; },
+                        3000));
         CHECK_MESSAGE(callbacks.state_change_count.load() == afterResume + 1,
                       "stop() 应且仅应发一次状态回调");
 
         const int afterStop = callbacks.state_change_count.load();
-        player.stop();   // 重复
-        player.play();   // 屏障：Playing
-        REQUIRE(waitFor(
-            [&player]() { return player.state() == soundbridge::PlayerState::Playing; },
-            3000));
+        player.stop(); // 重复
+        player.play(); // 屏障：Playing
+        REQUIRE(waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                        3000));
         CHECK_MESSAGE(callbacks.state_change_count.load() == afterStop + 1,
                       "Stopped 下重复 stop() 发了额外的状态回调");
         player.stop();
 
         const std::vector<soundbridge::PlayerState> states = callbacks.stateSequence();
-        bool duplicate = false;
+        bool duplicate                                     = false;
         for (size_t i = 1; i < states.size(); ++i) {
             if (states[i] == states[i - 1]) {
                 duplicate = true;
@@ -2184,7 +2185,7 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             [&player]() { return player.state() == soundbridge::PlayerState::Stopped; }, 3000);
 
         const std::vector<soundbridge::PlayerState> states = callbacks.stateSequence();
-        bool duplicate = false;
+        bool duplicate                                     = false;
         for (size_t i = 1; i < states.size(); ++i) {
             if (states[i] == states[i - 1])
                 duplicate = true;
@@ -2239,8 +2240,8 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         const std::map<int, std::string> snapshot = callbacks.playlistSnapshot();
         bool consecutive                          = true;
         int expectedIndex                         = 0;
-        for (std::map<int, std::string>::const_iterator it = snapshot.begin();
-             it != snapshot.end(); ++it) {
+        for (std::map<int, std::string>::const_iterator it = snapshot.begin(); it != snapshot.end();
+             ++it) {
             if (it->first != expectedIndex)
                 consecutive = false;
             ++expectedIndex;
@@ -2291,9 +2292,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
 
         player.setCurrentTrack(currentIndex);
         REQUIRE_MESSAGE(
-            waitFor([&callbacks, currentIndex]() {
-                return callbacks.last_track_index.load() == currentIndex;
-            }, 3000),
+            waitFor([&callbacks,
+                     currentIndex]() { return callbacks.last_track_index.load() == currentIndex; },
+                    3000),
             "setCurrentTrack 没有生效");
 
         player.play();
@@ -2302,8 +2303,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
-        REQUIRE_MESSAGE(waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
-                        "起播后位置没有推进");
+        REQUIRE_MESSAGE(
+            waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
+            "起播后位置没有推进");
 
         const uint64_t lastBefore    = callbacks.last_position.load();
         const int stateBefore        = callbacks.state_change_count.load();
@@ -2315,13 +2317,12 @@ TEST_SUITE("PublicPlayer Interactive Paths")
                         "removeTrack 没有生效");
         // R2：当前曲目没换，但它的下标左移了一位 ⇒ 必须补发 onTrackChanged，否则 UI 的
         // 选中行会指着别人的名字。删的是当前曲目「上方」的一条，故新下标恰好是 currentIndex-1。
-        CHECK_MESSAGE(
-            waitFor(
-                [&callbacks, trackChangesBefore]() {
-                    return callbacks.track_change_count.load() >= trackChangesBefore + 1;
-                },
-                3000),
-            "删掉当前曲目上方的条目后没有补发 onTrackChanged（R2）");
+        CHECK_MESSAGE(waitFor(
+                          [&callbacks, trackChangesBefore]() {
+                              return callbacks.track_change_count.load() >= trackChangesBefore + 1;
+                          },
+                          3000),
+                      "删掉当前曲目上方的条目后没有补发 onTrackChanged（R2）");
         CHECK_MESSAGE(callbacks.last_track_index.load() == currentIndex - 1,
                       "补发的下标是 " << callbacks.last_track_index.load() << "，期望 "
                                       << (currentIndex - 1));
@@ -2338,9 +2339,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 删除后即便 stopCurrentTask() 也照常推进，因此没有合理变异能打红这条断言。
         // 断言保留而不是删除——它约束的是「读数随新回调更新」这一形式，等位置改由
         // 解码进度驱动（或加了音频能量探针）之后再补取证。
-        uint64_t firstAfterRemove = 0;
-        bool sawFirst             = false;
-        const bool advanced       = waitFor(
+        uint64_t firstAfterRemove     = 0;
+        bool sawFirst                 = false;
+        const bool advanced           = waitFor(
             [&callbacks, positionAfterRemove, &firstAfterRemove, &sawFirst]() {
                 if (callbacks.position_change_count.load() <= positionAfterRemove) {
                     return false;
@@ -2397,9 +2398,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
 
         player.setCurrentTrack(currentIndex);
         REQUIRE_MESSAGE(
-            waitFor([&callbacks, currentIndex]() {
-                return callbacks.last_track_index.load() == currentIndex;
-            }, 3000),
+            waitFor([&callbacks,
+                     currentIndex]() { return callbacks.last_track_index.load() == currentIndex; },
+                    3000),
             "setCurrentTrack 没有生效");
         player.play();
         if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
@@ -2407,8 +2408,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
-        REQUIRE_MESSAGE(waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
-                        "起播后位置没有推进");
+        REQUIRE_MESSAGE(
+            waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
+            "起播后位置没有推进");
 
         const int trackChangesBefore = callbacks.track_change_count.load();
         const int stateChangesBefore = callbacks.state_change_count.load();
@@ -2451,9 +2453,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         const int currentIndex = 1;
         player.setCurrentTrack(currentIndex);
         REQUIRE_MESSAGE(
-            waitFor([&callbacks, currentIndex]() {
-                return callbacks.last_track_index.load() == currentIndex;
-            }, 3000),
+            waitFor([&callbacks,
+                     currentIndex]() { return callbacks.last_track_index.load() == currentIndex; },
+                    3000),
             "setCurrentTrack 没有生效");
         player.play();
         if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
@@ -2461,8 +2463,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
-        REQUIRE_MESSAGE(waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
-                        "起播后位置没有推进");
+        REQUIRE_MESSAGE(
+            waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
+            "起播后位置没有推进");
 
         const size_t eventsBefore    = callbacks.eventSequence().size();
         const int stateChangesBefore = callbacks.state_change_count.load();
@@ -2471,9 +2474,9 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         REQUIRE_MESSAGE(waitFor([&player]() { return player.trackCount() == 2; }, 3000),
                         "removeTrack 没有生效");
         REQUIRE_MESSAGE(
-            waitFor([&callbacks, stateChangesBefore]() {
-                return callbacks.track_change_count.load() > 0;
-            }, 3000),
+            waitFor([&callbacks,
+                     stateChangesBefore]() { return callbacks.track_change_count.load() > 0; },
+                    3000),
             "删掉当前曲目后没有补发 onTrackChanged");
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         player.stop();
@@ -2527,21 +2530,21 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         for (int remaining = 2; remaining >= 0; --remaining) {
             const int playlistsBefore = callbacks.playlist_change_count.load();
             player.removeTrack(0); // 每次都删当前曲目：覆盖「补位」与「置空」两条路径
-            REQUIRE_MESSAGE(
-                waitFor([&callbacks, playlistsBefore]() {
-                    return callbacks.playlist_change_count.load() >= playlistsBefore + 1;
-                },
-                3000),
-                "第 " << (3 - remaining) << " 次删除没有发出列表载荷");
+            REQUIRE_MESSAGE(waitFor(
+                                [&callbacks, playlistsBefore]() {
+                                    return callbacks.playlist_change_count.load()
+                                        >= playlistsBefore + 1;
+                                },
+                                3000),
+                            "第 " << (3 - remaining) << " 次删除没有发出列表载荷");
             CHECK_MESSAGE(player.trackCount() == remaining,
                           "删除后曲目数为 " << player.trackCount() << "，期望 " << remaining);
             CHECK_MESSAGE(static_cast<int>(callbacks.playlistSnapshot().size()) == remaining,
                           "载荷条数与剩余条数不一致");
         }
 
-        const bool stopped
-            = waitFor([&player]() { return player.state() == soundbridge::PlayerState::Stopped; },
-                      3000);
+        const bool stopped = waitFor(
+            [&player]() { return player.state() == soundbridge::PlayerState::Stopped; }, 3000);
         player.stop();
 
         CHECK_MESSAGE(stopped, "删到空之后状态没有回到 Stopped");
@@ -2590,16 +2593,18 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         player.addTrack(path);
         REQUIRE_MESSAGE(waitFor([&player]() { return player.trackCount() == 1; }, 3000),
                         "addTrack 没有入列");
-        CHECK_MESSAGE(
-            waitFor([&callbacks, playlistsBefore]() {
-                return callbacks.playlist_change_count.load() >= playlistsBefore + 1;
-            }, 3000),
-            "addTrack 没有发出列表载荷");
-        CHECK_MESSAGE(
-            waitFor([&callbacks, tracksBefore]() {
-                return callbacks.track_change_count.load() >= tracksBefore + 1;
-            }, 3000),
-            "空列表首发没有把新条目设为当前曲目");
+        CHECK_MESSAGE(waitFor(
+                          [&callbacks, playlistsBefore]() {
+                              return callbacks.playlist_change_count.load() >= playlistsBefore + 1;
+                          },
+                          3000),
+                      "addTrack 没有发出列表载荷");
+        CHECK_MESSAGE(waitFor(
+                          [&callbacks, tracksBefore]() {
+                              return callbacks.track_change_count.load() >= tracksBefore + 1;
+                          },
+                          3000),
+                      "空列表首发没有把新条目设为当前曲目");
         CHECK_MESSAGE(callbacks.last_track_index.load() == 0, "首发曲目的下标不是 0");
 
         player.play();
@@ -2636,18 +2641,20 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         REQUIRE_MESSAGE(goneIndex >= 0, "回调里认不出 gone.wav");
 
         player.setCurrentTrack(keepIndex);
-        REQUIRE_MESSAGE(waitFor([&callbacks, keepIndex]() {
-                            return callbacks.last_track_index.load() == keepIndex;
-                        }, 3000),
-                        "setCurrentTrack 没有生效");
+        REQUIRE_MESSAGE(
+            waitFor([&callbacks,
+                     keepIndex]() { return callbacks.last_track_index.load() == keepIndex; },
+                    3000),
+            "setCurrentTrack 没有生效");
         player.play();
         if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
                      4000)) {
             skipCase("no usable audio device: play never reached Playing");
             return;
         }
-        REQUIRE_MESSAGE(waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
-                        "起播后位置没有推进");
+        REQUIRE_MESSAGE(
+            waitFor([&callbacks]() { return callbacks.last_position.load() > 0; }, 4000),
+            "起播后位置没有推进");
 
         // gone.wav 在探测后已关闭（streaming-playback-spec.md §4.5），能直接删除即为旁证。
         REQUIRE(std::remove(temp.file("gone.wav").c_str()) == 0);
@@ -2656,10 +2663,11 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         const uint64_t positionBefore = callbacks.last_position.load();
         player.setCurrentTrack(goneIndex);
 
-        REQUIRE_MESSAGE(waitFor([&callbacks, errorsBefore]() {
-                            return callbacks.error_count.load() >= errorsBefore + 1;
-                        }, 3000),
-                        "重开失败没有上报");
+        REQUIRE_MESSAGE(
+            waitFor([&callbacks,
+                     errorsBefore]() { return callbacks.error_count.load() >= errorsBefore + 1; },
+                    3000),
+            "重开失败没有上报");
         CHECK(callbacks.last_error_code.load() == soundbridge::ErrorCode::FileOpenFailed);
         CHECK(callbacks.last_error_track_index.load() == goneIndex);
         CHECK(callbacks.errorDetail().find("open failed") != std::string::npos);
@@ -2668,10 +2676,11 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         // 旧任务未被退役：状态仍是 Playing，位置继续推进，设备没有被关掉。
         CHECK(player.state() == soundbridge::PlayerState::Playing);
         CHECK(player.currentTrackName().find("keep") != std::string::npos);
-        CHECK_MESSAGE(waitFor([&callbacks, positionBefore]() {
-                          return callbacks.last_position.load() > positionBefore;
-                      }, 3000),
-                      "切到已删曲后当前曲目停止推进（设备被停）");
+        CHECK_MESSAGE(
+            waitFor([&callbacks,
+                     positionBefore]() { return callbacks.last_position.load() > positionBefore; },
+                    3000),
+            "切到已删曲后当前曲目停止推进（设备被停）");
         player.stop();
     }
 }
