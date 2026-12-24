@@ -21,6 +21,7 @@ add_subdirectory(${SDK_ROOT_DIR}/extractor)
 # Legacy SDK sources (internal use)
 set(SDK_LEGACY_SOURCES
     MusicPlayList.cpp
+    RandomBag.cpp
     MusicPlayer.cpp
     ExecutorShell.cpp
     ScanExecutor.cpp
