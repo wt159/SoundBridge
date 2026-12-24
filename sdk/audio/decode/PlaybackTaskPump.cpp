@@ -15,6 +15,7 @@ PlaybackTaskPump::PlaybackTaskPump(AudioRingBuffer *ring, PcmOutputStage *output
     , m_output(output)
     , m_extractor(nullptr)
     , m_codecID(AUDIO_CODEC_ID_NONE)
+    , m_policy(codecPolicyFor(AUDIO_CODEC_ID_NONE, 0))
     , m_state(StreamDecoderState::IDLE)
     , m_errorCode(sdk::ErrorCode::Ok)
     , m_errorMutex()
@@ -100,21 +101,6 @@ private:
     PlaybackTaskPump &m_pump;
 };
 
-size_t PlaybackTaskPump::calculateMinWriteSpace(AudioCodecID codecId)
-{
-    switch (codecId) {
-    case AUDIO_CODEC_ID_FLAC:
-        return 32 * 1024; // 32KB - FLAC frame typically 16-64KB
-    case AUDIO_CODEC_ID_VORBIS:
-        return 16 * 1024; // 16KB - Vorbis typical ov_read is 8KB
-    case AUDIO_CODEC_ID_AAC:
-    case AUDIO_CODEC_ID_MP3:
-        return 8 * 1024; // 8KB - FFmpeg conservative
-    default:
-        return 4 * 1024; // 4KB default
-    }
-}
-
 sdk_utils::status_t PlaybackTaskPump::start(ExtractorHelper *extractor, bool startThread)
 {
     stop();
@@ -155,8 +141,10 @@ sdk_utils::status_t PlaybackTaskPump::start(ExtractorHelper *extractor, bool sta
     refreshHeldPeak();
 
     m_codecID = m_extractor->getAudioCodecID();
+    // codec 能力策略在控制线程算一次：解码线程的 createCodecAdapter 走同一个 codecPolicyFor()。
+    m_policy  = codecPolicyFor(m_codecID, m_extractor->packetCount());
     // 源/设备规格对与懒重采样器布置归 PCM 输出阶段（含首帧覆盖规则）。
-    if (m_output->beginTask(m_extractor, m_codecID) != PcmOutputStage::InitOutcome::Ok) {
+    if (m_output->beginTask(m_extractor, m_policy) != PcmOutputStage::InitOutcome::Ok) {
         setError(sdk::ErrorCode::DecodeInitFailed, "resample init failed");
         return sdk_utils::INVALID_OPERATION;
     }
@@ -397,9 +385,7 @@ bool PlaybackTaskPump::canDecode() const
     }
 
     // ring 无空间
-    const size_t minSpace = calculateMinWriteSpace(m_codecID);
-
-    if (m_ring->availableWrite() < minSpace) {
+    if (m_ring->availableWrite() < m_policy.minWriteSpaceBytes) {
         return false;
     }
 
@@ -551,7 +537,7 @@ void PlaybackTaskPump::threadFunc()
         }
 
         // 供给节拍：适配器协议决定此刻能否拉下一块（逐包适配器看 ring 空间）。
-        if (!adapter->canPull(m_ring->availableWrite(), calculateMinWriteSpace(m_codecID))) {
+        if (!adapter->canPull(m_ring->availableWrite(), m_policy.minWriteSpaceBytes)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }

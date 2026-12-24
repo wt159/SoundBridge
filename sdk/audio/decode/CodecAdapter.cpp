@@ -646,6 +646,41 @@ private:
 
 } // namespace
 
+CodecPolicy codecPolicyFor(AudioCodecID codecId, size_t packetCount)
+{
+    CodecPolicy policy;
+    policy.adapterKind              = CodecAdapterKind::None;
+    // 格式信任只按 codec：FLAC / Vorbis 自己产出已知格式帧，NONE 是声明即 PCM 的原始流；
+    // 其余 codec 的提取器 spec 可能只是猜测，交给首帧实测覆盖。
+    policy.trustsExtractorPcmFormat = codecId == AUDIO_CODEC_ID_NONE
+        || codecId == AUDIO_CODEC_ID_FLAC || codecId == AUDIO_CODEC_ID_VORBIS;
+
+    // ring 写入空间档位（字节）：与旧 calculateMinWriteSpace 的 switch 逐项相同。
+    if (codecId == AUDIO_CODEC_ID_FLAC) {
+        policy.minWriteSpaceBytes = 32 * 1024; // 32KB - FLAC frame typically 16-64KB
+    } else if (codecId == AUDIO_CODEC_ID_VORBIS) {
+        policy.minWriteSpaceBytes = 16 * 1024; // 16KB - Vorbis typical ov_read is 8KB
+    } else if (codecId == AUDIO_CODEC_ID_AAC || codecId == AUDIO_CODEC_ID_MP3) {
+        policy.minWriteSpaceBytes = 8 * 1024; // 8KB - FFmpeg conservative
+    } else {
+        policy.minWriteSpaceBytes = 4 * 1024; // 4KB default
+    }
+
+    // 适配器选型：条件与顺序逐字沿用旧 createCodecAdapter 的 if 链。
+    if (codecId == AUDIO_CODEC_ID_FLAC) {
+        policy.adapterKind = CodecAdapterKind::Flac;
+    } else if (codecId == AUDIO_CODEC_ID_VORBIS) {
+        policy.adapterKind = CodecAdapterKind::Vorbis;
+    } else if (codecId == AUDIO_CODEC_ID_NONE && packetCount != 0) {
+        policy.adapterKind = CodecAdapterKind::Pcm;
+    } else if (packetCount == ExtractorHelper::kUnknownPacketCount
+               || ((codecId == AUDIO_CODEC_ID_MP3 || codecId == AUDIO_CODEC_ID_AAC)
+                   && packetCount != 0)) {
+        policy.adapterKind = CodecAdapterKind::Ffmpeg;
+    }
+    return policy;
+}
+
 std::unique_ptr<CodecAdapter> createCodecAdapter(AudioCodecID codecId, ExtractorHelper *extractor,
                                                  DecodeSupplyObserver *observer,
                                                  const AudioSpec &sourceSpec,
@@ -654,20 +689,19 @@ std::unique_ptr<CodecAdapter> createCodecAdapter(AudioCodecID codecId, Extractor
     if (extractor == nullptr) {
         return std::unique_ptr<CodecAdapter>();
     }
-    if (codecId == AUDIO_CODEC_ID_FLAC) {
+    const CodecPolicy policy = codecPolicyFor(codecId, extractor->packetCount());
+    switch (policy.adapterKind) {
+    case CodecAdapterKind::Flac:
         return std::unique_ptr<CodecAdapter>(new FlacCodecAdapter(extractor, observer, abortFlag));
-    }
-    if (codecId == AUDIO_CODEC_ID_VORBIS) {
+    case CodecAdapterKind::Vorbis:
         return std::unique_ptr<CodecAdapter>(new VorbisCodecAdapter(extractor, abortFlag));
-    }
-    if (codecId == AUDIO_CODEC_ID_NONE && extractor->packetCount() != 0) {
+    case CodecAdapterKind::Pcm:
         return std::unique_ptr<CodecAdapter>(new PcmCodecAdapter(extractor, observer));
-    }
-    if (extractor->packetCount() == ExtractorHelper::kUnknownPacketCount
-        || ((codecId == AUDIO_CODEC_ID_MP3 || codecId == AUDIO_CODEC_ID_AAC)
-            && extractor->packetCount() != 0)) {
+    case CodecAdapterKind::Ffmpeg:
         return std::unique_ptr<CodecAdapter>(
             new FfmpegCodecAdapter(codecId, extractor, observer, sourceSpec));
+    case CodecAdapterKind::None:
+        break;
     }
     return std::unique_ptr<CodecAdapter>();
 }

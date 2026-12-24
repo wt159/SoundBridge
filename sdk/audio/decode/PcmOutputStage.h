@@ -53,7 +53,8 @@ public:
     ~PcmOutputStage();
 
     // 新任务：源/设备规格对、懒重采样器布置与段内输出计量复位。
-    InitOutcome beginTask(ExtractorHelper *extractor, AudioCodecID codecId);
+    // 是否信任提取器声明的 PCM 格式由 codec 策略给出（不在这里感知 codec 枚举）。
+    InitOutcome beginTask(ExtractorHelper *extractor, const CodecPolicy &policy);
     // 观测点从 start() 入口起算（stop() join 之后调用）。
     void resetDeliveryObservation();
     // 解码线程的第一件事：段基准归零，再清 ring（规格 4.4）。
