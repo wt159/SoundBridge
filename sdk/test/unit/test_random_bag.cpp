@@ -5,6 +5,7 @@
 #include "../fixtures/SyntheticWav.hpp"
 #include "../fixtures/TempMediaDir.hpp"
 #include <MusicPlayList.h>
+#include <RandomBag.h>
 #include <cstdint>
 #include <doctest/doctest.h>
 #include <functional>
@@ -118,9 +119,8 @@ bool containsUid(const std::vector<uint64_t> &uids, uint64_t uid)
 
 } // namespace
 
-// 能红变异：MusicPlayList::reshuffleRandomBag() 把
-// if (entry == nullptr || entry->uid == currentUid) 改成只判 nullptr ⇒ 袋里含当前曲，
-// 本套件 9 例 / 21 断言判红（#357 res，消息含 CHECK( 9 == 8 )）。
+// 能红变异：RandomBag::rebuild() 去掉「排除 currentUid」的判定（把 currentUid 也入袋）⇒
+// 袋里含当前曲，本套件 9 例 / 21 断言判红（#357 res，消息含 CHECK( 9 == 8 )）。
 TEST_SUITE("randomShuffleBag")
 {
     // J1：D1 的结构性质——一轮内不重复。不开注入（票面禁区）：恒等排列会把旧实现
@@ -518,5 +518,119 @@ TEST_SUITE("randomShuffleBag")
                       "单条列表的 Random 段末前进应返回 true（重播）");
         CHECK_MESSAGE(callback.lastCurrentIndex == 0,
                       "落点 " << callback.lastCurrentIndex << "，期望仍是该条 0");
+    }
+}
+
+// RandomBag 接口契约（ADR 0022）：袋是纯单线程状态机，用合成 uid 向量直接锁住
+// 懒建 / 一次一条 / 袋空重洗 / 剩余段删除 / 快照代次失配丢弃 / 单条列表退化。
+TEST_SUITE("RandomBag")
+{
+    TEST_CASE("pickNext builds lazily, excludes the current track and consumes one uid")
+    {
+        RandomBag bag;
+        int shuffleCalls = 0;
+        bag.setShuffle([&shuffleCalls](std::vector<uint64_t> &) { ++shuffleCalls; });
+
+        uint64_t uid = 0;
+        // mode != Random 不建袋、不出牌。
+        CHECK(bag.pickNext({ 1, 2, 3, 4 }, 1, MusicPlaybackMode::Sequential, 7, true, uid)
+              == false);
+        CHECK(bag.built(MusicPlaybackMode::Random, 7) == false);
+        CHECK(shuffleCalls == 0);
+
+        CHECK(bag.pickNext({ 1, 2, 3, 4 }, 1, MusicPlaybackMode::Random, 7, true, uid) == true);
+        CHECK(uid == 2);
+        CHECK(shuffleCalls == 1);
+        CHECK(bag.built(MusicPlaybackMode::Random, 7) == true);
+        CHECK(bag.remaining(MusicPlaybackMode::Random, 7) == std::vector<uint64_t>({ 3, 4 }));
+        bag.setShuffle(nullptr);
+    }
+
+    TEST_CASE("empty bag reshuffles only when allowReshuffle is set")
+    {
+        RandomBag bag;
+        int shuffleCalls = 0;
+        bag.setShuffle([&shuffleCalls](std::vector<uint64_t> &) { ++shuffleCalls; });
+
+        uint64_t uid = 0;
+        REQUIRE(bag.pickNext({ 10, 20 }, 10, MusicPlaybackMode::Random, 3, true, uid) == true);
+        CHECK(uid == 20);
+        CHECK(shuffleCalls == 1);
+        CHECK(bag.remaining(MusicPlaybackMode::Random, 3).empty());
+
+        // 袋空且不允许重洗：失败链在袋空处终止，注入器不再调用。
+        CHECK(bag.pickNext({ 10, 20 }, 10, MusicPlaybackMode::Random, 3, false, uid) == false);
+        CHECK(shuffleCalls == 1);
+
+        // 允许重洗：恰好重洗一次并取首条。
+        CHECK(bag.pickNext({ 10, 20 }, 10, MusicPlaybackMode::Random, 3, true, uid) == true);
+        CHECK(uid == 20);
+        CHECK(shuffleCalls == 2);
+        bag.setShuffle(nullptr);
+    }
+
+    TEST_CASE("remove erases only the remaining segment and is idempotent")
+    {
+        RandomBag bag;
+        bag.setShuffle([](std::vector<uint64_t> &) {});
+
+        uint64_t uid = 0;
+        REQUIRE(bag.pickNext({ 1, 2, 3, 4 }, 1, MusicPlaybackMode::Random, 5, true, uid) == true);
+        CHECK(uid == 2);
+        REQUIRE(bag.remaining(MusicPlaybackMode::Random, 5) == std::vector<uint64_t>({ 3, 4 }));
+
+        // 已消耗前缀里的 uid 不参与删除：无操作。
+        bag.remove(2, MusicPlaybackMode::Random, 5);
+        CHECK(bag.remaining(MusicPlaybackMode::Random, 5) == std::vector<uint64_t>({ 3, 4 }));
+
+        bag.remove(3, MusicPlaybackMode::Random, 5);
+        CHECK(bag.remaining(MusicPlaybackMode::Random, 5) == std::vector<uint64_t>({ 4 }));
+        bag.remove(3, MusicPlaybackMode::Random, 5); // 幂等
+        CHECK(bag.remaining(MusicPlaybackMode::Random, 5) == std::vector<uint64_t>({ 4 }));
+        bag.setShuffle(nullptr);
+    }
+
+    TEST_CASE("mode or generation mismatch discards the bag and forces a rebuild")
+    {
+        RandomBag bag;
+        int shuffleCalls = 0;
+        bag.setShuffle([&shuffleCalls](std::vector<uint64_t> &) { ++shuffleCalls; });
+
+        uint64_t uid = 0;
+        REQUIRE(bag.pickNext({ 1, 2, 3 }, 1, MusicPlaybackMode::Random, 7, true, uid) == true);
+        REQUIRE(bag.built(MusicPlaybackMode::Random, 7) == true);
+
+        // 模式失配：观测即真正丢弃，随后观测面回到未建。
+        CHECK(bag.built(MusicPlaybackMode::Sequential, 7) == false);
+        CHECK(bag.built(MusicPlaybackMode::Random, 7) == false);
+        CHECK(bag.remaining(MusicPlaybackMode::Random, 7).empty());
+
+        // 新代次下重建（注入器再调用一次）。
+        REQUIRE(bag.pickNext({ 1, 2, 3 }, 1, MusicPlaybackMode::Random, 8, true, uid) == true);
+        CHECK(uid == 2);
+        CHECK(shuffleCalls == 2);
+
+        // 代次失配同样丢弃。
+        CHECK(bag.built(MusicPlaybackMode::Random, 9) == false);
+        CHECK(bag.built(MusicPlaybackMode::Random, 8) == false);
+        bag.setShuffle(nullptr);
+    }
+
+    TEST_CASE("single track list replays the current uid without reshaping the bag")
+    {
+        RandomBag bag;
+        int shuffleCalls = 0;
+        bag.setShuffle([&shuffleCalls](std::vector<uint64_t> &) { ++shuffleCalls; });
+
+        uint64_t uid = 0;
+        CHECK(bag.pickNext({ 5 }, 5, MusicPlaybackMode::Random, 1, true, uid) == true);
+        CHECK(uid == 5);
+        CHECK(shuffleCalls == 1); // 首次懒建只在空袋上洗一次
+        CHECK(bag.built(MusicPlaybackMode::Random, 1) == true);
+
+        CHECK(bag.pickNext({ 5 }, 5, MusicPlaybackMode::Random, 1, false, uid) == true);
+        CHECK(uid == 5);
+        CHECK(shuffleCalls == 1);
+        bag.setShuffle(nullptr);
     }
 }
