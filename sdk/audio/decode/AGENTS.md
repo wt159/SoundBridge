@@ -36,7 +36,7 @@ sdk/audio/decode/
 - `AudioStreamDecoder` 的 seek 不是同步完成语义；调用 `seekToMs()` 后要通过状态轮询和 ring drain 观察是否回到 `DECODING`/`EOS`。
 - codec 问题排查要先确认 extractor 给出的 `AudioCodecID`、`AudioSpec`、`extraData`、`blockAlign` 是否合理，再看 FFmpeg 报错。
 - 新格式的格式时序（定位 / EOS 冲刷与读诊断 / 背压）进 `CodecAdapter` 的协议方法（`seek` / `canPull` / `endOfStream`，参数经 `CodecAdapterHost` 回调调用方的原子动作）；不要再在接口上增加布尔策略位。
-- codec 能力事实（适配器种类、是否信任提取器声明的 PCM 格式、ring 写入空间下限）只在 `CodecAdapter.cpp` 的 `codecPolicyFor(AudioCodecID, packetCount)` 算一次并产出 `CodecPolicy`：`PlaybackTaskPump::start()` 存进 `m_policy` 并传给 `PcmOutputStage::beginTask()`，`createCodecAdapter()` 按 `policy.adapterKind` 分派。泵、输出阶段与量测仪器只查询 `CodecPolicy`，不要加 `if (codecId == ...)` 或新的策略分支。
+- codec 能力事实（适配器种类、是否信任提取器声明的 PCM 格式、ring 写入空间下限）统一由 `CodecAdapter.cpp` 的 `codecPolicyFor(AudioCodecID, packetCount)` 计算并产出 `CodecPolicy`：`PlaybackTaskPump::start()` 存进 `m_policy` 并传给 `PcmOutputStage::beginTask()`，`createCodecAdapter()` 按 `policy.adapterKind` 分派。泵、输出阶段与量测仪器只查询 `CodecPolicy`，不要加 `if (codecId == ...)` 或新的策略分支。
 - 内部枚举值不要与 `sdk::ErrorCode` 枚举名同名（如 `ResampleFailed` / `ResampleInitFailed`）；`audit_invariants.py` 的「有码但不承诺上报」白名单按词边界全仓扫描 `sdk/`，同名会被当成新增上报点（改用 `ResamplerFailed` / `ResamplerInitFailed`）。
 
 ## ANTI-PATTERNS

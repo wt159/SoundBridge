@@ -116,8 +116,8 @@ public:
 };
 
 // codec 能力策略（解码器内部）：同一个 codec 的适配器种类、是否信任提取器声明的 PCM 格式、
-// ring 写入空间下限，这三种事实只在 codecPolicyFor() 算一次；播放任务泵与 PCM 输出阶段只读取
-// 策略值，不再各自 switch AudioCodecID（新增 codec 只改策略表）。
+// ring 写入空间下限，这三种事实统一由 codecPolicyFor() 计算；播放任务泵保存算好的策略值，
+// PCM 输出阶段与适配器工厂只消费它，不再各自 switch AudioCodecID。
 enum class CodecAdapterKind { None, Flac, Vorbis, Pcm, Ffmpeg };
 
 struct CodecPolicy {
