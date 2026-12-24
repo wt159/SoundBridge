@@ -11,7 +11,7 @@ sdk/audio/decode/
 ├── AudioStreamDecoder.*   # 流式解码器公开壳（interface 不变），内部转交泵/输出阶段
 ├── PlaybackTaskPump.*     # 播放任务泵：状态机、seek/stop、供给节拍、EOS/重连与错误分类
 ├── PcmOutputStage.*       # PCM 输出阶段：重采样、planar 交错、写 ring、段位置与计量
-├── CodecAdapter.*         # 码流适配器：四格式统一成 nextChunk 的 pull 接缝与适配器协议
+├── CodecAdapter.*         # 码流适配器：四格式统一成 nextChunk 的 pull 接缝、适配器协议与 codec 能力策略表
 ├── FLACDecode.*           # FLAC 专用路径
 └── VorbisDecode.*         # Vorbis 专用路径
 ```
@@ -24,6 +24,7 @@ sdk/audio/decode/
 | 流式 seek / stop / EOS | `PlaybackTaskPump.cpp` | 状态迁移、`m_seekRequestMs`、`m_abortDecode`、EOS 诊断与 LIVE 重连 |
 | 重采样 / 写入 ring / 段位置 | `PcmOutputStage.cpp` | 首帧规格覆盖、懒重采样器、seek 丢弃、位置与已解帧计量 |
 | 四格式包/帧拉取差异 | `CodecAdapter.cpp` | FLAC/Vorbis/PCM/FFmpeg 各自的 `nextChunk` 与 seek/flush 语义 |
+| codec 能力策略（适配器种类 / 格式信任 / 写入空间下限） | `CodecAdapter.h/.cpp` 的 `codecPolicyFor()` | 唯一策略表：`PlaybackTaskPump::start()` 存入 `m_policy`，`PcmOutputStage::beginTask()` 与 `createCodecAdapter()` 只消费结果 |
 | 同步整段解码入口 | `AudioDecodeProcess.cpp` | 经 `createCodecAdapter()` 拉取到 EOS（需要时 flush），planar 交错 / interleaved 拼接并重算时长 |
 | FLAC/Vorbis 特化路径 | `FLACDecode.*`, `VorbisDecode.*` | 由对应适配器持有；FLAC 支持包工厂与 DataSource，Vorbis 走 DataSource |
 | 回归入口 | `../../test/unit/test_decode.cpp`, `../../test/TestSdkSuite.cpp` | doctest 覆盖最全，旧回归覆盖基础 decode |
@@ -34,7 +35,8 @@ sdk/audio/decode/
 - 量测仪器的 FFmpeg 路径与播放链相同：逐包 `decodePacket()` + EOS 经适配器协议补一次冲刷，不再把包拼成整段交给 `decodePackets()` / parser。
 - `AudioStreamDecoder` 的 seek 不是同步完成语义；调用 `seekToMs()` 后要通过状态轮询和 ring drain 观察是否回到 `DECODING`/`EOS`。
 - codec 问题排查要先确认 extractor 给出的 `AudioCodecID`、`AudioSpec`、`extraData`、`blockAlign` 是否合理，再看 FFmpeg 报错。
-- 新格式的格式时序（定位 / EOS 冲刷与读诊断 / 背压）进 `CodecAdapter` 的协议方法（`seek` / `canPull` / `endOfStream`，参数经 `CodecAdapterHost` 回调调用方的原子动作）；不要再在接口上增加布尔策略位，也不要在泵、输出阶段或量测仪器里加 `if (codecId == ...)`。
+- 新格式的格式时序（定位 / EOS 冲刷与读诊断 / 背压）进 `CodecAdapter` 的协议方法（`seek` / `canPull` / `endOfStream`，参数经 `CodecAdapterHost` 回调调用方的原子动作）；不要再在接口上增加布尔策略位。
+- codec 能力事实（适配器种类、是否信任提取器声明的 PCM 格式、ring 写入空间下限）统一由 `CodecAdapter.cpp` 的 `codecPolicyFor(AudioCodecID, packetCount)` 计算并产出 `CodecPolicy`：`PlaybackTaskPump::start()` 存进 `m_policy` 并传给 `PcmOutputStage::beginTask()`，`createCodecAdapter()` 按 `policy.adapterKind` 分派。泵、输出阶段与量测仪器只查询 `CodecPolicy`，不要加 `if (codecId == ...)` 或新的策略分支。
 - 内部枚举值不要与 `sdk::ErrorCode` 枚举名同名（如 `ResampleFailed` / `ResampleInitFailed`）；`audit_invariants.py` 的「有码但不承诺上报」白名单按词边界全仓扫描 `sdk/`，同名会被当成新增上报点（改用 `ResamplerFailed` / `ResamplerInitFailed`）。
 
 ## ANTI-PATTERNS

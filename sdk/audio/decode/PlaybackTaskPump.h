@@ -2,6 +2,7 @@
 
 #include "../../ErrorCode.hpp"
 #include "AudioCommon.hpp"
+#include "CodecAdapter.h"
 #include "DecodeSupplyObserver.h"
 #include "ErrorUtils.h"
 #include "PcmOutputStage.h"
@@ -78,7 +79,6 @@ private:
     enum class EofAction { NotHandled, ContinueLoop, Error };
     class AdapterHost;
 
-    static size_t calculateMinWriteSpace(AudioCodecID codecId);
     void threadFunc();
     // P3 重连状态机：预算 + 无状态重开 + 规格一致性准入。
     ReconnectResult reconnectForLiveCore();
@@ -96,6 +96,8 @@ private:
     PcmOutputStage *m_output;
     ExtractorHelper *m_extractor;
     AudioCodecID m_codecID;
+    // codec 能力策略：start() 在控制线程算一次，解码线程与 canDecode() 只读。
+    CodecPolicy m_policy;
 
     std::atomic<StreamDecoderState> m_state;
     std::atomic<sdk::ErrorCode> m_errorCode;

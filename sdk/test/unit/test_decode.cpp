@@ -1616,3 +1616,85 @@ TEST_SUITE("CodecAdapterProtocol")
         CHECK(host.lastTarget == 1000);
     }
 }
+
+// codec 能力策略（CodecPolicy）的纯策略表契约：适配器种类、格式信任、写入空间档位
+// 只在 codecPolicyFor() 一处定义，泵与 PCM 输出阶段只读取它。
+TEST_SUITE("CodecPolicy")
+{
+    TEST_CASE("FLAC and Vorbis policies ignore the packet supply shape")
+    {
+        const size_t counts[] = { 0, 1, ExtractorHelper::kUnknownPacketCount };
+        for (size_t count : counts) {
+            const CodecPolicy flac = codecPolicyFor(AUDIO_CODEC_ID_FLAC, count);
+            CHECK(flac.adapterKind == CodecAdapterKind::Flac);
+            CHECK(flac.trustsExtractorPcmFormat == true);
+            CHECK(flac.minWriteSpaceBytes == 32 * 1024);
+
+            const CodecPolicy vorbis = codecPolicyFor(AUDIO_CODEC_ID_VORBIS, count);
+            CHECK(vorbis.adapterKind == CodecAdapterKind::Vorbis);
+            CHECK(vorbis.trustsExtractorPcmFormat == true);
+            CHECK(vorbis.minWriteSpaceBytes == 16 * 1024);
+        }
+    }
+
+    TEST_CASE("PCM policy selects the interleaved adapter only when packets exist")
+    {
+        const CodecPolicy none = codecPolicyFor(AUDIO_CODEC_ID_NONE, 0);
+        CHECK(none.adapterKind == CodecAdapterKind::None);
+        CHECK(none.trustsExtractorPcmFormat == true);
+        CHECK(none.minWriteSpaceBytes == 4 * 1024);
+
+        const CodecPolicy pcm = codecPolicyFor(AUDIO_CODEC_ID_NONE, 1);
+        CHECK(pcm.adapterKind == CodecAdapterKind::Pcm);
+        CHECK(pcm.trustsExtractorPcmFormat == true);
+        CHECK(pcm.minWriteSpaceBytes == 4 * 1024);
+
+        // NONE 且 count != 0 优先命中 PCM（kUnknownPacketCount 也是非零）。
+        const CodecPolicy unknown
+            = codecPolicyFor(AUDIO_CODEC_ID_NONE, ExtractorHelper::kUnknownPacketCount);
+        CHECK(unknown.adapterKind == CodecAdapterKind::Pcm);
+        CHECK(unknown.trustsExtractorPcmFormat == true);
+        CHECK(unknown.minWriteSpaceBytes == 4 * 1024);
+    }
+
+    TEST_CASE("MP3 and AAC policies pick FFmpeg and distrust the extractor PCM format")
+    {
+        const AudioCodecID codecs[] = { AUDIO_CODEC_ID_MP3, AUDIO_CODEC_ID_AAC };
+        for (AudioCodecID codecId : codecs) {
+            const CodecPolicy empty = codecPolicyFor(codecId, 0);
+            CHECK(empty.adapterKind == CodecAdapterKind::None);
+            CHECK(empty.trustsExtractorPcmFormat == false);
+            CHECK(empty.minWriteSpaceBytes == 8 * 1024);
+
+            const CodecPolicy one = codecPolicyFor(codecId, 1);
+            CHECK(one.adapterKind == CodecAdapterKind::Ffmpeg);
+            CHECK(one.trustsExtractorPcmFormat == false);
+            CHECK(one.minWriteSpaceBytes == 8 * 1024);
+
+            const CodecPolicy unknown
+                = codecPolicyFor(codecId, ExtractorHelper::kUnknownPacketCount);
+            CHECK(unknown.adapterKind == CodecAdapterKind::Ffmpeg);
+            CHECK(unknown.trustsExtractorPcmFormat == false);
+            CHECK(unknown.minWriteSpaceBytes == 8 * 1024);
+        }
+    }
+
+    TEST_CASE("Other codecs only get the FFmpeg adapter for unknown packet supply")
+    {
+        const CodecPolicy empty = codecPolicyFor(AUDIO_CODEC_ID_MP2, 0);
+        CHECK(empty.adapterKind == CodecAdapterKind::None);
+        CHECK(empty.trustsExtractorPcmFormat == false);
+        CHECK(empty.minWriteSpaceBytes == 4 * 1024);
+
+        const CodecPolicy one = codecPolicyFor(AUDIO_CODEC_ID_MP2, 1);
+        CHECK(one.adapterKind == CodecAdapterKind::None);
+        CHECK(one.trustsExtractorPcmFormat == false);
+        CHECK(one.minWriteSpaceBytes == 4 * 1024);
+
+        const CodecPolicy unknown
+            = codecPolicyFor(AUDIO_CODEC_ID_MP2, ExtractorHelper::kUnknownPacketCount);
+        CHECK(unknown.adapterKind == CodecAdapterKind::Ffmpeg);
+        CHECK(unknown.trustsExtractorPcmFormat == false);
+        CHECK(unknown.minWriteSpaceBytes == 4 * 1024);
+    }
+}

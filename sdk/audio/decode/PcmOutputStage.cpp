@@ -9,14 +9,6 @@
 
 #define LOG_TAG "PcmOutputStage"
 
-namespace {
-bool shouldTrustExtractorPcmFormat(AudioCodecID codecId)
-{
-    return codecId == AUDIO_CODEC_ID_NONE || codecId == AUDIO_CODEC_ID_FLAC
-        || codecId == AUDIO_CODEC_ID_VORBIS;
-}
-} // namespace
-
 PcmOutputStage::PcmOutputStage(AudioRingBuffer *ring, const AudioSpec &devSpec)
     : m_ring(ring)
     , m_devSpec(devSpec)
@@ -70,11 +62,11 @@ void PcmOutputStage::resetDeliveryObservation()
 }
 
 PcmOutputStage::InitOutcome PcmOutputStage::beginTask(ExtractorHelper *extractor,
-                                                      AudioCodecID codecId)
+                                                      const CodecPolicy &policy)
 {
     m_srcSpec = extractor->getAudioSpec();
 
-    if (!shouldTrustExtractorPcmFormat(codecId)) {
+    if (!policy.trustsExtractorPcmFormat) {
         m_srcSpec.format         = AudioFormatUnknown;
         m_srcSpec.bytesPerSample = 0;
     }

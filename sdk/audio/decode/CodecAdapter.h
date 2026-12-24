@@ -115,7 +115,23 @@ public:
     virtual const char *decodeErrorDetail() const { return "decode failed"; }
 };
 
-// 按 codec 与包供给形态选适配器；分支顺序与旧 threadFunc 的 if 链一致。
+// codec 能力策略（解码器内部）：同一个 codec 的适配器种类、是否信任提取器声明的 PCM 格式、
+// ring 写入空间下限，这三种事实统一由 codecPolicyFor() 计算；播放任务泵保存算好的策略值，
+// PCM 输出阶段与适配器工厂只消费它，不再各自 switch AudioCodecID。
+enum class CodecAdapterKind { None, Flac, Vorbis, Pcm, Ffmpeg };
+
+struct CodecPolicy {
+    CodecAdapterKind adapterKind;
+    bool trustsExtractorPcmFormat;
+    size_t minWriteSpaceBytes;
+};
+
+// 按 codec 与包供给形态（packetCount）计算能力策略；分支顺序与旧 createCodecAdapter /
+// calculateMinWriteSpace 的判定逐字一致（NONE 且 count != 0 走 PCM；unknown 或 MP3/AAC
+// 且有包走 FFmpeg；FLAC/VORBIS 忽略 packetCount）。
+CodecPolicy codecPolicyFor(AudioCodecID codecId, size_t packetCount);
+
+// 按 codec 与包供给形态选适配器；选型规则只经 codecPolicyFor() 一处，这里按策略种类实例化。
 // 返回 nullptr 表示提取器既不提供可识别的供给形态，按 decode failed 收场。
 std::unique_ptr<CodecAdapter> createCodecAdapter(AudioCodecID codecId, ExtractorHelper *extractor,
                                                  DecodeSupplyObserver *observer,
