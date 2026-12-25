@@ -61,8 +61,7 @@ struct AvformatInitResult {
 };
 
 // 一次 avformat init 只读扫描落进提取器的 O(1) 摘要（ADR 0003）：探测成功时由
-// ExtractorHelper::initAvformatExtractor 一次写入；ASF 的手写回退路径不经过探测，
-// 直接写同一份字段（fileSize 保持 0、不调用 finishLyrics，与迁移前等价）。
+// ExtractorHelper::initAvformatExtractor 一次写入。
 struct AvformatInitState {
     AvformatInitState();
     int64_t fileSize;
