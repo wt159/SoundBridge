@@ -35,6 +35,10 @@
 #include <unistd.h>
 #endif
 
+// 放在 winsock2 块之后：保持 winsock2 首次引入位置不变（见 test_http_source.cpp 的 include
+// 顺序纪律）
+#include "../../extractor/SocketSend.hpp"
+
 namespace sb_httpmock {
 
 // P0 静态 HTTP 点播数据源的契约测试。
@@ -944,7 +948,8 @@ namespace {
         {
             size_t sent = 0;
             while (sent < data.size()) {
-                const int n = ::send(s, data.data() + sent, (int)(data.size() - sent), 0);
+                const int n
+                    = socket_send::sendNoSigPipe(s, data.data() + sent, (int)(data.size() - sent));
                 if (n <= 0)
                     return false;
                 sent += (size_t)n;
@@ -956,6 +961,8 @@ namespace {
         // mock 线程卡死 → 析构 join 卡死 → 用例超时。select 可写探测 + 1s 超时：
         // 读端在拉就尽快推；1 s 推不出去就断开（客户端下一读表现为连接关闭），
         // mock 线程与析构永不卡死。LIVE 消费端把「连接关闭」当供给停滞，属规格内语义。
+        // 注意 select 可写只防背压阻塞，防不了断开后 send 抛 SIGPIPE（关闭的对端恒可写），
+        // 写保护统一由 socket_send::sendNoSigPipe（MSG_NOSIGNAL）负责，断开时返回 false 退出推流。
         static bool sendAllGuarded(Socket s, const std::string &data)
         {
             size_t sent = 0;
@@ -969,7 +976,8 @@ namespace {
                 const int ready = ::select((int)s + 1, nullptr, &wfds, nullptr, &tv);
                 if (ready <= 0 || !FD_ISSET(s, &wfds))
                     return false;
-                const int n = ::send(s, data.data() + sent, (int)(data.size() - sent), 0);
+                const int n
+                    = socket_send::sendNoSigPipe(s, data.data() + sent, (int)(data.size() - sent));
                 if (n <= 0)
                     return false;
                 sent += (size_t)n;

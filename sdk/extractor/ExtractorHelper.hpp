@@ -217,9 +217,8 @@ public:
     // 内嵌文本歌词原文（#655 / #656 / #657 / 执行票 #659 / #660）：探测期（init）由各格式
     // 把容器 adapter 读出的候选投进歌词收集口，末尾经 finishLyrics() 统一归一收口；无标签 /
     // 空白 / 被拒一律空串。9 个提取器不再各自 override：P1 五格式（mp3 / flac / m4a / ape /
-    // asf·wma，其中 asf 仅 avformat 主路径；手写回退路径空串）+ P2（aiff·aif / wav / ogg，
-    // 以及共享 MKVExtractor 的 mkv·mka·opus）。共享 MKVExtractor 的 w64 / au / nsp / amr、
-    // ASF 手写回退路径与网络源一律空串。
+    // asf·wma）+ P2（aiff·aif / wav / ogg，以及共享 MKVExtractor 的 mkv·mka·opus）。
+    // 共享 MKVExtractor 的 w64 / au / nsp / amr 与网络源一律空串。
     virtual std::string getLyrics() const { return m_lyrics; }
 
     // 观测点（规格第 5 节 / 票面 #56）：提取器 init 的只读扫描耗时，单位微秒。
@@ -286,7 +285,7 @@ protected:
 
     // avformat 四格式（ape / asf / m4a / mkv）的 init 收尾（ADR 0003）：
     // probe → 成功才写摘要 state → finishLyrics → normalizeAudioSpec；失败原样返回。
-    // 定义在 AvformatInitProbe.h（需要 probe 模板）；ASF 手写回退路径不经过这里。
+    // 定义在 AvformatInitProbe.h（需要 probe 模板）。
     template <typename Reader>
     sdk_utils::status_t initAvformatExtractor(DataSourceBase *source,
                                               const AvformatInitHooks *hooks,
