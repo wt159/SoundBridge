@@ -15,6 +15,8 @@
 // P3 共享 mock 在所有 sdk 头之后 include：HttpMocks 自带 winsock2，
 // wingdi 的 ERROR 宏会污染 StreamDecoderState::ERROR（保持原文件的展开顺序）。
 #include "../mocks/HttpMocks.hpp"
+// 同理放在 HttpMocks 之后：避免 SocketSend.hpp 里的 winsock2.h 提前引入 wingdi ERROR 宏
+#include <SocketSend.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -25,6 +27,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#ifndef _WIN32
+#include <signal.h>
+#endif
 #include <map>
 #include <memory>
 #include <string>
@@ -1569,5 +1574,141 @@ TEST_SUITE("ProbeSource")
         CHECK(resolved.extension == "wav");
         CHECK(resolved.source->initCheck() != sdk_utils::OK);
         CHECK(server.requestCount() == 0);
+    }
+}
+
+namespace {
+
+Socket openRawTcpClient(int port)
+{
+    Socket s = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (s == kInvalidSocket)
+        return kInvalidSocket;
+    // 用 mock 共享的跨平台 2s 接收超时：Windows 的 SO_RCVTIMEO 收 DWORD 毫秒，
+    // 不能直接传 struct timeval（tv_sec=2 在 Winsock 下会被读成 2ms）。
+    setRecvTimeout(s);
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    setLoopbackAddr(addr);
+    hostToNet16((uint16_t)port, &addr.sin_port);
+    if (::connect(s, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0) {
+        closeSocket(s);
+        return kInvalidSocket;
+    }
+    return s;
+}
+
+bool rawSendText(Socket s, const std::string &text)
+{
+    size_t sent = 0;
+    while (sent < text.size()) {
+        const int n = socket_send::sendNoSigPipe(s, text.data() + sent, (int)(text.size() - sent));
+        if (n <= 0)
+            return false;
+        sent += (size_t)n;
+    }
+    return true;
+}
+
+bool rawHttpGetSucceeds(int port, const std::string &path)
+{
+    Socket s = openRawTcpClient(port);
+    if (s == kInvalidSocket)
+        return false;
+    const std::string req
+        = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    bool ok = rawSendText(s, req);
+    std::string raw;
+    char buf[8192];
+    while (ok && raw.find("\r\n\r\n") == std::string::npos) {
+        const int n = ::recv(s, buf, (int)sizeof(buf), 0);
+        if (n <= 0) {
+            ok = false;
+            break;
+        }
+        raw.append(buf, (size_t)n);
+    }
+    closeSocket(s);
+    return ok && raw.compare(0, 12, "HTTP/1.1 200") == 0;
+}
+
+#ifndef _WIN32
+bool sigPipeStillDefault()
+{
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof(sa));
+    return ::sigaction(SIGPIPE, nullptr, &sa) == 0 && sa.sa_handler == SIG_DFL;
+}
+#else
+bool sigPipeStillDefault()
+{
+    return true;
+}
+#endif
+
+} // namespace
+
+TEST_SUITE("HttpMockResetSafety")
+{
+#ifndef _WIN32
+    TEST_CASE("sendNoSigPipe on a closed peer returns EPIPE without SIGPIPE")
+    {
+        // 前提：进程没有靠全局 signal(SIGPIPE, SIG_IGN) 掩盖 socket 写保护。
+        REQUIRE(sigPipeStillDefault());
+        int sv[2] = { -1, -1 };
+        REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        closeSocket(sv[1]); // 对端先关：下一次 send 必 Broken pipe
+
+        errno       = 0;
+        const int n = socket_send::sendNoSigPipe(sv[0], "x", 1);
+        CHECK(n == -1);
+        CHECK(errno == EPIPE);
+        CHECK(sigPipeStillDefault());
+        closeSocket(sv[0]);
+    }
+#endif
+
+    // 对应 sdk_unit_tests 在 ctest -j 下的偶发 SIGPIPE（崩溃栈：handleIcyStream →
+    // sendAllGuarded → send）：客户端正常 FIN 关闭（排空已收数据后 close，不触发 RST）时，
+    // Linux 下 FIN 后第 1 次 send 仍写入内核缓冲、对端内核随后回 RST，下一次推流 send 才拿到
+    // EPIPE 并发 SIGPIPE。旧 flags=0 在这里稳定触发 SIGPIPE（实测 3/3）；select 可写探测挡不住。
+    TEST_CASE("ICY sendAllGuarded survives clean client FIN and exits its push loop")
+    {
+        REQUIRE(!mp3FixtureBytes().empty());
+        const std::vector<uint8_t> &bytes = fixtureBytes();
+        REQUIRE(bytes.size() > 64);
+        MockHttpServer::Config cfg;
+        cfg.icyStreamPath = "/icy";
+        MockHttpServer server(bytes, cfg);
+        REQUIRE(server.port() > 0);
+
+        for (int round = 0; round < 4; ++round) {
+            Socket s = openRawTcpClient(server.port());
+            REQUIRE(s != kInvalidSocket);
+            REQUIRE(rawSendText(s,
+                                "GET /icy HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                "Icy-MetaData: 1\r\nConnection: close\r\n\r\n"));
+            char buf[4096];
+            bool gotHeader = false;
+            for (int i = 0; i < 100 && !gotHeader; ++i) {
+                const int n = ::recv(s, buf, (int)sizeof(buf), 0);
+                if (n <= 0)
+                    break;
+                if (std::string(buf, (size_t)n).find("\r\n\r\n") != std::string::npos)
+                    gotHeader = true;
+            }
+            REQUIRE(gotHeader);
+#ifdef MSG_DONTWAIT
+            // 非阻塞排空当前已到字节，保证 close() 发出的是 FIN 而非 unread-data RST。
+            while (::recv(s, buf, (int)sizeof(buf), MSG_DONTWAIT) > 0) { }
+#endif
+            closeSocket(s);
+
+            // 串行 serve 若能再服务下一条普通请求，即证明 ICY 推流循环在断开后已退出
+            // （sendAllGuarded 返回 false），既未抛 SIGPIPE 也未卡死（2s 接收超时兜底）。
+            CHECK(rawHttpGetSucceeds(server.port(), "/music.wav"));
+        }
+        CHECK(sigPipeStillDefault());
     }
 }

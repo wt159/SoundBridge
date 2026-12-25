@@ -14,6 +14,7 @@ sdk/extractor/
 ├── UrlSource.*               # URL 直通数据源（FFmpeg 原生 URL 层；HLS VOD / LIVE / ICY 共用）
 ├── ProbeSource.*             # http(s) 数据源分派单点（FileSource / HttpSource / UrlSource + 清单内容判定）
 ├── SourceUrlRules.hpp        # 网络源纯规则（URL 路径 / 扩展名 / 清单前缀与扩展名判定，无 I/O）
+├── SocketSend.hpp            # TCP send 统一 MSG_NOSIGNAL（socket_send::sendNoSigPipe，防断开后写抛 SIGPIPE）
 ├── AbortInterrupt.hpp        # 取消信号 → AVERROR_EXIT 的 interrupt_callback
 ├── AvformatPacketReader.*    # ape/asf/m4a/mkv 共用的 FFmpeg demux 读取面（AVIO / open / seek / 逐包读取）
 ├── AvformatInitProbe.*       # 上述四格式共用的 init 只读扫描（流事实→spec / 时长归属 / 可选钩子 / init 收尾）
@@ -53,6 +54,7 @@ sdk/extractor/
 - 四格式的 init 收尾统一走 `ExtractorHelper::initAvformatExtractor<Reader>`（定义在 `AvformatInitProbe.h`）：probe 成功才写 `AvformatInitState`（fileSize / spec / codec / bitRate / blockAlign / extradata，O(1) 摘要），再 `finishLyrics` + `normalizeAudioSpec`；提取器不要再存 7 个散成员或手写收尾。
 - 顺序包序列（`packetAt` / `seekPacketByte` / `packetBytePosition` + 懒建 Reader 的状态机）只在 `SequentialPacketSource<Reader>` 写一份：新顺序包格式提取器把「构造 Reader 的闭包（含懒建条件）、重开动作闭包、可选后处理」传给 `m_sequence`，在 init 末尾 `setStart` / `setSeek`，不要再复制 `m_nextPacketIndex` / `m_sequenceOffset` 或自己写游标守卫。
 - 网络源的 URL 路径 / 扩展名 / 清单前缀（BOM + 空白后 `#EXTM3U` / `<?xml`）规则只在 `SourceUrlRules.hpp` 定义：`HttpSource` / `UrlSource` / `ProbeSource` 共用，不要在适配器里再复制路径剥离或前缀判定。协议专属判定（`HttpSource` 的 Content-Type 与 host/port/Location 解析、`UrlSource` 的 VOD/LIVE 特征扫描与 master variant 复查）仍留各自 .cpp；http(s) 数据源分派（含 `.mpd` / https / ICY / 伪清单拒绝）只在 `ProbeSource::resolve()`，不要在 `MusicPlayList` 重写分支。
+- 自写 BSD socket 的 TCP send（`HttpSource` 请求、测试 `MockHttpServer` 响应与 ICY 推流）统一走 `SocketSend.hpp` 的 `socket_send::sendNoSigPipe`（`MSG_NOSIGNAL`）：对端 FIN 断开后 Linux 第 1 次 `send` 可能仍成功、下一次才返回 `EPIPE` 并抛 `SIGPIPE` 杀进程，`select` 可写探测也挡不住；不要改回 `flags=0`，也不要用全局 `signal(SIGPIPE, SIG_IGN)` 掩盖（会改变宿主程序信号语义）。
 - 内嵌文本歌词统一收尾：格式提取器只在 init 末尾调 `finishLyrics(m_dataSource)`，收集阶段把候选投进基类 `lyricsCollector()`；不要在派生类再放 `m_lyrics` / override `getLyrics()`，也不要自己打 `lyrics rejected` 日志（该日志只在 `ExtractorHelper.cpp`）。
 
 ## ANTI-PATTERNS

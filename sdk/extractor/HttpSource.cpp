@@ -24,6 +24,9 @@
 #include <unistd.h>
 #endif
 
+// 放在平台 socket 头之后：保持 winsock2 首次引入位置不变（不提前污染后续头宏）
+#include "SocketSend.hpp"
+
 #define LOG_TAG "HttpSource"
 
 using namespace sdk_utils;
@@ -111,7 +114,7 @@ bool sendAll(Socket s, const char *data, size_t len)
 {
     size_t sent = 0;
     while (sent < len) {
-        const int n = ::send(s, data + sent, (int)(len - sent), 0);
+        const int n = socket_send::sendNoSigPipe(s, data + sent, (int)(len - sent));
         if (n <= 0)
             return false;
         sent += (size_t)n;
