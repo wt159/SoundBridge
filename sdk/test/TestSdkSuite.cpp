@@ -1042,7 +1042,7 @@ bool test_extractor_spec()
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
         if (fixture.openOrSkip(
-                "\xe5\x8d\x81\xe4\xb8\x83\xe5\xb2\xb3-\xe9\x99\xb6\xe5\x96\x86.96.wma", ".wma",
+                "\xe5\x8d\x81\xe4\xb8\x83\xe5\xb2\x81-\xe9\x99\xb6\xe5\x96\x86.96.wma", ".wma",
                 "ExtractorSpec wma", src, ext)) {
             ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec wma initCheck");
             if (ext && ext->initCheck() == sdk_utils::OK) {
