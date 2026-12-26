@@ -112,8 +112,12 @@ _Avoid_: 「播放任务状态」「播放模式」「流式状态」
 一次播放任务内部的进度状态（空闲 / 解码中 / 定位中 / 已到末尾 / 出错），只供 SDK 内部判断静默窗口、取消时机与 EOS 汇总，不对外呈现。
 _Avoid_: 「播放状态」「解码状态」
 
+**切歌会话（SwitchSession）**：
+`sdk/SwitchSession.h` / `SwitchSession.cpp` 的 `SwitchSession`：一次切歌事务状态的唯一持有者，收编 `m_generation`、4 相 `m_phase`（`Idle / Opening / Pending / Settling`）、`m_everPending`、`m_origin`、`m_candidateUids` + 游标 `m_cursor`、`m_randomBag`（布尔：本请求是否走洗牌袋，注意与列表层的洗牌袋对象同名区分）/ `m_randomAllowReshuffle`、`m_playOverride`、`m_failureTerminal`、`m_opSeq` / `m_activeOpId`，以及唯一原子 `m_pendingFlag`（只在私有 `transitionTo` 内与 `m_phase` 成对改写，`isPending()` 读它，`MusicPlayList::switchPending()` 直接读 `isPending()`）。它是纯内存状态机：`step(Event) → Decision`（8 种 `Event` / 7 种 `Decision`，全为枚举、标量、`std::vector<uint64_t>` 与值结构字段），不碰 `MusicProperties`、租约、解码器、设备或回调；洗牌袋本体与取牌（`m_randomBag.pickNext`）、建任务、错误上报、`publishSelection` 都在外层泵 `MusicPlayList::runSwitchPump` 执行。提交与失败终态真值表由静态函数 `decideCommit` / `decideTerminal` 给出，播放器侧唯一执行器是 `MusicPlayer::Impl::applySwitchOutcome`（在控制队列读本地事实 `playingNow` / `deviceOpen` 后执行）。重入安全模型 = 状态先落定再返回决策 + `opId` 守卫 5 种回喂事件 + `PublishSelection` / `EmitSettlement` 自携带快照、执行完外部回调后不回喂。
+_Avoid_: 「切歌门闩布尔」「pending 镜像」——旧 `m_switching` 与 `m_switchPending` 原子镜像均已删除；`switchPending()` 不是第二份镜像，EOS 前进投递去重由队列内普通 `bool m_autoAdvancePosted` 加 `switchPending()` 承担
+
 **当前播放会话**：
-`MusicPlayer.cpp` 内 Impl 私有的 `CurrentPlayback`：唯一持有当前曲目（加锁）并回答三个问题——当前曲目是谁、这个播放任务是否属于它、某 uid 是否仍是当前曲目；另配一个共用切歌入口（切歌理由 + 列表调用）与编辑命令后的当前下标补发收尾。发布点写当前曲目、清空列表清它；任务归属只比 uid（index 会被压缩重排就地改掉）。各调用点不再各自加锁拷贝或手写 uid 比较。
+`MusicPlayer.cpp` 内 Impl 私有的 `CurrentPlayback`：唯一持有当前曲目（加锁）并回答三个问题——当前曲目是谁、这个播放任务是否属于它、某 uid 是否仍是当前曲目；另配编辑命令后的当前下标补发收尾（`notifyCurrentIndexIfShifted`）。发布点写当前曲目（列表回调 `putMusicPlayListCurBuf` 内 `publish`）、清空列表清它；任务归属只比 uid（index 会被压缩重排就地改掉）。切歌动作不挂在它名下：切歌由 `MusicPlayer::Impl::performSegmentSwitch` 调列表层富结果入口 `nextCall` / `previousCall` / `setCurrentIndexCall` 等进入 `SwitchSession` 会话，提交 / 终态统一交 `applySwitchOutcome` 执行。各调用点不再各自加锁拷贝或手写 uid 比较。
 _Avoid_: 「当前曲目字段」「播放指针」——前者暗示裸成员而非唯一读口，后者容易与播放位置混淆
 
 **位置会话**：
@@ -123,11 +127,11 @@ _Avoid_: 「位置缓存」「进度锁」——前者暗示可旧可新，后�
 ## 错误恢复
 
 **自动跳过恢复**：
-一条错误已上报（`onError` 已发出）、设备已按该错误入口清理之后，决定「是否自动跳到下一条可播曲目」并推进它的共用流程：可跳时记下触发曲目 uid、异步调用 `skipToNextPlayable()`；进入等待期就登记**恢复终态**给 `onPendingSwitchSettled`，成功则 `_play()`。错误日志、`markTrackFailed` 与设备清理都在各自的错误入口，不属于恢复流程；切歌门闩（解码入口）与跳过失败预算（播放列表入口）按入口类型在恢复流程内处理。
+一条错误已上报（`onError` 已发出）、设备已按该错误入口清理之后，决定「是否自动跳到下一条可播曲目」并推进它的共用流程（`MusicPlayer::Impl::recoverFromError`）：不可跳时直接 `updatePlayState` 落终态（解码错误 `PausedState`、播放列表错误 `StoppedState`）；可跳时（仅播放列表入口递增跳过失败预算 `m_skipFailures`）把**恢复终态**编码为 `SwitchFailureTerminal`（解码 `Paused`、播放列表 / 设备 `Stopped`）捕获进异步 lambda，投递到控制队列先校验 `guardUid` 仍是当前曲目，再调 `m_musicList->skipCall(failureTerminal)`（`skipToNextPlayable()` 是传 `Paused` 的薄包装）。`failureTerminal` 经 `SwitchRequest.failureTerminal` 交给 `SwitchSession` 会话持有，同步失败与 pending 失败共用：非 pending 当场交 `applySwitchOutcome` 调 `decideCommit`（成功 `autoPlay=true` 则 `_play()`）或 `decideTerminal`（失败落 `RestorePaused` / `RestoreStopped`），pending 则由 `onPendingSwitchSettled` 回调同一执行器收口。错误日志、`markTrackFailed` 与设备清理都在各自的错误入口，不属于恢复流程；跳过失败预算按入口类型在恢复流程内处理（旧解码入口切歌门闩已删）。
 _Avoid_: 「重试」「错误处理」——同一曲不会重试，错误码、文案与日志格式也不归它描述
 
 **恢复终态**：
-自动跳过不能发生时（关闭、预算耗尽、无落点或等待期重开失败）播放器落到的对外状态，只有两种：解码错误落**已暂停**（停在坏处、保留位置），播放列表错误落**已停止**。取值是既有 `MusicPlayerState` 值，`m_pendingSkipTerminal` 只是异步任务把它带到 `onPendingSwitchSettled(Failed, AutoSkip)` 的寄存位。
+自动跳过失败（不可跳、无落点或重开失败）时播放器落到的对外状态，只有两种：解码错误落**已暂停**（停在坏处、保留位置），播放列表错误落**已停止**。取值是既有 `MusicPlayerState` 值（`PausedState` / `StoppedState`）；随切歌会话携带的编码是 `SwitchFailureTerminal {NotApplicable, Paused, Stopped}`（`NotApplicable` 在 AutoSkip 下按 `Paused` 处理），经 `SwitchRequest.failureTerminal` 存进 `SwitchSession::m_failureTerminal`（旧 `m_pendingSkipTerminal` 寄存位已删），终态时由 `SwitchSession::decideTerminal` 输出 `RestorePaused` / `RestoreStopped`，再由 `applySwitchOutcome` 调 `updatePlayState` 落地；若用户在 pending 期已 `pause()`（`playOverride == Pause`）则豁免落 `Keep`、严格零状态写入。
 _Avoid_: 「错误状态」——`MusicPlayerState` 没有错误态，错误只由 `onError` 上报
 
 ## 曲目列表快照

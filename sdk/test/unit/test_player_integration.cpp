@@ -1298,7 +1298,7 @@ TEST_SUITE("MusicPlayer Interactive Paths")
 
         const size_t q0 = player.queuedBytesForTest();
         player.setCurrentIndex(99); // 越界：setCurrentIndexSync 返回 false，切换不发生
-        // 给控制队列一个执行窗口：失败分支会走 endSegmentSwitch(false)，不清队列。
+        // 给控制队列一个执行窗口：失败分支走 applySwitchOutcome → Keep，不清队列。
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         const size_t q1 = player.queuedBytesForTest();
 

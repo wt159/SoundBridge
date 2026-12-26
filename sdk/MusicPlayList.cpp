@@ -176,24 +176,15 @@ namespace {
 
 } // namespace
 
-// pending 切歌的请求状态（ADR 0020）。IO 线程只写 lease / status 两个字段，
-// 控制线程在 commit 时读；两者之间由 runBounded 的完成标志或 WorkQueue 回投
-// 任务建立 happens-before（互斥量与队列锁）。
-struct MusicPlayList::PendingSwitch {
-    uint64_t generation = 0;
-    uint64_t uid        = 0;
-    MusicPropertiesPtr properties;
+// 一次有界 open 的资源槽（ADR 0020 / 候选 04 Q11）。IO 线程只写 lease / status 两个字段，
+// 控制线程在 runBounded 完成或 WorkQueue 回投任务里读；两者之间由 runBounded 的完成标志
+// 或队列锁建立 happens-before（与旧 PendingSwitch 同一可见性模型）。job 只捕获其 weak_ptr。
+struct MusicPlayList::OpenJobSlot {
+    uint64_t opId = 0;
+    MusicPropertiesPtr target;
     std::shared_ptr<SourceLease> lease;
     sdk_utils::status_t status = sdk_utils::UNKNOWN_ERROR;
-    SwitchOrigin origin        = SwitchOrigin::User;
-    // 自动跳过 / 段末前进的剩余候选（candidateUids 是冻结的候选 uid 序，nextCandidate 是
-    // 下一个要试的位置；续做按 uid 解析，不受等待期 compaction 下标重编号影响）。
-    std::vector<uint64_t> candidateUids;
-    size_t nextCandidate = 0;
-    // Random 的续做不走冻结的 candidateUids（ADR 0022 决策 3）：失败后「再取 1 条」即可。
-    bool randomBag       = false;
-    std::chrono::steady_clock::time_point begin;
-    // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新。
+    // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新（ADR 0020）。
     std::string traceId;
     std::string path;
     int index = -1;
@@ -313,8 +304,6 @@ MusicPlayList::MusicPlayList(MusicPlayListCallback *callback, WorkQueue *wq, Aud
     , m_nextUid(1)
     , m_openExecutor(new SwitchOpenExecutor())
     , m_scanExecutor(new ScanExecutor())
-    , m_switchPending(false)
-    , m_switchGeneration(0)
 {
     m_musicListProperties.clear();
     LOG_INFO(LOG_TAG, "MusicPlayList construct");
@@ -461,29 +450,59 @@ MusicPlaybackMode MusicPlayList::playbackMode() const
 
 bool MusicPlayList::nextSync()
 {
-    if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
-        return false;
-    }
-    return selectTrack((m_selectMusicProperties->index + 1) % m_count.load());
+    return nextCall().accepted;
 }
 
 bool MusicPlayList::previousSync()
 {
-    if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
-        return false;
-    }
-    return selectTrack((m_selectMusicProperties->index + m_count.load() - 1) % m_count.load());
+    return previousCall().accepted;
 }
 
 bool MusicPlayList::setCurrentIndexSync(int index)
 {
-    if (m_count.load() == 0) {
-        return false;
+    return setCurrentIndexCall(index).accepted;
+}
+
+SwitchCallResult MusicPlayList::runSwitchRequest(const SwitchRequest &request)
+{
+    SwitchSession::Event event(SwitchSession::Event::Kind::Request);
+    event.request = request;
+    return runSwitchPump(event);
+}
+
+SwitchCallResult MusicPlayList::nextCall()
+{
+    SwitchRequest request(SwitchOrigin::User);
+    const size_t count = m_count.load();
+    if (count == 0 || m_selectMusicProperties == nullptr) {
+        return SwitchCallResult(); // 守卫丢弃：不触碰任何在途会话
     }
-    if (index < 0 || static_cast<size_t>(index) >= m_musicListProperties.size()) {
-        return false;
+    const size_t index = (m_selectMusicProperties->index + 1) % count;
+    request.candidateUids.push_back(m_musicListProperties.at(index)->uid);
+    return runSwitchRequest(request);
+}
+
+SwitchCallResult MusicPlayList::previousCall()
+{
+    SwitchRequest request(SwitchOrigin::User);
+    const size_t count = m_count.load();
+    if (count == 0 || m_selectMusicProperties == nullptr) {
+        return SwitchCallResult();
     }
-    return selectTrack(static_cast<size_t>(index));
+    const size_t index = (m_selectMusicProperties->index + count - 1) % count;
+    request.candidateUids.push_back(m_musicListProperties.at(index)->uid);
+    return runSwitchRequest(request);
+}
+
+SwitchCallResult MusicPlayList::setCurrentIndexCall(int index)
+{
+    if (m_count.load() == 0 || index < 0
+        || static_cast<size_t>(index) >= m_musicListProperties.size()) {
+        return SwitchCallResult();
+    }
+    SwitchRequest request(SwitchOrigin::User);
+    request.candidateUids.push_back(m_musicListProperties.at(static_cast<size_t>(index))->uid);
+    return runSwitchRequest(request);
 }
 
 void MusicPlayList::setTraceId(const std::string &traceId)
@@ -494,60 +513,79 @@ void MusicPlayList::setTraceId(const std::string &traceId)
 
 bool MusicPlayList::advanceToNextTrack()
 {
-    if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
-        return false;
-    }
-
-    const size_t count        = m_count.load();
-    const size_t currentIndex = m_selectMusicProperties->index;
-    // 段末前进与自动跳过共用同一个候选循环（ADR 0020）：Pending 也算「已接受」，
-    // 失败时由 settlePendingFailure 从剩余候选继续。候选序直接记 uid（候选 04 Q4）。
-    std::vector<uint64_t> candidateUids;
-    switch (m_playbackMode.load()) {
-    case MusicPlaybackMode::CurrentItemOnce:
-        return false;
-    case MusicPlaybackMode::CurrentItemInLoop:
-        candidateUids.push_back(m_musicListProperties.at(currentIndex)->uid);
-        break;
-    case MusicPlaybackMode::Sequential:
-        for (size_t index = currentIndex + 1; index < count; ++index) {
-            candidateUids.push_back(m_musicListProperties.at(index)->uid);
-        }
-        break;
-    case MusicPlaybackMode::Loop:
-        for (size_t step = 1; step <= count; ++step) {
-            candidateUids.push_back(m_musicListProperties.at((currentIndex + step) % count)->uid);
-        }
-        break;
-    case MusicPlaybackMode::Random:
-        // 洗牌袋（ADR 0022 决策 1–4/13）：懒建、一次一条、失败续取、袋空时内联重洗一次。
-        return tryRandomCandidates(SwitchOrigin::EndOfStream);
-    }
-    return tryCandidates(candidateUids, 0, SwitchOrigin::EndOfStream);
+    return advanceCall().accepted;
 }
 
 bool MusicPlayList::skipToNextPlayable()
 {
+    // 无参薄包装传 Paused（等于旧 m_pendingSkipTerminal 初值 PausedState，Q11 锁定）；
+    // MusicPlayer::recoverFromError 显式调 skipCall(decode ? Paused : Stopped)。
+    return skipCall(SwitchFailureTerminal::Paused).accepted;
+}
+
+SwitchCallResult MusicPlayList::advanceCall()
+{
+    SwitchCallResult early;
+    early.origin = SwitchOrigin::EndOfStream;
     if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
-        return false;
+        return early;
     }
-    // 自动跳过与段末前进同源（ADR 0022 决策 11）：Random 下不再保留顺序环这条
-    // 第二候选来源。非 Random 维持下面的顺序环，一字不动。
+    const size_t count        = m_count.load();
+    const size_t currentIndex = m_selectMusicProperties->index;
+    SwitchRequest request(SwitchOrigin::EndOfStream);
+    switch (m_playbackMode.load()) {
+    case MusicPlaybackMode::CurrentItemOnce:
+        return early;
+    case MusicPlaybackMode::CurrentItemInLoop:
+        request.candidateUids.push_back(m_musicListProperties.at(currentIndex)->uid);
+        break;
+    case MusicPlaybackMode::Sequential:
+        for (size_t index = currentIndex + 1; index < count; ++index) {
+            request.candidateUids.push_back(m_musicListProperties.at(index)->uid);
+        }
+        break;
+    case MusicPlaybackMode::Loop:
+        for (size_t step = 1; step <= count; ++step) {
+            request.candidateUids.push_back(
+                m_musicListProperties.at((currentIndex + step) % count)->uid);
+        }
+        break;
+    case MusicPlaybackMode::Random:
+        // 洗牌袋（ADR 0022 决策 1–4/13）：取牌与 burst 纪律由 SwitchSession 驱动、泵执行 pickNext。
+        request.randomBag = true;
+        return runSwitchRequest(request);
+    }
+    if (request.candidateUids.empty()) {
+        return early; // 尾部无候选：直接未接受，不顶替任何在途会话
+    }
+    return runSwitchRequest(request);
+}
+
+SwitchCallResult MusicPlayList::skipCall(SwitchFailureTerminal failureTerminal)
+{
+    SwitchCallResult early;
+    early.origin          = SwitchOrigin::AutoSkip;
+    early.failureTerminal = failureTerminal;
+    if (m_count.load() == 0 || m_selectMusicProperties == nullptr) {
+        return early;
+    }
+    // 自动跳过与段末前进同源（ADR 0022 决策 11）：Random 下走洗牌袋，非 Random 维持顺序环。
+    SwitchRequest request(SwitchOrigin::AutoSkip, std::vector<uint64_t>(), false, failureTerminal);
     if (m_playbackMode.load() == MusicPlaybackMode::Random) {
-        return tryRandomCandidates(SwitchOrigin::AutoSkip);
+        request.randomBag = true;
+        return runSwitchRequest(request);
     }
     const size_t count      = m_musicListProperties.size();
     const size_t startIndex = m_selectMusicProperties->index;
-    // step 从 1 开始且最多 count-1：本曲已经在播/已失败，绕回它自己就是「同一曲重试第二次」，
-    // 也会让两首坏曲互相跳过变成死循环（规格 8.2 / 实现清单 21）。
-    std::vector<uint64_t> candidateUids;
-    candidateUids.reserve(count > 0 ? count - 1 : 0);
+    // step 从 1 开始且最多 count-1：绕回本曲等于「同一曲重试第二次」，也会两首坏曲互跳死循环。
+    request.candidateUids.reserve(count > 0 ? count - 1 : 0);
     for (size_t step = 1; step < count; ++step) {
-        candidateUids.push_back(m_musicListProperties.at((startIndex + step) % count)->uid);
+        request.candidateUids.push_back(m_musicListProperties.at((startIndex + step) % count)->uid);
     }
-    // 失败终态由调用方决定（解码错误落 Paused、设备错误落 Stopped），候选循环本身
-    // 只负责接受意图与续做。
-    return selectFirstPlayable(candidateUids, SwitchOrigin::AutoSkip);
+    if (request.candidateUids.empty()) {
+        return early;
+    }
+    return runSwitchRequest(request);
 }
 
 std::vector<uint64_t> MusicPlayList::seatingOrder(size_t p)
@@ -558,98 +596,34 @@ std::vector<uint64_t> MusicPlayList::seatingOrder(size_t p)
         return candidateUids;
     }
     candidateUids.reserve(count);
-    // Sequential / Loop / 单曲模式：从删除点起的环形 uid 序。单曲模式在补位语境下
-    // 退化为顺序补位序——「尾部即止」约束的是自动前进，不是「必须有当前曲目」。
-    // Random 不在这里造序（ADR 0022 决策 9/11）：补位改从洗牌袋取，见 selectSeatReplacement。
+    // Sequential / Loop / 单曲模式：从删除点起的环形 uid 序（Random 走洗牌袋，不在这里造序）。
     for (size_t step = 0; step < count; ++step) {
         candidateUids.push_back(m_musicListProperties.at((p + step) % count)->uid);
     }
     return candidateUids;
 }
 
-// 删除当前曲目后的补位（ADR 0022 决策 9/11）：Random 从袋取，其余模式用环形序。
-bool MusicPlayList::selectSeatReplacement(size_t position)
+SwitchCallResult MusicPlayList::seatReplacementCall(size_t position)
 {
+    SwitchRequest request(SwitchOrigin::SeatReplacement);
     if (m_playbackMode.load() == MusicPlaybackMode::Random) {
-        return tryRandomCandidates(SwitchOrigin::SeatReplacement);
+        request.randomBag = true;
+    } else {
+        request.candidateUids = seatingOrder(position);
     }
-    return selectFirstPlayable(seatingOrder(position), SwitchOrigin::SeatReplacement);
-}
-
-// 三入口共用的取牌循环（决策 3/10/11）：只负责「取一张 → 交给既有 tryCandidates」，
-// 跳过失败 / beginSwitch / 失败记账 / pending / publishSelection 一律复用那一份实现，
-// 不再复制第二份候选循环。
-bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
-{
-    // 袋以 uid 记账；重洗时按当前列表序取快照（跳过空项），本轮新增 / 重排靠下一次重建吸收。
-    std::vector<uint64_t> allUids;
-    allUids.reserve(m_musicListProperties.size());
-    for (const MusicPropertiesPtr &entry : m_musicListProperties) {
-        if (entry != nullptr) {
-            allUids.push_back(entry->uid);
-        }
+    SwitchCallResult result;
+    if (request.randomBag || !request.candidateUids.empty()) {
+        result = runSwitchRequest(request);
+    } else {
+        result.origin = SwitchOrigin::SeatReplacement;
     }
-    const uint64_t currentUid
-        = m_selectMusicProperties != nullptr ? m_selectMusicProperties->uid : 0;
-    bool allowReshuffle = true;
-    uint64_t uid        = 0;
-    while (m_randomBag.pickNext(allUids, currentUid, m_playbackMode.load(), m_modeGeneration.load(),
-                                allowReshuffle, uid)) {
-        // 失败续取不再重洗：袋空即「本轮全部条目均已提供」，中途重洗只会制造本轮内重复。
-        allowReshuffle               = false;
-        MusicPropertiesPtr candidate = findTrackByUid(uid);
-        if (candidate == nullptr) {
-            continue; // 防御：同线程内不会发生
-        }
-        // 取牌已经把 uid 从袋中消费掉（游标推进），这里失败只是 tryCandidates 的兜底跳过。
-        const std::vector<uint64_t> single(1, uid);
-        if (!tryCandidates(single, 0, origin)) {
-            continue; // 失败已由 tryCandidates 记账；继续取下一张
-        }
-        if (m_pendingSwitch != nullptr) {
-            // Random 不重放冻结的下标序（决策 3）：续做时再取 1 条。
-            m_pendingSwitch->randomBag = true;
-        }
-        return true;
+    result.editOutcome      = result.accepted ? PlaylistEditOutcome::CurrentReplaced
+                                              : PlaylistEditOutcome::CurrentCleared;
+    result.clearedSelection = (result.editOutcome == PlaylistEditOutcome::CurrentCleared);
+    if (result.editOutcome == PlaylistEditOutcome::CurrentCleared) {
+        m_selectMusicProperties.reset();
     }
-    return false;
-}
-
-bool MusicPlayList::selectFirstPlayable(const std::vector<uint64_t> &candidateUids,
-                                        SwitchOrigin origin)
-{
-    return tryCandidates(candidateUids, 0, origin);
-}
-
-bool MusicPlayList::tryCandidates(const std::vector<uint64_t> &candidateUids, size_t from,
-                                  SwitchOrigin origin)
-{
-    for (size_t i = from; i < candidateUids.size(); ++i) {
-        const uint64_t uid           = candidateUids[i];
-        // 按 uid 解析而非冻结下标：等待期 compaction 不会让游标错位到别的条目；
-        // 候选已被删除（不在列表）或已失败则跳过本条、继续下一候选（候选 04 Q4）。
-        MusicPropertiesPtr candidate = findTrackByUid(uid);
-        if (candidate == nullptr || isTrackFailed(uid)) {
-            continue;
-        }
-        const SwitchStart start = beginSwitch(candidate, origin);
-        if (start == SwitchStart::Failed) {
-            markTrackFailed(candidate->uid);
-            continue;
-        }
-        if (start == SwitchStart::Pending) {
-            // 等待期失败后从下一个候选继续（ADR 0020 决策 4）；一次用户命令
-            // 只产生一个最终结果，中间候选不产生可见的切换事件。
-            if (m_pendingSwitch != nullptr) {
-                m_pendingSwitch->candidateUids = candidateUids;
-                m_pendingSwitch->nextCandidate = i + 1;
-            }
-            return true;
-        }
-        publishSelection(candidate);
-        return true;
-    }
-    return false;
+    return result;
 }
 
 void MusicPlayList::publishPlaylist()
@@ -1054,22 +1028,31 @@ void MusicPlayList::_removeTrack(int index)
 
 PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
 {
+    return removeTrackCall(index).editOutcome;
+}
+
+SwitchCallResult MusicPlayList::removeTrackCall(int index)
+{
     if (index < 0 || static_cast<size_t>(index) >= m_musicListProperties.size()) {
         LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, currentTraceId(),
                            "removeTrack dropped: index=%d out of range (size=%zu)", index,
                            m_musicListProperties.size());
-        return PlaylistEditOutcome::Dropped;
+        SwitchCallResult dropped;
+        dropped.editOutcome = PlaylistEditOutcome::Dropped;
+        return dropped;
     }
     const size_t position      = static_cast<size_t>(index);
     MusicPropertiesPtr removed = m_musicListProperties[position];
     const bool isCurrent       = (removed == m_selectMusicProperties);
 
-    // pending 目标被删：作废在途切换（ADR 0020 决策 3——commit 守卫的 uid 校验
-    // 是第二道防线）。若作废的是补位切换，「列表非空必有当前曲目」的不变量由
-    // 本次删除的补位序重新建立（见下面的 !isCurrent 分支）。
+    // pending 目标被删：作废在途切换（候选 04 Q14-4：只有被删条目 uid 正是当前 pending
+    // 目标 uid 时才触发 Cancel；删候选序里其他非目标项或旧当前项不直接 Cancel，由续做
+    // uid 解析跳过或随后的补位 Request 顶替接管）。
+    // 若作废的是补位切换，「列表非空必有当前曲目」的不变量由本次删除的补位序重新建立。
     bool pendingSeatCancelled = false;
-    if (m_pendingSwitch != nullptr && m_pendingSwitch->uid == removed->uid) {
-        pendingSeatCancelled = (m_pendingSwitch->origin == SwitchOrigin::SeatReplacement);
+    if (m_switchSession.isPending() && m_activeAttempt.target != nullptr
+        && m_activeAttempt.target->uid == removed->uid) {
+        pendingSeatCancelled = (m_activeAttempt.origin == SwitchOrigin::SeatReplacement);
         cancelPendingSwitch();
     }
 
@@ -1091,24 +1074,22 @@ PlaylistEditOutcome MusicPlayList::removeTrackSync(int index)
                 || findTrackByUid(m_selectMusicProperties->uid) == nullptr)) {
             // 被作废的补位 pending 意味着旧当前曲目已删、新落点未落地：重新补位
             // （可能同步 commit，也可能又转 pending），与 isCurrent 分支同构。
-            if (selectSeatReplacement(position)) {
-                return PlaylistEditOutcome::CurrentReplaced;
-            }
-            m_selectMusicProperties.reset();
-            return PlaylistEditOutcome::CurrentCleared;
+            return seatReplacementCall(position);
         }
-        return PlaylistEditOutcome::RemovedOther;
+        SwitchCallResult removedOther;
+        removedOther.editOutcome = PlaylistEditOutcome::RemovedOther;
+        return removedOther;
     }
     if (m_musicListProperties.empty()) {
         m_selectMusicProperties.reset();
-        return PlaylistEditOutcome::CurrentCleared;
+        SwitchCallResult cleared;
+        cleared.origin           = SwitchOrigin::SeatReplacement;
+        cleared.clearedSelection = true;
+        cleared.editOutcome      = PlaylistEditOutcome::CurrentCleared;
+        return cleared;
     }
     // 补位不是 next（ADR 0018 §3）：只要列表非空就必须有当前曲目。
-    if (!selectSeatReplacement(position)) {
-        m_selectMusicProperties.reset();
-        return PlaylistEditOutcome::CurrentCleared;
-    }
-    return PlaylistEditOutcome::CurrentReplaced;
+    return seatReplacementCall(position);
 }
 
 void MusicPlayList::_clearPlaylist()
@@ -1195,29 +1176,6 @@ bool MusicPlayList::setPlaylistOrderSync(const std::vector<int> &order)
     }
     publishPlaylist();
     return true;
-}
-
-bool MusicPlayList::selectTrack(size_t index)
-{
-    if (m_count.load() == 0 || index >= m_musicListProperties.size()) {
-        return false;
-    }
-
-    MusicPropertiesPtr next = m_musicListProperties.at(index);
-    // 切歌窗口：旧任务只置取消位并移入退役槽（不 join，旧 ring 保活到回收），
-    // 新任务用新的 ring，所以上一首的 PCM 不可能流进下一首（规格 §5.1 / 4.1 切歌行）。
-    // ADR 0020：重开可能超窗转 pending——此时「意图已接受」但尚未 commit，
-    // 选中项与当前任务都保持旧值，发布留给 onSwitchOpenCompleted。
-    switch (beginSwitch(next, SwitchOrigin::User)) {
-    case SwitchStart::Failed:
-        return false;
-    case SwitchStart::Pending:
-        return true;
-    case SwitchStart::Committed:
-        publishSelection(next);
-        return true;
-    }
-    return false;
 }
 
 void MusicPlayList::_next()
@@ -1364,9 +1322,9 @@ bool MusicPlayList::replacePlaybackTask(const MusicPropertiesPtr &musicPropertie
 
     // play-from-stop 的重开（首播、暂停后任务已死的恢复）仍在本线程同步执行：
     // 这是调用方自己的命令在等自己的 open，不在 ADR 0020 的「切歌重开」范围内
-    // （切歌路径一律走 beginSwitch，见决策 1；慢盘上首播等待属于既有行为）。
-    // 重开在退役之前（#276 / 规格 player-state-contract.md §4.1「播放期重开失败」）：
-    // acquire() 失败时旧任务未被退役，当前曲目继续播放、设备队列不清空。
+    // （切歌路径一律走 SwitchSession + runSwitchPump 有界等待，见决策
+    // 1；慢盘上首播等待属于既有行为）。 重开在退役之前（#276 / 规格 player-state-contract.md
+    // §4.1「播放期重开失败」）： acquire() 失败时旧任务未被退役，当前曲目继续播放、设备队列不清空。
     SourceLease lease(processProperties.source);
     if (!lease.valid()) {
         reportPlaybackOpenFailure(musicProperties, lease.status());
@@ -1427,205 +1385,280 @@ bool MusicPlayList::installSwitchTask(const MusicPropertiesPtr &musicProperties,
     return true;
 }
 
-// 提交一次切歌重开请求并做有界等待（ADR 0020 决策 1）。
-MusicPlayList::SwitchStart MusicPlayList::beginSwitch(const MusicPropertiesPtr &musicProperties,
-                                                      SwitchOrigin origin)
+// 切歌唯一驱动泵（候选 04 Q6/Q11/Q15）：同步、转 pending、异步回投续做全部走同一个 while 循环。
+// 三条铁律的物理落点：
+// 1) 发布序：CommitFinished{ok=true} 的 step 已先清 pending 标志并归 Idle，泵才调 publishSelection
+//    发 TC，紧接着按 d.thenEmitSettlement 调 onPendingSwitchSettled（先 TC 后 settlement
+//    相邻两行）。
+// 2) 续做同步 commit 不漏结算：m_everPending 一旦 true 直到会话终结，续做 PublishSelection 自带
+//    thenEmitSettlement=true 与 info 快照——不再需要 settlePendingFailure 事后补丁。
+// 3) 重入安全：回调前把 target/status 快照到栈局部、先清外层已移交资源引用；终态分支执行完外部
+//    回调后不回喂 step、不读写成员，直接返回栈上 result。
+SwitchCallResult MusicPlayList::runSwitchPump(const SwitchSession::Event &initialEvent)
 {
-    if (musicProperties == nullptr) {
-        return SwitchStart::Failed;
+    SwitchSession::Event ev = initialEvent;
+    if (ev.kind == SwitchSession::Event::Kind::Request) {
+        // 新意图顶替旧 pending（Q15）：旧尝试的外层租约与 job 槽引用立即释放（纯成员写，无回调）。
+        // 旧排队 job 的 weakSlot.lock() 随即失效或结果被状态机 opId 守卫丢弃。
+        m_activeAttempt = ActiveAttempt();
+        m_activeJobSlot.reset();
     }
-    ProcessProperties &processProperties = musicProperties->processProperties;
-    if (processProperties.extractor == nullptr) {
-        reportError(ErrorCode::ExtractorInitFailed, "extractor is nullptr", musicProperties);
-        return SwitchStart::Failed;
-    }
 
-    // 新意图顶替旧 pending：旧状态立即失效（代际在下面递增），晚到的旧结果会在
-    // 守卫处被丢弃；旧租约随最后一个引用释放。在途请求无法取消（#286）——执行器
-    // 串行，新请求要等旧系统调用返回才开始（ADR 0020「负向代价」已登记）。
-    m_pendingSwitch.reset();
-    // 跨线程读镜像必须与 m_pendingSwitch 同步复位：若本次同步 commit / 同步失败，
-    // 没有任何回投或 cancel 会再来清它，漏清会让 switchPending() 永久卡 true（play()
-    // 因此只记意图不执行）。本次若再次转 pending，下方建立新状态时会重新 store(true)。
-    m_switchPending.store(false);
-    ++m_switchGeneration;
-
-    // 先回收上一个退役任务：acquire 成功后新旧租约短暂并存，峰值保持在 2（#277 D3）。
-    joinRetiredTask();
-
-    std::shared_ptr<PendingSwitch> state = std::make_shared<PendingSwitch>();
-    state->generation                    = m_switchGeneration;
-    state->uid                           = musicProperties->uid;
-    state->properties                    = musicProperties;
-    state->origin                        = origin;
-    state->begin                         = std::chrono::steady_clock::now();
-    // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新（ADR 0020）。
-    state->traceId                       = currentTraceId();
-    state->path                          = musicProperties->fileProperties.fullPath;
-    state->index                         = static_cast<int>(musicProperties->index);
-
-    // 有界等待：open 在 IO 执行器线程上执行，控制线程至多等 kSwitchOpenWaitMs。
-    // job 只写 lease / status；回投与 commit 都在控制队列上做。捕获一律用弱引用：
-    // 目标析构后 job 不得再碰 MusicPlayList 的任何成员（决策 5）。
-    std::weak_ptr<PendingSwitch> weakState = state;
-    // shared_ptr 临时量立刻转存为弱引用：弱引用只延长控制块引用，不延长寿命。
-    std::weak_ptr<MusicPlayList> weakSelf  = shared_from_this();
-    SwitchOpenExecutor::WaitResult wait    = m_openExecutor->runBounded(
-        std::chrono::milliseconds(kSwitchOpenWaitMs), [weakState, weakSelf]() {
-            std::shared_ptr<PendingSwitch> s = weakState.lock();
-            if (s == nullptr) {
-                return; // 状态已作废：不打开、不回投，栈引用释放时租约为空
-            }
-            const auto openStart = std::chrono::steady_clock::now();
-            SourceLease lease(s->properties->processProperties.source);
-            const auto openMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now() - openStart)
-                                    .count();
-            // 切歌 open 段单独计时（#290，L2 只记录不设阈值）：等待窗口与收尾拆开看。
-            Metrics::RecordTiming("switch_open_ms", static_cast<uint64_t>(openMs),
-                                     MetricTags { s->traceId, s->path, s->index });
-            s->lease                            = std::make_shared<SourceLease>(std::move(lease));
-            s->status                           = s->lease->status();
-            // 结果回投控制队列。lock 失败 = MusicPlayList 已在析构：结果丢弃，
-            // 租约随 s 的栈引用在函数尾释放（决策 5：不碰已析构对象）。
-            std::shared_ptr<MusicPlayList> self = weakSelf.lock();
-            if (self == nullptr) {
-                return;
-            }
-            self->postSwitchOpenCompleted(weakState);
-        });
-
-    if (wait == SwitchOpenExecutor::WaitResult::Stopped) {
-        // 执行器已停止（只发生在析构竞态）：按重开失败处理，旧任务未动。
-        reportPlaybackOpenFailure(musicProperties, sdk_utils::UNKNOWN_ERROR);
-        return SwitchStart::Failed;
-    }
-    if (wait == SwitchOpenExecutor::WaitResult::Completed) {
-        // 50 ms 内拿到结果：同步 commit（SSD 常态路径，行为与既有切歌一致）。
-        if (state->lease == nullptr || !state->lease->valid()) {
-            reportPlaybackOpenFailure(musicProperties,
-                                      state->lease != nullptr ? state->lease->status()
-                                                              : sdk_utils::UNKNOWN_ERROR);
-            return SwitchStart::Failed;
+    for (;;) {
+        // 仅 Completed（runBounded 完成或队列回投已发生，已建立 happens-before）且外层 job 槽仍是
+        // 同一 opId 时，把 IO 写入的租约与状态并入当前尝试。TimedOut 时 IO job 仍在跑（与 IO 线程
+        // 写 lease/status 无契约保证的同步边）且 TimedOut 分支不消费它们；Stopped 时 job 未执行，
+        // statusSnapshot 保持 ActiveAttempt 初值 UNKNOWN_ERROR（与旧 beginSwitch Stopped 一致）。
+        if (ev.kind == SwitchSession::Event::Kind::BoundedOpenFinished
+            && ev.outcome == WaitOutcome::Completed && m_activeJobSlot != nullptr
+            && m_activeJobSlot->opId == ev.opId) {
+            m_activeAttempt.lease  = m_activeJobSlot->lease;
+            m_activeAttempt.status = m_activeJobSlot->status;
         }
-        if (commitSwitch(state)) {
-            return SwitchStart::Committed;
-        }
-        // commitSwitch 内部失败（decoder start 等）：与同步路径一致不上报，记账归调用方。
-        return SwitchStart::Failed;
-    }
+        MusicPropertiesPtr targetSnapshot        = m_activeAttempt.target;
+        const sdk_utils::status_t statusSnapshot = m_activeAttempt.status;
+        const std::string traceSnapshot          = m_activeAttempt.traceId;
+        const std::string pathSnapshot           = m_activeAttempt.path;
+        const int indexSnapshot                  = m_activeAttempt.index;
 
-    // 超窗（ADR 0020 决策 1/2）：意图已接受，控制线程立即交还；commit 由 IO 结果
-    // 回投触发。等待期旧任务继续出声、门闩由播放器保持；作废走 cancelPendingSwitch。
-    Metrics::RecordCount("switch_open_pending_total", 1,
-                         MetricTags { state->traceId, state->path, state->index });
-    m_pendingSwitch = state;
-    m_switchPending.store(true);
-    return SwitchStart::Pending;
+        SwitchSession::Decision d = m_switchSession.step(ev);
+
+        switch (d.kind) {
+        case SwitchSession::Decision::Kind::Done: {
+            // Done 分支绝不碰 m_activeAttempt / m_activeJobSlot：过期回喂也返回 Done，
+            // 若在此清成员会误删新会话在途资源！同步耗尽的清当前项由 clearSeatSelection 表达。
+            if (d.clearSeatSelection) {
+                m_selectMusicProperties.reset();
+            }
+            if (d.pending) {
+                Metrics::RecordCount("switch_open_pending_total", 1,
+                                     MetricTags { traceSnapshot, pathSnapshot, indexSnapshot });
+            }
+            SwitchCallResult result;
+            result.accepted         = d.accepted;
+            result.pending          = d.pending;
+            result.origin           = d.info.origin;
+            result.playOverride     = d.info.playOverride;
+            result.failureTerminal  = d.info.failureTerminal;
+            result.clearedSelection = d.clearSeatSelection;
+            result.handled          = d.handled;
+            return result;
+        }
+
+        case SwitchSession::Decision::Kind::ResolveCandidate: {
+            MusicPropertiesPtr candidate = findTrackByUid(d.uid);
+            if (candidate == nullptr || (d.skipIfFailed && isTrackFailed(d.uid))) {
+                SwitchSession::Event next(SwitchSession::Event::Kind::CandidateSkipped);
+                next.opId = d.opId;
+                ev        = next;
+                continue;
+            }
+            if (candidate->processProperties.extractor == nullptr) {
+                reportError(ErrorCode::ExtractorInitFailed, "extractor is nullptr", candidate);
+                // 与旧 beginSwitch 失败后的记账归属一致：候选循环额外 markTrackFailed，
+                // User 单目标不额外补记（User 的 skipIfFailed 为 false）。
+                if (d.skipIfFailed) {
+                    markTrackFailed(d.uid);
+                }
+                SwitchSession::Event next(SwitchSession::Event::Kind::CandidateSkipped);
+                next.opId = d.opId;
+                ev        = next;
+                continue;
+            }
+
+            // 有效候选：建新资源槽覆盖旧槽（释放旧租约引用），再回收退役任务并做有界等待。
+            std::shared_ptr<OpenJobSlot> slot = std::make_shared<OpenJobSlot>();
+            slot->opId                        = d.opId;
+            slot->target                      = candidate;
+            slot->traceId                     = currentTraceId();
+            slot->path                        = candidate->fileProperties.fullPath;
+            slot->index                       = static_cast<int>(candidate->index);
+            slot->status                      = sdk_utils::UNKNOWN_ERROR;
+
+            m_activeAttempt         = ActiveAttempt();
+            m_activeAttempt.opId    = slot->opId;
+            m_activeAttempt.target  = candidate;
+            m_activeAttempt.origin  = d.info.origin;
+            m_activeAttempt.traceId = slot->traceId;
+            m_activeAttempt.path    = slot->path;
+            m_activeAttempt.index   = slot->index;
+            m_activeJobSlot         = slot;
+
+            joinRetiredTask();
+
+            // 有界等待：open 在 IO 执行器线程上执行。job 只捕获双弱引用：目标已作废
+            // （m_activeJobSlot 被清或替换）时 weakSlot.lock() 失败，不 open、不占句柄。
+            std::weak_ptr<OpenJobSlot> weakSlot   = slot;
+            std::weak_ptr<MusicPlayList> weakSelf = shared_from_this();
+            SwitchOpenExecutor::WaitResult wait   = m_openExecutor->runBounded(
+                std::chrono::milliseconds(kSwitchOpenWaitMs), [weakSlot, weakSelf]() {
+                    std::shared_ptr<OpenJobSlot> s = weakSlot.lock();
+                    if (s == nullptr) {
+                        return;
+                    }
+                    const auto openStart = std::chrono::steady_clock::now();
+                    SourceLease lease(s->target->processProperties.source);
+                    const auto openMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            std::chrono::steady_clock::now() - openStart)
+                                            .count();
+                    // 切歌 open 段单独计时（#290，L2 只记录不设阈值）。
+                    Metrics::RecordTiming("switch_open_ms", static_cast<uint64_t>(openMs),
+                                            MetricTags { s->traceId, s->path, s->index });
+                    s->lease  = std::make_shared<SourceLease>(std::move(lease));
+                    s->status = s->lease->status();
+                    std::shared_ptr<MusicPlayList> self = weakSelf.lock();
+                    if (self == nullptr) {
+                        return;
+                    }
+                    self->postSwitchOpenCompleted(weakSlot);
+                });
+
+            SwitchSession::Event next(SwitchSession::Event::Kind::BoundedOpenFinished);
+            next.opId = d.opId;
+            if (wait == SwitchOpenExecutor::WaitResult::Completed) {
+                next.outcome    = WaitOutcome::Completed;
+                next.leaseValid = (slot->lease != nullptr && slot->lease->valid());
+            } else if (wait == SwitchOpenExecutor::WaitResult::TimedOut) {
+                next.outcome    = WaitOutcome::TimedOut;
+                next.leaseValid = false;
+            } else {
+                // 执行器已停止（只发生在析构竞态）：按重开失败处理，旧任务未动。
+                next.outcome    = WaitOutcome::Stopped;
+                next.leaseValid = false;
+            }
+            ev = next;
+            continue;
+        }
+
+        case SwitchSession::Decision::Kind::DrawRandomCandidate: {
+            // 袋以 uid 记账；重洗时按当前列表序取快照（跳过空项）。
+            std::vector<uint64_t> allUids;
+            allUids.reserve(m_musicListProperties.size());
+            for (const MusicPropertiesPtr &entry : m_musicListProperties) {
+                if (entry != nullptr) {
+                    allUids.push_back(entry->uid);
+                }
+            }
+            const uint64_t currentUid
+                = m_selectMusicProperties != nullptr ? m_selectMusicProperties->uid : 0;
+            uint64_t uid    = 0;
+            const bool drew = m_randomBag.pickNext(allUids, currentUid, m_playbackMode.load(),
+                                                   m_modeGeneration.load(), d.allowReshuffle, uid);
+            SwitchSession::Event next(SwitchSession::Event::Kind::CandidateDrawn);
+            next.opId = d.opId;
+            next.drew = drew;
+            next.uid  = drew ? uid : 0;
+            ev        = next;
+            continue;
+        }
+
+        case SwitchSession::Decision::Kind::CommitTask: {
+            // 目标仍在列表且指针相等双守卫（ADR 0020 决策 3）后走公共 installSwitchTask。
+            bool ok = false;
+            if (targetSnapshot != nullptr && findTrackByUid(targetSnapshot->uid) == targetSnapshot
+                && m_activeAttempt.lease != nullptr && m_activeAttempt.lease->valid()) {
+                ok = installSwitchTask(targetSnapshot, m_activeAttempt.lease,
+                                       m_activeAttempt.traceId);
+            }
+            // 成功时租约已 move 进 PlaybackTask；失败时释放未移动租约，失败路径不占句柄。
+            m_activeAttempt.lease.reset();
+            if (!ok && targetSnapshot != nullptr && d.info.origin != SwitchOrigin::User) {
+                // commit 内部失败（decoder start 等）不上报 reportPlaybackOpenFailure（守旧口径）；
+                // 候选循环补 markTrackFailed，User 单目标不额外补记。
+                markTrackFailed(targetSnapshot->uid);
+            }
+            SwitchSession::Event next(SwitchSession::Event::Kind::CommitFinished);
+            next.opId = d.opId;
+            next.ok   = ok;
+            ev        = next;
+            continue;
+        }
+
+        case SwitchSession::Decision::Kind::ReportOpenFailure: {
+            // 先清外层资源引用（纯内部写），再用栈快照调 reportPlaybackOpenFailure
+            // （内部 markTrackFailed + onPlaybackOpenFailed 回调）。之后不再读写任何成员。
+            m_activeAttempt = ActiveAttempt();
+            m_activeJobSlot.reset();
+            reportPlaybackOpenFailure(targetSnapshot, statusSnapshot);
+            SwitchSession::Event next(SwitchSession::Event::Kind::FailureReported);
+            next.opId = d.opId;
+            ev        = next;
+            continue;
+        }
+
+        case SwitchSession::Decision::Kind::PublishSelection: {
+            SwitchCallResult result;
+            result.accepted        = d.accepted;
+            result.pending         = d.pending;
+            result.origin          = d.info.origin;
+            result.playOverride    = d.info.playOverride;
+            result.failureTerminal = d.info.failureTerminal;
+            // 先拼好栈上 result 并清外层已移交/用完的资源引用；随后「先 TC 后 settlement」
+            // 两行相邻执行，完成后不回喂 step、不读写成员、直接退出。
+            m_activeAttempt        = ActiveAttempt();
+            m_activeJobSlot.reset();
+            MusicPlayListCallback *callback = m_callback;
+            if (targetSnapshot != nullptr) {
+                publishSelection(targetSnapshot);
+            }
+            if (d.thenEmitSettlement && callback != nullptr) {
+                callback->onPendingSwitchSettled(d.info);
+            }
+            return result;
+        }
+
+        case SwitchSession::Decision::Kind::EmitSettlement: {
+            SwitchCallResult result;
+            result.accepted         = d.accepted;
+            result.pending          = d.pending;
+            result.origin           = d.info.origin;
+            result.playOverride     = d.info.playOverride;
+            result.failureTerminal  = d.info.failureTerminal;
+            result.clearedSelection = d.clearSeatSelection;
+            if (d.clearSeatSelection) {
+                // 与同步 CurrentCleared 一致：列表层当前项置空在 Failed 回调前无条件完成（Q14-3）。
+                m_selectMusicProperties.reset();
+            }
+            m_activeAttempt = ActiveAttempt();
+            m_activeJobSlot.reset();
+            MusicPlayListCallback *callback = m_callback;
+            if (callback != nullptr) {
+                callback->onPendingSwitchSettled(d.info);
+            }
+            return result;
+        }
+        }
+    }
 }
 
 // 把 IO 结果投回控制队列（IO 执行器线程调用）。
-void MusicPlayList::postSwitchOpenCompleted(const std::weak_ptr<PendingSwitch> &state)
+void MusicPlayList::postSwitchOpenCompleted(const std::weak_ptr<OpenJobSlot> &slot)
 {
     if (m_workQueue == nullptr) {
         return;
     }
     std::weak_ptr<MusicPlayList> weakSelf = shared_from_this();
-    m_workQueue->asyncRunTask([weakSelf, state]() {
-        // 双弱引用判活：MusicPlayList 已析构或状态已作废都静默丢弃（ADR 0020 决策 5）。
+    m_workQueue->asyncRunTask([weakSelf, slot]() {
+        // 双弱引用判活：MusicPlayList 已析构或本次尝试资源槽已释放都静默丢弃（ADR 0020 决策 5）。
         std::shared_ptr<MusicPlayList> self = weakSelf.lock();
-        std::shared_ptr<PendingSwitch> s    = state.lock();
+        std::shared_ptr<OpenJobSlot> s      = slot.lock();
         if (self == nullptr || s == nullptr) {
             return;
         }
-        self->onSwitchOpenCompleted(s);
+        // 只承接「已超窗转 pending 且仍是当前在途 slot」的异步回投（与旧 onSwitchOpenCompleted 的
+        // m_pendingSwitch == state 门完全等价）：同步 runBounded 内 job
+        // 完成也会投一条回投，其结果已由 runBounded
+        // 返回值在调用线程当场同步消费；队列里这条迟到回投必须直接丢弃，绝不在 m_workQueue
+        // 线程与调用线程并发跑第二个泵！进入 runSwitchPump 后 step 仍有 opId/phase 双守卫兜底。
+        if (!self->m_switchSession.isPending() || self->m_activeJobSlot != s) {
+            return;
+        }
+        SwitchSession::Event event(SwitchSession::Event::Kind::BoundedOpenFinished);
+        event.opId       = s->opId;
+        event.outcome    = WaitOutcome::Completed;
+        event.leaseValid = (s->lease != nullptr && s->lease->valid());
+        self->runSwitchPump(event);
     });
-}
-
-// pending 切换的 commit 出口：双守卫后走公共收尾（ADR 0020 决策 2/3）。
-bool MusicPlayList::commitSwitch(const std::shared_ptr<PendingSwitch> &state)
-{
-    // 代际仍是当前值。
-    if (state->generation != m_switchGeneration) {
-        return false;
-    }
-    // 目标条目仍在列表中、仍是同一条目（指针相等；uid 不复用，指针校验是第二道防线）。
-    MusicPropertiesPtr stillThere = findTrackByUid(state->uid);
-    if (stillThere == nullptr || stillThere != state->properties) {
-        return false;
-    }
-    return installSwitchTask(state->properties, state->lease, state->traceId);
-}
-
-// IO 结果回投的处理（控制队列线程）：守卫、提交或失败结算。
-void MusicPlayList::onSwitchOpenCompleted(const std::shared_ptr<PendingSwitch> &state)
-{
-    // 双守卫（ADR 0020 决策 3）：只认「仍是当前 pending、代际未变」的结果。
-    // 过期结果静默丢弃；租约随 state 的最后一个引用析构 release。
-    if (m_pendingSwitch != state || state->generation != m_switchGeneration) {
-        return;
-    }
-    m_pendingSwitch.reset();
-    m_switchPending.store(false);
-
-    const bool openOk = state->lease != nullptr && state->lease->valid();
-    if (openOk && commitSwitch(state)) {
-        // 发布选中项（TC/DC/PC）：与同步路径同一次序——发布先于 settlement 通知。
-        publishSelection(state->properties);
-        if (m_callback != nullptr) {
-            // 延后的净空 / 起播由播放器在 settlement 里补齐（决策 2/3）。
-            m_callback->onPendingSwitchSettled(SwitchSettlement::Committed, state->origin);
-        }
-        return;
-    }
-    if (openOk) {
-        // open 成功但 commit 内部失败（decoder start 等）：与同步路径一致不上报。
-        settlePendingFailure(state);
-        return;
-    }
-    // open 失败：按 #276 语义上报（一次 onError、记账），再续做 / 终态。
-    reportPlaybackOpenFailure(state->properties,
-                              state->lease != nullptr ? state->lease->status()
-                                                      : sdk_utils::UNKNOWN_ERROR);
-    settlePendingFailure(state);
-}
-
-// pending 失败后的候选续做与终态通知（ADR 0020 决策 4）。
-void MusicPlayList::settlePendingFailure(const std::shared_ptr<PendingSwitch> &state)
-{
-    // 自动跳轨 / 补位从下一个候选继续；中间候选不产生可见的切换事件，一次命令
-    // 最多一个最终结果。剩余候选按 uid 序存储并在 tryCandidates 内用 findTrackByUid
-    // 解析（候选 04 Q4）：等待期 compaction 重编下标不漂移；候选已被删则自动跳过。
-    // Random（ADR 0022 决策 3）：不重放冻结的 candidateUids，再取 1 条即可。
-    bool resumed = false;
-    if (state->randomBag) {
-        resumed = tryRandomCandidates(state->origin);
-    } else if (state->nextCandidate < state->candidateUids.size()) {
-        resumed = tryCandidates(state->candidateUids, state->nextCandidate, state->origin);
-    }
-    if (resumed) {
-        // 续做已接受分两种去向：
-        // ① 再次超窗转 pending（m_pendingSwitch 指向新状态）：本轮尚无最终结果，直接返回，
-        //    由新 pending 的回投继续结算。
-        // ② 在本次 settle 内同步 commit（m_pendingSwitch == nullptr）：tryCandidates 直接
-        //    publishSelection 而不经过 onSwitchOpenCompleted。本轮 pending 会话必须在此
-        //    补发恰好一次 Committed settlement（先 TC 后 settlement，次序与正常 commit 一致）：
-        //    播放器的 AutoSkip 重起播（_play）、commit 净空与 play 意图兑现都挂在 settlement
-        //    上，漏发即「TC 已切到新曲、但设备停在 close / 消费线程停在停止」的永久无声。
-        //    它不违反 ADR 0020「同步路径不产生 settlement」——那条只针对从未建立 pending、
-        //    调用方当场拿到返回值的切换；本轮会话已经建立过 pending，必须恰有一次终态回调。
-        if (m_pendingSwitch == nullptr && m_callback != nullptr) {
-            m_callback->onPendingSwitchSettled(SwitchSettlement::Committed, state->origin);
-        }
-        return;
-    }
-    if (state->origin == SwitchOrigin::SeatReplacement) {
-        // 与同步 CurrentCleared 一致：补位耗尽，当前曲目置空；播放器落 Stopped。
-        m_selectMusicProperties.reset();
-    }
-    if (m_callback != nullptr) {
-        m_callback->onPendingSwitchSettled(SwitchSettlement::Failed, state->origin);
-    }
 }
 
 // 发布「已切到这条」：位置归零、重置其他条目进度、回调 TC（同步与 pending 共用）。
@@ -1640,21 +1673,27 @@ void MusicPlayList::publishSelection(const MusicPropertiesPtr &musicProperties)
     m_callback->putMusicPlayListCurBuf(m_selectMusicProperties);
 }
 
-// 作废 pending 并通知播放器清门闩（ADR 0020 决策 3）。notify=false 用于析构：
-// 回调对象可能已半析构，只作废、只递增代际，不通知。
+// 作废 pending 并发 Cancelled settlement（ADR 0020 决策 3 + 候选 04 Q5）。notify=false 用于析构：
+// 回调对象可能已半析构，只作废、只递增代际，不通知。非 pending 幂等早退。
 void MusicPlayList::cancelPendingSwitch(bool notify)
 {
-    if (m_pendingSwitch == nullptr) {
-        return;
+    const bool wasPending = m_switchSession.isPending();
+    if (wasPending) {
+        // 在任何回调之前先释放旧 pending 外层租约与 job 槽引用：让旧排队 job 的 weakSlot.lock()
+        // 失效，同时避免 Cancelled 回调重入新会话后被回头清理。
+        m_activeAttempt = ActiveAttempt();
+        m_activeJobSlot.reset();
     }
-    const SwitchOrigin origin = m_pendingSwitch->origin;
-    // 代际递增：晚到的 IO 结果在 onSwitchOpenCompleted 守卫处被静默丢弃。
-    ++m_switchGeneration;
-    m_pendingSwitch.reset();
-    m_switchPending.store(false);
-    if (notify && m_callback != nullptr) {
-        m_callback->onPendingSwitchSettled(SwitchSettlement::Cancelled, origin);
-    }
+    SwitchSession::Event event(SwitchSession::Event::Kind::Cancel);
+    event.notify = notify;
+    (void)runSwitchPump(event);
+}
+
+bool MusicPlayList::setSwitchPlayOverride(PlayOverride value)
+{
+    SwitchSession::Event event(SwitchSession::Event::Kind::PlayOverrideEvent);
+    event.playOverride = value;
+    return runSwitchPump(event).handled;
 }
 
 MusicPropertiesPtr MusicPlayList::findTrackByUid(uint64_t uid) const
@@ -1669,7 +1708,7 @@ MusicPropertiesPtr MusicPlayList::findTrackByUid(uint64_t uid) const
 
 bool MusicPlayList::switchPending() const
 {
-    return m_switchPending.load();
+    return m_switchSession.isPending();
 }
 
 void MusicPlayList::resetTrackProgressExcept(uint64_t keepUid)

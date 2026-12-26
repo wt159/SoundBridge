@@ -81,6 +81,15 @@ namespace {
         MusicPropertiesPtr m_track;
     };
 
+    // 同步富结果（SwitchCallResult）到统一收尾载荷的转换：settlement 仅决定走 decideCommit
+    // 还是 decideTerminal；hadPending=false 时 override 恒为 None，与 PR-A 同步路径逐字等价。
+    SwitchSettlementInfo settlementInfoFromCall(const SwitchCallResult &result)
+    {
+        return SwitchSettlementInfo(result.accepted ? SwitchSettlement::Committed
+                                                    : SwitchSettlement::Failed,
+                                    result.origin, result.playOverride, result.failureTerminal);
+    }
+
 } // namespace
 
 class MusicPlayer::Impl : public MusicPlayListCallback {
@@ -148,9 +157,9 @@ protected:
     // #276：播放期重开失败仅上报，不动设备与状态机（旧任务仍在播）。
     virtual void onPlaybackOpenFailed(ErrorCode code, const std::string &detail, int index,
                                       const std::string &path);
-    // ADR 0020 决策 2/3/4：pending 切换的终态。只在控制队列线程被调用（列表层
-    // 全部经 WorkQueue 回投）；门闩与设备收尾的次序见各分支注释。
-    virtual void onPendingSwitchSettled(SwitchSettlement settlement, SwitchOrigin origin);
+    // ADR 0020 决策 2/3/4 + 候选 04 Q8/Q11：pending 切换的终态载荷。只在控制队列线程被调用
+    // （列表层全部经 WorkQueue 回投），委托唯一执行器 applySwitchOutcome(info, true)。
+    virtual void onPendingSwitchSettled(const SwitchSettlementInfo &info);
 
 private:
     void updatePlayState(MusicPlayerState state);
@@ -172,12 +181,14 @@ private:
     size_t prefillTargetBytes(const AudioSpec &sourceSpec) const;
     sdk_utils::PrefillResult waitForPrefill(const PlaybackTaskPtr &task,
                                             const AudioSpec &sourceSpec);
-    // 用户发起的段切换：begin 记 trace + 落 switching 门闩；end 只在切换真的发生时净空
-    // 设备队列（规格 §3.2）。切换失败（无下一首 / 索引越界）保留正在播的 PCM。
+    // 用户发起的段切换 trace 锚点（候选 04 Q9/Q13）：只刷 traceId，不再维护 switching 布尔。
     void beginSegmentSwitch(const char *reason);
-    void endSegmentSwitch(bool switched);
+    // 切歌提交 / 终态的唯一执行器（候选 04 Q11 + 接缝对齐 1）：同步富结果与 pending settlement
+    // 共用。在 m_workQueue 上读取本地事实 playingNow / deviceOpen，调 SwitchSession 静态真值表
+    // decideCommit / decideTerminal 并执行，内部无任何 switch(origin) 分支。
+    void applySwitchOutcome(const SwitchSettlementInfo &info, bool hadPending);
     // 两种错误入口（解码错误 / 播放列表错误）的共用自动跳过恢复，见 GLOSSARY「错误恢复」。
-    // 差异只有恢复终态与入口既有口径：解码错误先持切歌门闩、落 Paused；播放列表错误
+    // 差异只有恢复终态（SwitchFailureTerminal）与入口既有口径：解码错误落 Paused；播放列表错误
     // 计入跳过失败预算、无候选时记 Warning、落 Stopped。
     enum class ErrorRecoveryKind {
         Decode,
@@ -189,8 +200,9 @@ private:
     void recoverFromError(ErrorRecoveryKind kind, bool canAutoSkip, uint64_t guardUid);
     void handleDecodeError();
     // 用户切歌（_next / _previous / _setCurrentIndex）共用的段切换入口：记 trace、
-    // 落门闩、校验当前曲目、调用列表层同步切换，等待期保持门闩到 settlement。
-    void performSegmentSwitch(const char *reason, const std::function<bool()> &switchAction);
+    // 校验当前曲目、调用列表层富结果切歌入口，pending 交 settlement、同步交 applySwitchOutcome。
+    void performSegmentSwitch(const char *reason,
+                              const std::function<SwitchCallResult()> &switchAction);
     // 编辑命令（删除 / 重排 / 整序）后当前曲目没换但下标被就地改写 ⇒ 补发一次 TC。
     void notifyCurrentIndexIfShifted(const MusicPropertiesPtr &cur, int indexBefore);
 
@@ -215,7 +227,9 @@ private:
     // 格式不支持的告警只发一次，否则每 10 ms 一条会刷屏（ADR 0013）。
     bool m_gainFormatWarned;
     std::atomic<int> m_skipFailures;
-    std::atomic<bool> m_switching;
+    // EOS 前进投递去重标记（候选 04 Q9）：替代旧 m_switching 的投递去重职责。
+    // 只在 m_workQueue 线程读写（consumeAudioData 定时任务与投递 lambda 同队列），普通 bool。
+    bool m_autoAdvancePosted;
     // 首播门槛「同一任务内只等一次」的身份标记（规格 §2.3）：暂停后恢复、重复 play()
     // 复用同一个 PlaybackTask，不再等第二次门闩（设备已在跑时再等只会超时）。
     // weak_ptr 比较任务身份：任务销毁后自动失效，不会把新任务误判成旧任务。
@@ -231,14 +245,8 @@ private:
     // 初值 Stopped 从未对外发过，首播失败 / skip 失败时仍必须通知一次。
     bool m_stateNotified;
     MusicPlayerState m_lastReportedState;
-    // ADR 0020 决策 3 + 候选 04 Q2/Q3：等待期的用户 play/pause 覆盖（三态，最后一次操作胜），
-    // commit 兑现（Play 先清失败集再 _play；Pause 不起播）、失败/作废丢弃。
-    // 只在控制队列 m_workQueue 线程读写（play/pause 任务、_removeTrack、settlement
-    // 回调均在该队列），普通枚举字段即可，不需原子量。
-    PlayOverride m_pendingPlayOverride;
-    // 等待期自动跳轨失败的终态（pending 落地时写、settlement Failed 读）：
-    // 解码错误路径落 Paused、设备错误路径落 Stopped——与两条同步路径逐字一致。
-    std::atomic<MusicPlayerState> m_pendingSkipTerminal;
+    // 候选 04 Q11：playOverride 与恢复终态（SwitchFailureTerminal）统一由列表层 SwitchSession
+    // 会话持有（m_playOverride / m_failureTerminal），播放器不再保留镜像字段。
     // 声明在 m_musicList 之前：逆序析构时 MusicPlayList 先亡、控制队列后亡——
     // 切歌执行器的晚到回投以 weak_ptr 判活（self 存活 ⇒ 队列对象存活），
     // 不会把完成任务投进已析构的 WorkQueue（ADR 0020 决策 5 的退场安全）。
@@ -258,13 +266,11 @@ MusicPlayer::Impl::Impl(MusicPlayerListener *lister, std::string &logDir)
     , m_appliedGain(1.0f)
     , m_gainFormatWarned(false)
     , m_skipFailures(0)
-    , m_switching(false)
+    , m_autoAdvancePosted(false)
     , m_shuttingDown(false)
     , m_decodeErrorHandled(false)
     , m_stateNotified(false)
     , m_lastReportedState(MusicPlayerState::StoppedState)
-    , m_pendingPlayOverride(PlayOverride::None)
-    , m_pendingSkipTerminal(MusicPlayerState::PausedState)
     , m_workQueue()
     , m_musicList(nullptr)
     , m_consumerTaskID(WorkQueue::TaskID_Error)
@@ -292,7 +298,6 @@ MusicPlayer::Impl::Impl(MusicPlayerListener *lister, std::string &logDir)
 MusicPlayer::Impl::~Impl()
 {
     m_shuttingDown.store(true);
-    m_switching.store(true);
     stopConsumerThread();
     // 先静止控制队列再动设备。m_workQueue 是成员，自身析构里的 stop()+join 发生在
     // 本函数体之后；若不等它退出，函数体里的关设备会与队列线程中尚未执行完的 _stop
@@ -324,10 +329,10 @@ void MusicPlayer::Impl::play()
     // 镜像与队列内 stop 取消之间的时间线竞态（例如先 stop 后 play 必须按顺序生效）。
     m_workQueue.asyncRunTask([this]() {
         if (m_musicList != nullptr && m_musicList->switchPending()) {
-            // ADR 0020 决策 3：等待期 play 只登记会话 Play 覆盖——不作用于旧任务、
-            // 不取消切换、不改当前播放状态；commit 时兑现、失败/作废丢弃。
+            // ADR 0020 决策 3 + 候选 04 Q2/Q3：等待期 play 只在 SwitchSession 登记 Play 覆盖
+            // ——不作用于旧任务、不取消切换、不改当前播放状态；commit 时兑现、失败/作废丢弃。
             // 不在此处提前 clearFailedTracks()（留到 commit 兑现时清，见 Q14-1）。
-            m_pendingPlayOverride = PlayOverride::Play;
+            m_musicList->setSwitchPlayOverride(PlayOverride::Play);
             return;
         }
         // 用户主动播放 = 新的播放会话：上次因坏数据失败的曲目可以重新尝试
@@ -345,10 +350,10 @@ void MusicPlayer::Impl::pause()
 
     m_workQueue.asyncRunTask([this]() {
         if (m_musicList != nullptr && m_musicList->switchPending()) {
-            // 候选 04 Q2：等待期收到用户 pause，登记 Pause 覆盖（最后一次用户操作胜），
-            // 防止残留 Play 意图或 AutoSkip/补位默认起播在 commit 时违背用户暂停。
+            // 候选 04 Q2：等待期收到用户 pause，在 SwitchSession 登记 Pause 覆盖（最后一次用户
+            // 操作胜），防止残留 Play 意图或 AutoSkip/补位默认起播在 commit 时违背用户暂停。
             // 只在 pending 时登记，避免内部非切歌路径的 _pause() 污染会话意图。
-            m_pendingPlayOverride = PlayOverride::Pause;
+            m_musicList->setSwitchPlayOverride(PlayOverride::Pause);
         }
         _pause();
     });
@@ -641,9 +646,8 @@ void MusicPlayer::Impl::_stop()
         // 正常停止路径下方 stopCurrentTask() 内的第二次调用幂等空转，不会重复发 Cancelled。
         m_musicList->cancelPendingSwitch();
     }
-    // Q2：stop 是显式终止边界（pending 取消回调内已清一次，这里幂等兜底），覆盖 EOS
-    // 同步失败等不经 settlement 直接进 _stop() 的出口，维持非 pending ⇒ override==None。
-    m_pendingPlayOverride  = PlayOverride::None;
+    // Q2 / Q5：stop 是显式终止边界；在途 pending 的 playOverride 已由上面 Cancel 在
+    // SwitchSession 内一并清零，非 pending 时状态机本身不保留 override。
     MusicPropertiesPtr cur = m_currentPlayback.track();
     if (cur == nullptr) {
         LOG_ERROR(LOG_TAG, "current track is nullptr");
@@ -699,7 +703,7 @@ void MusicPlayer::Impl::_setPosition(uint64_t pos)
     // 消费端不再自己维护字节偏移，避免 seek 目标与播放进度两套口径互相打架。
     cur->signalProperties.curPositionMs = pos;
     // 净空设备队列：里面最多还有 256 KB 旧位置的 PCM（≈1.49 s @44.1k/2ch/S16），
-    // 不清就会先播完旧位置才听到新位置（规格 §3.1）。seek 不设 m_switching：
+    // 不清就会先播完旧位置才听到新位置（规格 §3.1）。seek 不置额外切换标记：
     // SEEKING 已有独立静默窗口，叠加会改变 shouldFillSilence() 的既有口径。
     if (m_audioDev != nullptr) {
         m_audioDev->clearQueue();
@@ -713,44 +717,39 @@ void MusicPlayer::Impl::_setPosition(uint64_t pos)
 void MusicPlayer::Impl::_next()
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
-    performSegmentSwitch("next", [this]() { return m_musicList->nextSync(); });
+    performSegmentSwitch("next", [this]() { return m_musicList->nextCall(); });
 }
 
 void MusicPlayer::Impl::_previous()
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
-    performSegmentSwitch("previous", [this]() { return m_musicList->previousSync(); });
+    performSegmentSwitch("previous", [this]() { return m_musicList->previousCall(); });
 }
 
 void MusicPlayer::Impl::_setCurrentIndex(int index)
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
     performSegmentSwitch("setIndex",
-                         [this, index]() { return m_musicList->setCurrentIndexSync(index); });
+                         [this, index]() { return m_musicList->setCurrentIndexCall(index); });
 }
 
 void MusicPlayer::Impl::performSegmentSwitch(const char *reason,
-                                             const std::function<bool()> &switchAction)
+                                             const std::function<SwitchCallResult()> &switchAction)
 {
     beginSegmentSwitch(reason);
     if (m_currentPlayback.track() == nullptr) {
         LOG_ERROR(LOG_TAG, "current track is nullptr");
-        m_switching.store(false);
         return;
     }
-    const bool accepted = switchAction();
-    if (accepted && m_musicList->switchPending()) {
-        // ADR 0020 决策 2：等待期门闩保持 true（旧曲继续出声），净空与收尾由
-        // onPendingSwitchSettled 在 commit / 失败 / 作废时补齐。
+    const SwitchCallResult result = switchAction();
+    if (result.pending) {
+        // ADR 0020 决策 2：已进入 SwitchSession 等待期（旧曲继续出声），净空与收尾由
+        // onPendingSwitchSettled → applySwitchOutcome(info, true) 在终态补齐。
         return;
     }
-    if (!m_musicList->switchPending()) {
-        // Q2 生命周期收口：新意图顶替旧 pending 后在窗口内同步 commit / 失败（无 settlement
-        // 消费 override），旧覆盖不得跨非 pending 区间残留。若 accepted==false 但旧 pending
-        // 仍在（未调 beginSwitch），上面 !switchPending() 为 false，不误清活跃会话的覆盖。
-        m_pendingPlayOverride = PlayOverride::None;
-    }
-    endSegmentSwitch(accepted);
+    // 同步终态（从未建立本次 pending，SwitchCallResult.playOverride 恒为 None）：与 pending
+    // 共用 applySwitchOutcome 真值表收尾；守卫早退未触碰在途会话时 decideTerminal 也落 Keep/默认。
+    applySwitchOutcome(settlementInfoFromCall(result), false);
 }
 
 void MusicPlayer::Impl::notifyCurrentIndexIfShifted(const MusicPropertiesPtr &cur, int indexBefore)
@@ -776,7 +775,8 @@ void MusicPlayer::Impl::_removeTrack(int index)
     // 所以「删前」的值必须在调用列表层之前取。
     const int indexBefore  = (cur != nullptr) ? static_cast<int>(cur->index) : -1;
 
-    const PlaylistEditOutcome outcome = m_musicList->removeTrackSync(index);
+    const SwitchCallResult result     = m_musicList->removeTrackCall(index);
+    const PlaylistEditOutcome outcome = result.editOutcome;
     if (outcome == PlaylistEditOutcome::Dropped) {
         return;
     }
@@ -790,27 +790,17 @@ void MusicPlayer::Impl::_removeTrack(int index)
         return;
     }
 
-    // CurrentReplaced：补位已完成（新任务已建、TC/DC/PC 已由列表层发出）。
-    // 只有 Playing 需要把新任务接进本次播放会话——与 auto-skip 成功路径完全同构；
-    // Paused / Stopped 一律不调 _play()：那会把暂停变成擅自恢复播放（#264 §2）。
-    if (m_musicList->switchPending()) {
+    // CurrentReplaced：同步补位已完成（新任务已建、TC/DC/PC 已由列表层发出）。
+    if (result.pending) {
         // ADR 0020 决策 2/4 + 候选 04 Q2：补位重开进入等待期——旧任务继续出声；
-        // 不在这里预写 play 意图：commit 时起播与净空由 onPendingSwitchSettled 按
-        // origin == SeatReplacement + 当时 Playing 状态 + playOverride 三态统一裁决，
-        // 这样等待期用户按 pause 能压住自动起播。
+        // commit 时起播与净空由 applySwitchOutcome 按 SeatReplacement + 当时 playingNow
+        // + playOverride 三态统一裁决，等待期用户按 pause 能压住自动起播。
         return;
     }
-    // Q2：同步补位完成（CurrentReplaced 且非 pending）无 settlement 消费 override，
-    // 清零跨新意图可能残留的覆盖（此处 switchPending() 已必为 false）。
-    m_pendingPlayOverride = PlayOverride::None;
-    if (m_state.load() == MusicPlayerState::PlayingState) {
-        if (m_audioDev != nullptr) {
-            // 队列里可能还压着被删曲目最多 256 KB 的 PCM（≈1.5 s），
-            // 不清就会先听见一首已经不存在的歌。
-            m_audioDev->clearQueue();
-        }
-        _play();
-    }
+    // 同步补位：hadPending=false 时 decideCommit 给出 clearQueue=playingNow、autoPlay=playingNow
+    // （Playing 才 clearQueue + _play() 接进本次播放会话；Paused / Stopped 绝不擅自起播，#264
+    // §2）。
+    applySwitchOutcome(settlementInfoFromCall(result), false);
 }
 
 void MusicPlayer::Impl::_clearPlaylist()
@@ -846,8 +836,7 @@ void MusicPlayer::Impl::_setPlaylistOrder(const std::vector<int> &order)
 
 void MusicPlayer::Impl::_stopAfterPlaylistEmptied()
 {
-    // 列表当前已清空的终态：会话 playOverride 一并失效（全调用点均在控制队列线程）。
-    m_pendingPlayOverride = PlayOverride::None;
+    // 列表当前已清空的终态：会话 playOverride 在进此出口前已由 SwitchSession 终态/Cancel 清零。
     stopConsumerThread();
     _releaseAudio();
     m_currentPlayback.clear();
@@ -858,23 +847,6 @@ void MusicPlayer::Impl::_stopAfterPlaylistEmptied()
 void MusicPlayer::Impl::beginSegmentSwitch(const char *reason)
 {
     bumpTraceId(reason);
-    m_switching.store(true);
-}
-
-void MusicPlayer::Impl::endSegmentSwitch(bool switched)
-{
-    if (!switched) {
-        // 切换没发生（无下一首 / 索引越界）：设备队列里正在播的 PCM 必须留着，
-        // 否则「点了下一首但列表到头」会变成一次人为欠流（规格 §3.2）。
-        m_switching.store(false);
-        return;
-    }
-    // 净空时机：切换是同步完成的，消费拍与本函数同处一条 WorkQueue 线程，
-    // 两者之间插不进任何写入，所以「切换后净空」与「切换前净空」对设备队列等价；
-    // 而失败路径因此不再白白清空。队列里最多是旧位置的 256 KB（≈1.49 s，§3.1）。
-    if (m_audioDev != nullptr) {
-        m_audioDev->clearQueue();
-    }
 }
 
 size_t MusicPlayer::Impl::prefillTargetBytes(const AudioSpec &sourceSpec) const
@@ -933,7 +905,7 @@ sdk_utils::PrefillResult MusicPlayer::Impl::waitForPrefill(const PlaybackTaskPtr
 
 bool MusicPlayer::Impl::shouldFillSilence()
 {
-    // m_switching 不是静音窗口：它只是「在途切换 / EOS 前进已投递」的去重标记。
+    // 在途切换 / EOS 前进投递去重标记不是静音窗口（旧 m_switching 已删，见 Q9）。
     // 同步切歌在 WorkQueue 单线程内当场完成，消费拍插不进来；pending 等待期旧任务未退役、
     // ownsTask 仍成立，必须继续读旧 ring 让旧曲出声（ADR 0020 决策 2）——灌静音既让旧曲
     // 失声，又绕过下方 256 KB 背压以每 10 ms 4096 B 的固定速率往设备队列塞静音（高于实时码率）。
@@ -1056,27 +1028,26 @@ void MusicPlayer::Impl::consumeAudioData()
     }
 
     if (st == StreamDecoderState::EOS && ring->availableRead() == 0) {
-        if (!isShuttingDown() && !m_switching.load() && !m_switching.exchange(true)) {
+        // EOS 前进投递去重（候选 04 Q9）：队列内普通 bool m_autoAdvancePosted + switchPending()。
+        if (!isShuttingDown() && m_musicList != nullptr && !m_autoAdvancePosted
+            && !m_musicList->switchPending()) {
+            m_autoAdvancePosted     = true;
             const uint64_t guardUid = cur->uid;
             m_workQueue.asyncRunTask([this, guardUid]() {
+                m_autoAdvancePosted = false;
                 // 前提校验：排队期间当前曲目可能已被删除 / 被补位替换。那时「前进」
                 // 是多余的（补位已经选过落点），照做会让用户删一首歌却连带跳过下一首。
                 if (!isShuttingDown() && m_currentPlayback.isCurrentTrack(guardUid)) {
-                    if (!m_musicList->advanceToNextTrack()) {
-                        _stop();
-                        m_switching.store(false);
+                    const SwitchCallResult result = m_musicList->advanceCall();
+                    if (result.pending) {
+                        // ADR 0020 决策 4：段末前进进入等待期；终态由 onPendingSwitchSettled →
+                        // applySwitchOutcome 决定（Committed 继续播 / Failed 落 Stopped）。
                         return;
                     }
-                    if (m_musicList->switchPending()) {
-                        // ADR 0020 决策 4：段末前进进入等待期——门闩保持 true；
-                        // 终态由 onPendingSwitchSettled 决定（Committed 继续播 /
-                        // Failed 落 Stopped，与同步路径逐字一致）。
-                        return;
-                    }
-                    // Q2：EOS 段末前进已同步终结且无 settlement，清零可能残留的覆盖。
-                    m_pendingPlayOverride = PlayOverride::None;
+                    // 同步 EOS 收尾：decideCommit(EOS, None, false) = {false, false} 零动作；
+                    // 失败 decideTerminal → StopPlayback（_stop()），与 PR-A 逐字一致。
+                    applySwitchOutcome(settlementInfoFromCall(result), false);
                 }
-                m_switching.store(false);
             });
         }
     }
@@ -1101,43 +1072,40 @@ void MusicPlayer::Impl::recoverFromError(ErrorRecoveryKind kind, bool canAutoSki
         updatePlayState(terminalState);
         return;
     }
-    if (kind == ErrorRecoveryKind::Decode) {
-        m_switching.store(true);
-    } else {
+    if (kind == ErrorRecoveryKind::Playlist) {
         m_skipFailures.fetch_add(1);
     }
-    m_workQueue.asyncRunTask([this, kind, guardUid, terminalState]() {
+    // 恢复终态随 SwitchRequest.failureTerminal 交给 SwitchSession 会话持有（替代旧
+    // m_pendingSkipTerminal 寄存位）：同步失败与 pending 失败都由 decideTerminal 读取同一值。
+    const SwitchFailureTerminal failureTerminal = (kind == ErrorRecoveryKind::Decode)
+        ? SwitchFailureTerminal::Paused
+        : SwitchFailureTerminal::Stopped;
+    m_workQueue.asyncRunTask([this, kind, guardUid, failureTerminal]() {
         if (isShuttingDown()) {
             return;
         }
         // 前提校验（#264 §4）：当前曲目已被删除 / 被补位替换时放弃本次前进，
         // 否则补位已经选过落点还会被再跳一次。
         if (guardUid != 0 && !m_currentPlayback.isCurrentTrack(guardUid)) {
-            m_switching.store(false);
             return;
         }
-        const bool advanced = (m_musicList != nullptr) && m_musicList->skipToNextPlayable();
-        if (advanced && m_musicList->switchPending()) {
-            // ADR 0020 决策 4：候选重开进入等待期——门闩保持 true；失败终态落
-            // terminalState（与同步路径一致），由 onPendingSwitchSettled 落地。
-            m_pendingSkipTerminal.store(terminalState);
+        const SwitchCallResult result = (m_musicList != nullptr)
+            ? m_musicList->skipCall(failureTerminal)
+            : SwitchCallResult();
+        if (result.pending) {
+            // ADR 0020 决策 4：候选重开进入等待期；失败终态 failureTerminal 已随会话携带，
+            // 由 onPendingSwitchSettled → applySwitchOutcome 落地。
             return;
         }
-        // Q2：自动跳过同步收尾（或返回 false 但仍有别的活跃 pending 时不清）后，
-        // 非 pending 状态不保留旧覆盖，防跨非 pending 区间残留到下一次 pending。
-        if (m_musicList != nullptr && !m_musicList->switchPending()) {
-            m_pendingPlayOverride = PlayOverride::None;
+        if (!result.accepted && kind == ErrorRecoveryKind::Playlist) {
+            // 保持在状态变化之前（与 PR-A auto-skip failed Warning 次序一致）。
+            LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, m_traceId,
+                               "auto-skip failed: no playable track");
         }
-        m_switching.store(false);
-        if (advanced) {
-            _play();
-        } else {
-            if (kind == ErrorRecoveryKind::Playlist) {
-                LogPrintfWithTrace(SdkLogLevel::Warning, LOG_TAG, m_traceId,
-                                   "auto-skip failed: no playable track");
-            }
-            updatePlayState(terminalState);
-        }
+        // 同步 AutoSkip：decideCommit 成功给 autoPlay=true（_play()）；decideTerminal 失败按
+        // failureTerminal 给 RestorePaused / RestoreStopped，与 PR-A 的 _play / terminalState
+        // 一致。
+        applySwitchOutcome(settlementInfoFromCall(result), false);
     });
 }
 
@@ -1206,7 +1174,6 @@ void MusicPlayer::Impl::putMusicPlayListCurBuf(MusicPropertiesPtr property)
     m_skipFailures.store(0);
     m_decodeErrorHandled.store(false);
     m_currentPlayback.publish(property);
-    m_switching.store(false);
     if (isShuttingDown()) {
         return;
     }
@@ -1263,72 +1230,67 @@ void MusicPlayer::Impl::onPlaybackOpenFailed(ErrorCode code, const std::string &
     }
 }
 
-// ADR 0020 决策 2/3/4：pending 切换的终态。只在控制队列线程被调用（列表层的回投
-// 与续做结算都在 WorkQueue）；从未建立 pending 的当场同步切换不产生本事件（由调用方
-// 当场 endSegmentSwitch 收尾）；已建立 pending 后的续做同步 commit 属本轮 pending
-// 终态，照常走这里。
-void MusicPlayer::Impl::onPendingSwitchSettled(SwitchSettlement settlement, SwitchOrigin origin)
+// ADR 0020 决策 2/3/4 + 候选 04 Q8/Q11：pending 切换的终态入口。只在控制队列线程被调用
+// （列表层的回投与续做结算都在 WorkQueue）；从未建立 pending 的当场同步切换不产生本回调
+// （由 performSegmentSwitch / _removeTrack / EOS / recoverFromError 以 hadPending=false 调
+// applySwitchOutcome 收尾）；已建立 pending 后的续做同步 commit 属本轮 pending 终态，照常走这里。
+void MusicPlayer::Impl::onPendingSwitchSettled(const SwitchSettlementInfo &info)
 {
-    // playOverride 无论终态都只消费一次：commit 按三态兑现，失败 / 作废清零丢弃（Q2）。
-    const PlayOverride playOverride = m_pendingPlayOverride;
-    m_pendingPlayOverride           = PlayOverride::None;
-    switch (settlement) {
-    case SwitchSettlement::Committed: {
-        if (isShuttingDown()) {
-            return;
-        }
-        // TC 已由 publishSelection 发出（putMusicPlayListCurBuf 已清 m_switching）。
-        // 这里补齐延后的净空（决策 2）与起播（Q2 playOverride 三态裁决）：
+    applySwitchOutcome(info, true);
+}
+
+// 切歌提交 / 终态的唯一执行器（候选 04 Q11 + Q15）：静态真值表在 SwitchSession，本地事实
+// playingNow / deviceOpen 只在播放器侧读取。内部只有 switch(TerminalAction)，没有 switch(origin)。
+void MusicPlayer::Impl::applySwitchOutcome(const SwitchSettlementInfo &info, bool hadPending)
+{
+    if (isShuttingDown()) {
+        return;
+    }
+    if (info.settlement == SwitchSettlement::Committed) {
+        // TC 已由 publishSelection 发出（m_currentPlayback 已发布新曲）。
         // - Play：起播（并在兑现前先 clearFailedTracks()，Q14-1——仅用户显式 play 清失败集）；
         // - Pause：不起播，保持用户刚选的暂停；
-        // - None（等待期未按 play/pause）：严格沿用旧默认（AutoSkip 起播、SeatReplacement
-        //   看当前 Playing、User/EOS 不额外 _play），无干预路径行为逐字不变。
-        const bool needPlay = playOverride == PlayOverride::Play
-            || (playOverride == PlayOverride::None
-                && (origin == SwitchOrigin::AutoSkip
-                    || (origin == SwitchOrigin::SeatReplacement
-                        && m_state.load() == MusicPlayerState::PlayingState)));
-        // 净空口径与旧实现一致：User / SeatReplacement / Play 覆盖清已打开设备队列
-        // （Pause 不改变既有按 origin 清空的口径，但不触发 _play）。
-        if ((origin == SwitchOrigin::User || origin == SwitchOrigin::SeatReplacement
-             || playOverride == PlayOverride::Play)
-            && m_audioDev != nullptr && m_audioDev->isOpen()) {
+        // - None：严格沿用 origin 默认（AutoSkip 起播、SeatReplacement 看 playingNow、User/EOS
+        // 不额外 _play）。
+        const bool playingNow           = (m_state.load() == MusicPlayerState::PlayingState);
+        const bool deviceOpen           = (m_audioDev != nullptr && m_audioDev->isOpen());
+        const CommitDirective directive = SwitchSession::decideCommit(
+            info.origin, info.playOverride, hadPending, playingNow, deviceOpen);
+        if (directive.clearQueue && m_audioDev != nullptr) {
             m_audioDev->clearQueue();
         }
-        if (needPlay) {
-            if (playOverride == PlayOverride::Play && m_musicList != nullptr) {
+        if (directive.autoPlay) {
+            if (info.playOverride == PlayOverride::Play && m_musicList != nullptr) {
                 // 仅在 commit 兑现时清（不在 pending 期按 play 时提前清），且只限用户
                 // Play 覆盖：AutoSkip / SeatReplacement 的自动起播绝不清失败集，防坏曲循环。
                 m_musicList->clearFailedTracks();
             }
             _play();
         }
-        break;
+        return;
     }
-    case SwitchSettlement::Failed:
-        // 失败不改当前曲目、不清设备队列（#276）；门闩在这里清——同步路径由
-        // endSegmentSwitch(false) 清，pending 路径没有这一次调用。
-        m_switching.store(false);
-        if (origin == SwitchOrigin::SeatReplacement) {
-            // Q14-3：补位候选耗尽时列表层 m_selectMusicProperties 已无条件置空，必须
-            // 执行 _stopAfterPlaylistEmptied() 清掉播放器残留旧指针并落 Stopped——
-            // 不被 playOverride == Pause 豁免（防列表当前已空而播放器残留旧曲）。
-            _stopAfterPlaylistEmptied();
-        } else if (playOverride == PlayOverride::Pause) {
-            // Q2/Q14-2/Q14-3：等待期用户最后按了 pause，AutoSkip / EndOfStream / User
-            // 失败一律保持真实原状态（严格零 updatePlayState、零 _stop）。
-        } else if (origin == SwitchOrigin::AutoSkip) {
-            updatePlayState(m_pendingSkipTerminal.load());
-        } else if (origin == SwitchOrigin::EndOfStream) {
-            // 与同步 EOS 前进失败逐字一致：落 Stopped。
-            _stop();
-        }
-        // User（override 非 Pause）：不改播放状态（与 endSegmentSwitch(false) 一致）。
+
+    // Failed / Cancelled：decideTerminal 真值表（Cancelled 一律 None；SeatReplacement 耗尽
+    // 不被 Pause 豁免仍 ClearAndStopPlayback；Pause 豁免 AutoSkip / EOS 落 Keep 严格零状态写入）。
+    const TerminalAction action = SwitchSession::decideTerminal(
+        info.settlement, info.origin, info.playOverride, info.failureTerminal);
+    switch (action) {
+    case TerminalAction::None:
+    case TerminalAction::Keep:
+        // 严格零状态写入：不动设备、不清队列、不调 updatePlayState（Q14-2）。
         break;
-    case SwitchSettlement::Cancelled:
-        // stop / clearPlaylist / 删除目标曲目作废：零设备动作，只清门闩（playOverride
-        // 上面已清零）。
-        m_switching.store(false);
+    case TerminalAction::RestorePaused:
+        updatePlayState(MusicPlayerState::PausedState);
+        break;
+    case TerminalAction::RestoreStopped:
+        updatePlayState(MusicPlayerState::StoppedState);
+        break;
+    case TerminalAction::StopPlayback:
+        // _stop() 首行 cancelPendingSwitch() 此时已非 pending（状态先落定），幂等零回调。
+        _stop();
+        break;
+    case TerminalAction::ClearAndStopPlayback:
+        _stopAfterPlaylistEmptied();
         break;
     }
 }
@@ -1350,7 +1312,6 @@ void MusicPlayer::Impl::onMusicPlayListError(ErrorCode code, const std::string &
         }
         return;
     }
-    m_switching.store(false);
     std::string message = FormatError(code, detail);
     LogPrintfWithTrace(SdkLogLevel::Error, LOG_TAG, m_traceId,
                        "playlist error code=%d message=%s index=%d path=%s", static_cast<int>(code),

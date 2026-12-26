@@ -63,7 +63,7 @@
 
 **为什么是四条而不是一条总则**：四类病形不同、违规写法不同、改法不同。合并成散文既不可 grep，也不可在 res 里直接引「本条违反 A-T2」。编号使裁决可追溯、评审可逐条核对。
 
-**发布序事实（规则的安全边界）**：`MockPlayerCallbacks` / `MockMusicPlayerListener` 的每个回调都在同一把 `mutex` 内「先入列序列、再写标量、最后加计数」（`PlayerMocks.hpp:66-69`、`:231-237`、`:238-245`）；`MusicPlayList::commitSwitch` 先落 `m_switchPending` 再发 TC（`MusicPlayList.cpp:1659`、`:1664`）；`player_impl.cpp:63` 先写 `m_position` 再回调（`:66`）。被断言的量都后发布时，「等门控量、读断言量」是安全的——这是 6 处存量判为无害的依据（§3.3）。
+**发布序事实（规则的安全边界）**：`MockPlayerCallbacks` 在锁内「先入列序列、再写标量、最后加计数」（`PlayerMocks.hpp:66-69`），`MockMusicPlayerListener` 各回调在同一把 `mutex` 内先 `store` 标量再 `fetch_add` 计数（`PlayerMocks.hpp:253-254`、`:261-262`、`:269-270`、`:277-278`）；`SwitchSession` 在 `CommitFinished` 的 `step` 内先经 `transitionTo(Phase::Idle)` 清 `m_pendingFlag` 再返回 `PublishSelection`（`SwitchSession.cpp:216`、`:22-27`），泵 `MusicPlayList::runSwitchPump` 在 `PublishSelection` 分支（`MusicPlayList.cpp:1589`）先调 `publishSelection` 发 TC（`:1602`，TC 落点 `:1673`）再按 `d.thenEmitSettlement` 调 `onPendingSwitchSettled`（`:1604-1605`）（旧 `MusicPlayList::commitSwitch` / `m_switchPending` 已删）；`player_impl.cpp:63` 先写 `m_position` 再回调（`:66`）。被断言的量都后发布时，「等门控量、读断言量」是安全的——这是 6 处存量判为无害的依据（§3.3）。
 
 ### 3.2 存量处置（5 个问题）
 
@@ -85,9 +85,9 @@
 
 | 位置 | 为何无害 |
 |---|---|
-| `test_switch_pending.cpp:148/161/164` | `size()` 与 `back()` 来自同一 `vector`、同一把 `callback.mutex`，只是两次快照；漂移只能由「多发 TC」造成，此时红是对的 |
-| `test_switch_pending.cpp:277/280` | 同形 |
-| `test_switch_pending.cpp:350` | `size()` 与 `switchPending()` 不同源，但 `:1659` 先置 false、`:1664` 才发 TC ⇒ 观察到新 TC 时 flag 必已 false |
+| `test_switch_pending.cpp:307/321/323`（用例 `pending switch commits via the control queue and publishes selection once`；`:321` 为 `waitFor` 内 `size()`、`:323` 为 `back()`） | `size()` 与 `back()` 来自同一 `vector`、同一把 `callback.mutex`（各经 `snapshotIndexes()` 拷贝），只是两次快照；漂移只能由「多发 TC」造成，此时红是对的 |
+| `test_switch_pending.cpp:436/438`（用例 `a newer switch supersedes the pending one`） | 同形 |
+| `test_switch_pending.cpp:508-509`（用例 `cancelling a seat-replacement pending re-seats a new current track`） | `waitFor` 内 `size()`（`:508`）与随后的 `switchPending()`（`:509`）不同源，但 `SwitchSession` 在返回 `PublishSelection` 前已由 `transitionTo` 把 `m_pendingFlag` 清为 false（`SwitchSession.cpp:216`、`:22-27`），泵 `MusicPlayList::runSwitchPump` 在 `:1602` 发 TC、`:1604-1605` 才发 settlement（`switchPending()` 读 `isPending()` 原子标志）⇒ 观察到新 TC 时 flag 必已 false |
 | `test_player_integration.cpp:2236-2244` | 两个独立原子，但同回调内标量先写、计数后加 ⇒ 计数到 `+1` 时标量必已写 |
 | `test_player_integration.cpp:1913-1930` | 序列与 `player.position()` 不同源，但适配器先写 `m_position` 再回调 ⇒ 序列有新元素时标量必不旧 |
 | `test_player_integration.cpp:2554-2566` | 同一个 `error_count` 的两次读；第二读正是「不得连发两条」的判据 |

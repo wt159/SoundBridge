@@ -12,6 +12,7 @@
 #include "RandomBag.h"
 #include "ScanExecutor.h"
 #include "SwitchOpenExecutor.h"
+#include "SwitchSession.h"
 #include "WorkQueue.hpp"
 #include <atomic>
 #include <cstdint>
@@ -169,32 +170,33 @@ enum class PlaylistEditOutcome {
     CurrentCleared, // 删的是当前曲目，列表为空或全部不可播：当前曲目已置空
 };
 
-// pending 切歌的最终结果（ADR 0020，地图 #285 / #287）。从未建立 pending 的同步切换不产生
-// 本事件（调用方当场拿到返回值，按既有 endSegmentSwitch 收尾）；已建立 pending 的会话（含
-// 失败后续做候选）恰有一次终态事件——Committed 时 TC 先发、本事件随后收口。
-enum class SwitchSettlement {
-    Committed, // 已 commit：TC / DC / PC 已按既有次序发出
-    Failed, // 重开失败：已按 #276 上报，状态不变
-    Cancelled, // 被 stop / clearPlaylist / 删除目标曲目作废：零回调，只清门闩
-};
+// SwitchOrigin / SwitchSettlement / PlayOverride / SwitchFailureTerminal 统一定义在
+// SwitchSession.h（候选 04 Q11，避免 SwitchSession 反向包含 MusicPlayList.h 形成循环依赖），
+// sdk:: 命名空间下名字对旧代码不变。
 
-// 切换意图的来源。失败终态不同：用户命令不改播放状态；自动跳过停在 Paused
-// （解码错误）或 Stopped（设备错误）；段末（EOS）前进停到 Stopped；删除当前
-// 曲目的补位耗尽等价 CurrentCleared → Stopped——与既有同步路径逐字一致。
-enum class SwitchOrigin {
-    User,
-    AutoSkip,
-    EndOfStream,
-    SeatReplacement,
-};
+// 切歌富结果入口返回值（候选 04 Q8）：播放器据此与 SwitchSession 静态真值表统一收尾，
+// 不再在调用后事后轮询 switchPending()。editOutcome 仅 removeTrackCall 使用，其余入口忽略。
+struct SwitchCallResult {
+    bool accepted;
+    bool pending;
+    SwitchOrigin origin;
+    PlayOverride playOverride;
+    SwitchFailureTerminal failureTerminal;
+    bool clearedSelection;
+    bool handled;
+    PlaylistEditOutcome editOutcome;
 
-// 切歌等待期的用户播放/暂停覆盖（候选 04 Q2）：pending 期最后一次 play/pause 胜；
-// None 表示等待期用户未表态，起播完全按 origin 既有默认规则。跨新切歌意图顶替保留，
-// commit / 失败 / 作废终态消费清零。
-enum class PlayOverride {
-    None,
-    Play,
-    Pause,
+    SwitchCallResult()
+        : accepted(false)
+        , pending(false)
+        , origin(SwitchOrigin::User)
+        , playOverride(PlayOverride::None)
+        , failureTerminal(SwitchFailureTerminal::NotApplicable)
+        , clearedSelection(false)
+        , handled(false)
+        , editOutcome(PlaylistEditOutcome::Dropped)
+    {
+    }
 };
 
 class MusicPlayListCallback {
@@ -205,9 +207,10 @@ public:
     virtual void onMusicPlayListError(ErrorCode code, const std::string &detail, int index,
                                       const std::string &path)
         = 0;
-    // pending 切歌的最终结果（ADR 0020 决策 2/3/5）。默认空实现，既有回调无需改动。
-    virtual void onPendingSwitchSettled(SwitchSettlement /*settlement*/, SwitchOrigin /*origin*/) {
-    }
+    // pending 切歌的最终结果（ADR 0020 决策 2/3/5 + 候选 04 Q8：载荷升级为 SwitchSettlementInfo）。
+    // 默认空实现，既有回调无需改动；MusicPlayListCallback 回调总数仍为 5 个。
+    virtual void onPendingSwitchSettled(const SwitchSettlementInfo & /*info*/) { }
+
     // 播放期重开失败（规格 player-state-contract.md §4.1，地图 #273 / #276）：与入列失败分开，
     // 因为播放器层对后者的处置是「停设备 + 置 Stopped」，而重开失败要求**不改播放状态**。
     // 默认转发到 onMusicPlayListError，既有回调实现无需改动。
@@ -276,14 +279,25 @@ public:
     void setTraceId(const std::string &traceId);
     bool advanceToNextTrack();
     bool skipToNextPlayable();
+    // 富结果具名入口（候选 04 Q8）：内部各自拼 SwitchRequest 走同一个 SwitchSession + 泵，
+    // 返回 SwitchCallResult 供 MusicPlayer 统一收尾；上方 bool / PlaylistEditOutcome
+    // 旧签名保留为薄包装。
+    SwitchCallResult nextCall();
+    SwitchCallResult previousCall();
+    SwitchCallResult setCurrentIndexCall(int index);
+    SwitchCallResult advanceCall();
+    SwitchCallResult skipCall(SwitchFailureTerminal failureTerminal);
+    SwitchCallResult removeTrackCall(int index);
+    // pending 等待期登记 playOverride 三态覆盖（候选 04 Q11）：仅在 isPending() 时写入并返回 true。
+    bool setSwitchPlayOverride(PlayOverride value);
 
     // 当前播放任务（ring + decoder + 曲目号）。没有任务时返回空：停止状态、切歌窗口、
     // 以及扫描阶段都属于这一类。调用方拿到的是快照，持有期间任务不会被销毁。
     PlaybackTaskPtr currentTask() const;
     // 是否处于「已接受切换意图、重开结果尚未回来」的等待期（ADR 0020）。等待期
     // 当前曲目与当前任务都还是旧的；commit / 失败 / 作废 / 被新意图顶替之后归 false
-    // （被顶替后若新意图又转 pending，则随新 pending 重新为 true）。恒等于「当前存在在途
-    // m_pendingSwitch」的跨线程可读镜像。
+    // （被顶替后若新意图又转 pending，则随新 pending 重新为 true）。直接读
+    // SwitchSession 的唯一原子 m_pendingFlag（经 isPending()），不再另存镜像。
     bool switchPending() const;
     // 仅供测试（ADR 0011）：退役槽的弱引用快照。不延长任务生命周期，任务销毁后自动过期；
     // 用于观察「切换窗口是否关闭」，不暴露可操作句柄。
@@ -295,9 +309,10 @@ public:
     // 丢弃当前任务：先回收退役任务，再 join 当前解码线程，然后销毁 ring
     // （旧 PCM 一律丢弃、不 drain）。stop 是终态，两个槽都同步 join。
     void stopCurrentTask();
-    // 作废 pending 并通知播放器清门闩（ADR 0020 决策 3 stop 行：stop / clearPlaylist /
-    // 删除目标曲目 / 析构）。幂等：非 pending 时立即返回、不递增代际、不发 settlement。
-    // 析构路径传 notify=false：回调对象可能已半析构，只作废不通知。
+    // 作废 pending 并发 Cancelled settlement（ADR 0020 决策 3 stop 行：stop / clearPlaylist /
+    // 删除目标曲目 / 析构；Cancelled 在播放器侧零设备动作）。幂等：非 pending
+    // 时立即返回、不递增代际、不发 settlement。 析构路径传
+    // notify=false：回调对象可能已半析构，只作废不通知。
     void cancelPendingSwitch(bool notify = true);
     // 非阻塞回收：退役任务的解码线程已退出时 join 并释放。消费定时任务每拍调用，
     // 让「切换窗口」在旧线程退出后立即结束，而不是拖到下一次控制事件（规格 §5.3）。
@@ -339,38 +354,52 @@ protected:
     void _updateList();
 
 private:
-    bool selectTrack(size_t index);
-    // begin / commit 两阶段（ADR 0020 决策 2）。
-    enum class SwitchStart {
-        Failed, // 当场失败：已按 #276 上报，旧任务未动
-        Committed, // 50 ms 内完成并已提交，调用方按既有同步路径收尾
-        Pending, // 超窗：意图已接受，commit 由 IO 结果回投触发
-    };
-    struct PendingSwitch;
     // 扫描请求（ADR 0021 决策 6）：每次 scanDirectory 一个，自带取消位、未完结果
     // 计数与回投队列。请求指针只在控制线程读写；扫描线程只碰请求自身，不碰列表。
     struct ScanRequest;
     // 一次探测的自包含结果（ADR 0021 决策 5）：路径、已填好 extractor / spec /
     // durationMs 的条目、成功与否 + 错误码 + detail + 成因 + 耗时。
     struct ScanProbeOutcome;
-    // 提交一次重开请求并做有界等待。origin 决定 pending 失败后的终态与候选续做。
-    SwitchStart beginSwitch(const MusicPropertiesPtr &musicProperties, SwitchOrigin origin);
-    // 建 ring / decoder、退役旧任务、发布选中项。同步与 pending 两条出口共用。
-    bool commitSwitch(const std::shared_ptr<PendingSwitch> &state);
-    // IO 结果回投（控制队列）：代际 + uid 双守卫。
-    void onSwitchOpenCompleted(const std::shared_ptr<PendingSwitch> &state);
+    // 一次有界 open 的资源槽（候选 04 Q11）：job 只捕获其 weak_ptr，列表持 shared_ptr
+    // （m_activeJobSlot），作废/顶替后弱引用失效使排队 job 直接退出，句柄峰值 <=2。
+    struct OpenJobSlot;
+    // 当前尝试的外层快照（只在控制线程泵内读写；含 MusicPropertiesPtr / 租约，不进
+    // SwitchSession）。
+    struct ActiveAttempt {
+        uint64_t opId;
+        MusicPropertiesPtr target;
+        std::shared_ptr<SourceLease> lease;
+        sdk_utils::status_t status;
+        SwitchOrigin origin;
+        std::string traceId;
+        std::string path;
+        int index;
+
+        ActiveAttempt()
+            : opId(0)
+            , target()
+            , lease()
+            , status(sdk_utils::UNKNOWN_ERROR)
+            , origin(SwitchOrigin::User)
+            , traceId()
+            , path()
+            , index(-1)
+        {
+        }
+    };
+    // 切歌唯一驱动泵（候选 04 Q6/Q15）：同步与 pending、续做共用同一个 while 循环。
+    // 终态/发布决策执行完外部回调后不回喂、不碰成员，直接用栈上 Decision 快照退出。
+    SwitchCallResult runSwitchPump(const SwitchSession::Event &initialEvent);
+    SwitchCallResult runSwitchRequest(const SwitchRequest &request);
     // 把 IO 结果投回控制队列（IO 执行器线程调用；目标析构则静默丢弃）。
-    void postSwitchOpenCompleted(const std::weak_ptr<PendingSwitch> &state);
+    void postSwitchOpenCompleted(const std::weak_ptr<OpenJobSlot> &slot);
     // 「租约已到手」到任务接管的公共尾部（ADR 0020 决策 2）：同步 commit 与
     // pending commit 两条出口共用，防止漂移。lease 必须已 valid；失败上报归调用方。
     bool installSwitchTask(const MusicPropertiesPtr &musicProperties,
                            std::shared_ptr<SourceLease> &lease, const std::string &traceId);
-    // 按 uid 候选序试播：按 findTrackByUid 解析并跳过已删/已失败条目，beginSwitch
-    // 失败即记账并继续；命中（Committed / Pending）返回 true。
-    bool tryCandidates(const std::vector<uint64_t> &candidateUids, size_t from,
-                       SwitchOrigin origin);
-    // pending 失败后的续做与终态通知（ADR 0020 决策 4）。
-    void settlePendingFailure(const std::shared_ptr<PendingSwitch> &state);
+    // 删除当前曲目 / 重新补位请求（origin == SeatReplacement，Random 走洗牌袋，其余走
+    // seatingOrder）。
+    SwitchCallResult seatReplacementCall(size_t position);
     // 发布「已切到这条」：位置归零、重置其他条目进度、回调 TC/DC/PC。
     void publishSelection(const MusicPropertiesPtr &musicProperties);
     MusicPropertiesPtr findTrackByUid(uint64_t uid) const;
@@ -402,19 +431,9 @@ private:
     // 请求级拒绝汇总（ADR 0021 决策 6）：数据源是请求自己的 rejects / causes。
     void reportScanSummaryFor(const std::shared_ptr<ScanRequest> &request);
     // 补位序（ADR 0018 §1）：只算候选 uid 序，不产生副作用。
-    // Sequential / Loop / 单曲模式 → 从 p 起的环形 uid 序（Random 改走洗牌袋，见下）。
+    // Sequential / Loop / 单曲模式 → 从 p 起的环形 uid 序（Random 由 SwitchSession 走
+    // DrawRandomCandidate）。
     std::vector<uint64_t> seatingOrder(size_t p);
-    // 删除当前曲目后的补位（ADR 0022 决策 9/11）：Random 从袋取候选，其余模式沿用
-    // seatingOrder 的环形序。两处补位调用点共用，保证候选来源只有一个。
-    bool selectSeatReplacement(size_t position);
-    // 三入口共用的取牌循环（决策 11）：只做「向 RandomBag 取一张牌 → 映射成单元素
-    // uid 候选序交给 tryCandidates」，跳过失败 / 记账 / pending 全部复用既有实现。
-    bool tryRandomCandidates(SwitchOrigin origin);
-    // 按 uid 序试播（跳过已删 / 已失败条目、逐个 beginSwitch，失败即记账并继续；命中
-    // （Committed / Pending）返回 true）。skipToNextPlayable 走 AutoSkip（失败落
-    // Paused / Stopped），removeTrack 的补位走 SeatReplacement（失败等价
-    // CurrentCleared）；pending 失败的候选续做也复用同一份（ADR 0020 决策 4）。
-    bool selectFirstPlayable(const std::vector<uint64_t> &candidateUids, SwitchOrigin origin);
     // 无条件发布全量列表（列表编辑命令专用）。扫描路径仍走 _updateList() 的空列表守卫。
     void publishPlaylist();
     // 换任务：旧任务只 abort、移入退役槽（不 join），再为新曲造 ring + decoder 并 start()。
@@ -468,13 +487,12 @@ private:
     // 扫描请求代际：每次 scanDirectory 在 m_scanMutex 保护下递增，插入校验只认它
     // （ADR 0021 决策 6「back 回投只携带请求的 shared_ptr 与结果」的判定依据）。
     uint64_t m_scanGeneration = 0;
-    // 等待期的请求状态。控制线程独占读写；IO 线程只写自己那一份结果，
-    // 由 runBounded 的完成标志 / 回投任务建立可见性。
-    std::shared_ptr<PendingSwitch> m_pendingSwitch;
-    // switchPending() 的跨线程镜像（测试与播放器在控制线程外查询）。
-    std::atomic<bool> m_switchPending;
-    // 切换意图代际：每次 beginSwitch 递增；晚到结果代际不符即静默丢弃。
-    uint64_t m_switchGeneration;
+    // 切歌会话纯状态机（候选 04 Q7/Q11）：会话状态唯一归它持有；isPending() 原子标志由它内部维护。
+    SwitchSession m_switchSession;
+    // 当前尝试与在途 job 的外层资源槽（只在控制线程泵内读写，Cancel 作废时同步清理）：
+    // 句柄生命周期与旧 PendingSwitch 等价（峰值 <=2，析构安全，job 只捕获 weak_ptr）。
+    ActiveAttempt m_activeAttempt;
+    std::shared_ptr<OpenJobSlot> m_activeJobSlot;
     mutable std::mutex m_failedMutex;
     // 本次播放会话内失败的**条目**身份（ADR 0018 §2）：按 uid 而不是 index 记账，
     // 压缩重排不会让「已知坏曲」漂移到别人头上；也不能按 TrackInfo::id——
