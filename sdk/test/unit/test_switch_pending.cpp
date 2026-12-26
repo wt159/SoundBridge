@@ -66,11 +66,11 @@ struct SwitchRecordingCallback : public MusicPlayListCallback {
         openFailures.push_back(code);
         openFailureIndexes.push_back(index);
     }
-    void onPendingSwitchSettled(SwitchSettlement settlement, SwitchOrigin origin) override
+    void onPendingSwitchSettled(const SwitchSettlementInfo &info) override
     {
         std::lock_guard<std::mutex> lock(mutex);
-        settlements.push_back(settlement);
-        settlementOrigins.push_back(origin);
+        settlements.push_back(info.settlement);
+        settlementOrigins.push_back(info.origin);
     }
 
     std::vector<int> snapshotIndexes() const
@@ -1605,5 +1605,116 @@ TEST_SUITE("MusicPlayer Pending Switch")
                       "后续 AutoSkip pending（override 应为 None）commit 后设备未打开");
         CHECK(waitFor([&fake, writesBaseB]() { return fake->writeCalls() > writesBaseB; }, 1500));
         player.stop();
+    }
+}
+
+namespace {
+
+// Q15 重入安全判据专用回调：在收到外层 pending commit 的 TC（index==1）时，同步重入调用
+// setCurrentIndexSync(2) 切到 t2（窗口内同步 commit，零新 ForTest 钩子）。
+class ReentrantTcCallback : public SwitchRecordingCallback {
+public:
+    std::weak_ptr<MusicPlayList> list;
+    std::atomic<bool> fired { false };
+    std::atomic<bool> pendingFlagAtOuterTc { true };
+    std::atomic<bool> reentrantAccepted { false };
+
+    void putMusicPlayListCurBuf(MusicPropertiesPtr property) override
+    {
+        if (property == nullptr) {
+            return;
+        }
+        const int index                         = static_cast<int>(property->index);
+        std::shared_ptr<MusicPlayList> playlist = list.lock();
+        const bool pendingNow = (playlist != nullptr) && playlist->switchPending();
+        // 基类在自己的短锁内记录 TC 与 settlement 基线后释放锁；重入切歌必须在锁外执行，
+        // 否则同线程再次进入 TC 会被非递归 mutex 自锁。
+        SwitchRecordingCallback::putMusicPlayListCurBuf(property);
+        if (index == 1 && !fired.exchange(true)) {
+            pendingFlagAtOuterTc.store(pendingNow, std::memory_order_release);
+            FileSource::setOpenDelayForTest(0);
+            if (playlist != nullptr) {
+                reentrantAccepted.store(playlist->setCurrentIndexSync(2),
+                                        std::memory_order_release);
+            }
+        }
+    }
+};
+
+} // namespace
+
+TEST_SUITE("MusicPlayList Pending Switch")
+{
+    // 候选 04 Q15（重入安全模型）：外层 pending commit 发 TC(1) 时，mock 在 TC 回调里同步
+    // 重入一次切歌到 t2（同步 commit 并发 TC(2)）。外层泵必须：
+    // 1) 不丢外层已经承诺的那一次 Committed settlement（靠 PublishSelection 自带 thenEmitSettlement
+    //    与 info 栈快照，而不是回喂 step 被内层新会话吞掉）；
+    // 2) 回调后不读写任何外层成员、不改写 m_selectMusicProperties / m_currentTask / 资源槽，
+    //    因此最终当前曲目与当前任务是重入胜出的 t2，且 settlement 总数恰好 1（无重复 settlement）。
+    TEST_CASE("TC callback synchronous reentrant switch keeps target and settles once")
+    {
+        TempMediaDir temp("pendReentrantTc");
+        const std::vector<char> tone = makeToneWavBytes(1);
+        REQUIRE(writeBytes(temp.file("t0.wav"), tone));
+        REQUIRE(writeBytes(temp.file("t1.wav"), tone));
+        REQUIRE(writeBytes(temp.file("t2.wav"), tone));
+
+        ReentrantTcCallback callback;
+        WorkQueue workQueue;
+        AudioSpec devSpec = pendingTestSpec();
+        std::shared_ptr<MusicPlayList> playlist
+            = std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
+        callback.list = playlist;
+        REQUIRE(playlist->addTrackSync(temp.file("t0.wav")));
+        REQUIRE(playlist->addTrackSync(temp.file("t1.wav")));
+        REQUIRE(playlist->addTrackSync(temp.file("t2.wav")));
+        REQUIRE(playlist->setCurrentIndexSync(0));
+        const size_t tcBaseline = callback.snapshotIndexes().size();
+        REQUIRE(callback.settlementCount() == 0);
+
+        ScopedOpenDelay delay(300);
+        CHECK(playlist->nextSync() == true); // 外层切 t1 转 pending
+        REQUIRE(playlist->switchPending() == true);
+        FileSource::setOpenDelayForTest(0); // 内层重入切 t2 走 50 ms 窗口内同步 open
+
+        REQUIRE(waitFor([&callback]() { return callback.settlementCount() == 1; }, 3000));
+        // 余量观察窗：任何迟到的重复 TC / 重复 settlement 都会在这段窗口内暴露。
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        CHECK(callback.fired.load() == true);
+        // 发布序不变量：外层发 TC(1) 时 SwitchSession 的 pending 原子标志已为 false。
+        CHECK(callback.pendingFlagAtOuterTc.load() == false);
+        CHECK(callback.reentrantAccepted.load() == true);
+
+        const std::vector<int> indexes = callback.snapshotIndexes();
+        REQUIRE(indexes.size() == tcBaseline + 2);
+        CHECK(indexes[tcBaseline] == 1); // 外层 TC(1)
+        CHECK(indexes[tcBaseline + 1] == 2); // 内层重入 TC(2) —— 之后无外层覆写 TC
+
+        // 先 TC（两张 TC 都在 settlement 之前）后 settlement（恰一次 Committed）。
+        CHECK(callback.lastTcSettlementCount() == 0);
+        {
+            std::lock_guard<std::mutex> lock(callback.mutex);
+            CHECK(callback.settlementCountAtTc.size() == tcBaseline + 2);
+            CHECK(callback.settlementCountAtTc[tcBaseline] == 0);
+            CHECK(callback.settlementCountAtTc[tcBaseline + 1] == 0);
+        }
+        CHECK(callback.settlementCount() == 1);
+        REQUIRE(callback.settlements.size() == 1);
+        CHECK(callback.settlements.front() == SwitchSettlement::Committed);
+        CHECK(callback.settlementOrigins.front() == SwitchOrigin::User);
+        CHECK(playlist->switchPending() == false);
+
+        PlaybackTaskPtr task = playlist->currentTask();
+        REQUIRE(task != nullptr);
+        CHECK(task->trackUid == playlist->trackUidForTest(2)); // 当前任务属于 t2，未被串回 t1
+
+        // 不新增 ForTest 钩子验证 m_selectMusicProperties 也停在 t2：此时 previousSync()
+        // 若从 t2(index 2) 出发应回切到 index 1；若被外层残留覆写回 t1(index 1) 则会错跳到 0。
+        CHECK(playlist->previousSync() == true);
+        PlaybackTaskPtr afterPrev = playlist->currentTask();
+        REQUIRE(afterPrev != nullptr);
+        CHECK(afterPrev->trackUid == playlist->trackUidForTest(1));
+        CHECK(callback.snapshotIndexes().back() == 1);
     }
 }

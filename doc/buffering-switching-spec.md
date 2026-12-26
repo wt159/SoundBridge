@@ -68,20 +68,20 @@
 
 ### 3.1 范围
 
-| 事件 | 净空设备队列 | 门闩 |
+| 事件 | 净空设备队列 | 切歌会话 / 去重落点 |
 |---|---|---|
-| `next` / `previous` / `setCurrentIndex`（用户发起） | **是** | `m_switching = true` → 切任务 → `clearQueue()`（仅在切换真的发生时） |
-| `seek` | **是** | 不设 `m_switching`；SEEKING 窗口已存在 |
-| EOS 自动跳轨 | **否** | `m_switching.exchange(true)` 唯一赢家 |
+| `next` / `previous` / `setCurrentIndex`（用户发起） | **是** | 进 `SwitchSession` 会话（`User` origin）→ commit 成功 → `decideCommit` 给 `clearQueue=true`（pending commit 另受 `deviceOpen` 门）→ `clearQueue()`（仅在切换真的发生时；旧 `m_switching` 门闩已删） |
+| `seek` | **是** | 不进 `SwitchSession` 会话；pending 期由 `switchPending()` 丢弃；SEEKING 窗口已存在 |
+| EOS 自动跳轨 | **否** | 队列内 `m_autoAdvancePosted` + `switchPending()` 去重（替代已删的 `m_switching.exchange(true)` 门闩）；`decideCommit` 默认 `clearQueue=false`（尾音自然播完） |
 
 **EOS 例外的论证**：EOS 时 ring 已空，但设备队列仍可能有最多 256 KB 未播完的尾音。SDL 不暴露已播位置，`SDL_GetQueuedAudioSize` 不含在飞块（#174 实测少算约 20 ms），因此在此处净空只能**截断尾音**，违反 B4「上报位置必须是用户实际听到的位置」与「已解出 PCM 先播完再上报」。故 EOS 让尾音自然播完，新曲 PCM 按 FIFO 排在队尾。
 
 ### 3.2 出口与顺序
 
-- 新增私有 `MusicPlayer::Impl::beginSegmentSwitch()`（`bumpTraceId` → `m_switching.store(true)`）与配对的 `endSegmentSwitch(bool switched)`（`switched == true` 时 `m_audioDev->clearQueue()`）；`_next` / `_previous` / `_setCurrentIndex` 三处改调这一对。净空放在切换真的发生之后：无下一首 / 索引越界时不再白白清掉正在播的 PCM。切换与控制事件同处一条 WorkQueue 线程，两者之间插不进写入，故与「切换前净空」对设备队列等价。
+- `MusicPlayer::Impl` 原「`beginSegmentSwitch()` / `endSegmentSwitch(bool)` 配对」已随候选 04 PR-B 收敛：`beginSegmentSwitch(reason)` 保留同名（审计锚点）但函数体仅 `bumpTraceId(reason)`，不再置任何布尔门闩；`endSegmentSwitch` **已删除**，其「切换成功才 `clearQueue()`」职责并入唯一提交 / 终态执行器 `applySwitchOutcome`（真值表 `SwitchSession::decideCommit` 给出 `clearQueue`）。`_next` / `_previous` / `_setCurrentIndex` 统一走 `performSegmentSwitch(reason, switchAction)` → 列表层 `nextCall()` / `previousCall()` / `setCurrentIndexCall(index)` → 非 pending 结果交 `applySwitchOutcome(..., hadPending=false)`（pending 结果返回，由 `onPendingSwitchSettled` → `applySwitchOutcome(..., true)` 收尾）。净空放在切换真的发生之后：无下一首 / 索引越界 / 切歌失败时不白白清掉正在播的 PCM。切换与控制事件同处一条 WorkQueue 线程，两者之间插不进写入，故与「切换前净空」对设备队列等价。
 - `_setCurrentIndex` 的既有缺陷（当前漏调 `clearQueue`）随本规格修复。
-- `seek` 在参数校验全部通过后、`seekToMs()` 之前调 `clearQueue()`；不设 `m_switching`。
-- 切歌失败分支仍 `m_switching.store(false)`，不改变既有回滚语义。
+- `seek` 在参数校验全部通过后、`seekToMs()` 之前调 `clearQueue()`；不建立 `SwitchSession` 会话（旧 `m_switching` 已删）。
+- 切歌失败分支由 `applySwitchOutcome` 经 `decideTerminal` 收口，无门闩标志需要复位，不改变既有回滚语义。
 
 ### 3.3 位置语义
 
@@ -91,7 +91,7 @@
 
 - 连续 seek：后一次覆盖前一次（现状）。
 - pending 等待期 seek：显式丢弃（`_setPosition` 开头检查 `switchPending()` 直接返回，零副作用：不清队列、不改旧任务位置、不上报位置。无任务 / 跨曲检查在其后保留作兜底；同步切歌窗口由 WorkQueue 串行保证外部 seek 排在切歌之后执行）。
-- EOS 跳轨与用户切歌竞争：`m_switching.exchange(true)` 决定唯一赢家（现状）。
+- EOS 跳轨与用户切歌竞争：消费拍投递 EOS 前进 lambda 时以 `!m_autoAdvancePosted && !m_musicList->switchPending()` 去重，lambda 在 WorkQueue 执行时先清 `m_autoAdvancePosted` 再校验 `guardUid` 仍是当前曲目（`isCurrentTrack(guardUid)`）后调 `advanceCall()`（替代旧 `m_switching.exchange(true)`：投递与执行都在同一控制队列串行，无跨线程原子 exchange）。
 
 ## 4. 欠流与设备写失败的可观测
 
@@ -109,7 +109,7 @@
 
 `SEEKING` / `isShuttingDown()` / 无当前任务或任务不属于当前曲（`!ownsTask(task)`，uid 判据）/ `EOS` / `ERROR` / `IDLE` / 首播门槛等待期。前三类由 `shouldFillSilence()` 给静默窗口；`EOS` / `ERROR` / `IDLE` 不是欠流；等待期消费者尚未启动。
 
-> 落点消歧（2026-12-26）：`m_switching` **已从 `shouldFillSilence()` 移除**（此前 pending 期间它恒 true 导致整段灌静音，与 ADR 0020 决策 2「旧曲继续出声」矛盾）。`m_switching` 仅保留「在途切换 / EOS 投递去重」作用。pending 期间旧曲若真实供不上 PCM（`DECODING` 且 `ring` 空且 `shouldFillSilence()==false`）按定义记 `underrunTicks`。**按 §4.5 的「豁免窗口变化须重审稳态欠流判据」约定重审**：稳态无在途 pending（`switchPending()==false`、`m_switching==false`），`shouldFillSilence()` 返回值逐拍不变，`sdk_interaction_tests`（`UnitTests` 的 `MusicPlayer Interactive Paths` 套件）的 `steady-state underrun is counted` 判据（`underrunTicks` 计数及物理上限）不受影响。
+> 落点消歧（2026-12-26，含候选 04 PR-B 重审结论）：`m_switching` 先已**从 `shouldFillSilence()` 移除**（此前 pending 期间它恒 true 导致整段灌静音，与 ADR 0020 决策 2「旧曲继续出声」矛盾），随后在候选 04 PR-B（Q9）**整体删除**——`MusicPlayer` 内不再有任何切歌门闩布尔。原 `m_switching` 仅余的「EOS 投递去重」作用改由控制队列内普通 `bool m_autoAdvancePosted` + `switchPending()` 承担，「是否在 pending 等待期」唯一读 `SwitchSession::isPending()`（经 `switchPending()` 暴露）；这二者**都不是静音 / 欠流豁免条件**，`shouldFillSilence()` 不含任何切歌会话或 EOS 去重标志。`silenceFills` 实际计数口径本来就不含 `m_switching`（见 §4.4 与 §7.1.1），删除它不改变 `silenceFills` / `noteSilenceFill()` 的任何计数行为。pending 期间旧曲若真实供不上 PCM（`DECODING` 且 `ring` 空且 `shouldFillSilence()==false`）按定义记 `underrunTicks`。**按 §4.5 的「豁免窗口变化须重审稳态欠流判据」约定重审（PR-B 复核结论）**：稳态无在途 pending 时（`switchPending()==false`、`m_autoAdvancePosted==false`、`SwitchSession` 处 `Idle` 相），`shouldFillSilence()` 的输入条件与返回值逐拍不变，欠流豁免窗口**零变化**；因此 `sdk_interaction_tests`（`UnitTests` 的 `MusicPlayer Interactive Paths` 套件，**不是 `sdk_unit_tests`**）的 `steady-state underrun is counted` 判据（`underrunTicks` 计数及物理上限）不受影响（本地全量 `ctest` 15/15 已实测通过）。
 
 ### 4.3 线程、内存序与生命周期
 
@@ -119,7 +119,7 @@
 
 ### 4.4 与 `silenceFills` 的关系
 
-`silenceFills` 的语义、窗口判据与 `silenceFills == 0` 稳态判据**完全不动**。`underrunTicks` 必须由消费端在调用点判窗口，不能复用 `noteSilenceFill()` 的内部判据——解码器看不到 `m_switching` / `shuttingDown`（#175）。
+`silenceFills` 的语义、窗口判据与 `silenceFills == 0` 稳态判据**完全不动**。`underrunTicks` 必须由消费端在调用点判窗口，不能复用 `noteSilenceFill()` 的内部判据——解码器看不到播放器的切歌会话状态 / `shuttingDown`（#175；旧 `m_switching` 已删，解码器本就从未持有它）。
 
 ### 4.5 契约
 
@@ -157,12 +157,12 @@
 
 ADR [0020](../docs/adr/0020-switch-open-bounded-wait.md) 把一次切歌拆成 `begin`（提交重开请求 + 有界等待 50 ms）与 `commit`（退役旧任务、建 ring / decoder、发布选中项、清设备队列）。§5.1 的所有权表与 §5.2 的解码次序**一字不动**，本节只补充等待期的边界：
 
-1. **等待期**：`m_switching` 保持在途标记 true，旧任务继续出声（消费拍继续读旧 ring 送 PCM，`shouldFillSilence()` 不因 `m_switching` 灌静音；`Stopped` 起点无旧任务时按契约静默属预期）；新 ring / decoder 尚未建立，句柄预算仍为「当前 + 退役保活」。
-2. **净空时点**：`endSegmentSwitch(true)` 的 `clearQueue()` 延后到 commit（pending 路径由 `onPendingSwitchSettled(Committed)` 按 origin 补齐）。等待期旧曲仍在播，提前净空会截断它；commit 与消费拍同处一条控制线程，「切换后净空」与「切换前净空」仍等价（§3.2）。
-3. **返回语义**：`nextSync()` / `previousSync()` / `setCurrentIndexSync()` / `skipToNextPlayable()` 的 `bool` 表示「是否接受了切换意图」，Pending 也返回 true；调用方用 `switchPending()` 判断是否已 commit。`switchPending()` 恒为「当前存在在途 `m_pendingSwitch`」的跨线程镜像：commit / 失败 / 作废 / 被新意图顶替同步完成时均归 false（新意图再转 pending 时重新置 true）。公开面不变。
-4. **自动跳轨与 pending 会话唯一终态**：候选循环在 Pending 失败后从下一个候选继续；一次用户命令只产生一个最终结果（切到某曲，或候选耗尽失败），中间候选不产生可见的切换事件（不补 TC）。**一旦进入过 pending（`m_pendingSwitch` 建立），该会话最终必须恰有一次 `onPendingSwitchSettled` 回调**（被新意图顶替除外：顶替静默丢弃、不发 `Cancelled`，由新意图自身收尾；`cancelPendingSwitch` 作废则发一次 `Cancelled` 收口）：续做再次转 pending 由新 pending 结算；**续做在本次 settle 内同步 commit 时也必须补发一次 `Committed` settlement**（`publishSelection` 发 TC 在前、settlement 在后），否则 AutoSkip 的设备重开 / `_play()` 与 play 意图兑现会丢失。
+1. **等待期**：`SwitchSession` 处于 `Phase::Pending`（`m_everPending == true`、唯一原子 `m_pendingFlag == true`，`isPending()` / `switchPending()` 为 true；旧 `m_switching` 已删），旧任务继续出声（消费拍继续读旧 ring 送 PCM，`shouldFillSilence()` 不含任何切歌会话标志；`Stopped` 起点无旧任务时按契约静默属预期）；新 ring / decoder 尚未建立（超窗时旧 `m_currentTask` 未退役），句柄预算仍为「当前 + 退役保活」。
+2. **净空时点**：`clearQueue()` 延后到 commit（统一由 `applySwitchOutcome` 按 `SwitchSession::decideCommit` 的 `clearQueue` 执行：`SwitchSession` 在返回 `PublishSelection` 前已 `transitionTo(Idle)` 清 pending 标志，泵先 `publishSelection` 发 TC，再按 `thenEmitSettlement` 发 `onPendingSwitchSettled(Committed, SwitchSettlementInfo)` 补齐 pending 侧收尾）。等待期旧曲仍在播，提前净空会截断它；commit 与消费拍同处一条控制线程，「切换后净空」与「切换前净空」仍等价（§3.2）。
+3. **返回语义**：`nextSync()` / `previousSync()` / `setCurrentIndexSync()` / `skipToNextPlayable()` / `advanceToNextTrack()` 的 `bool` 薄包装返回富结果 `SwitchCallResult.accepted`（Pending 也返回 true），内部富结果入口 `*Call` 返回 `SwitchCallResult`（含 `accepted` / `pending` / `origin` / `playOverride` / `failureTerminal` / `editOutcome` 等），播放器据 `result.pending` 决定是否当场收尾、不再事后轮询 `switchPending()`；外部仍可用 `switchPending()` 判断是否处于等待期。`switchPending()` 直接返回 `SwitchSession::isPending()`（读唯一原子 `m_pendingFlag`，不再是独立于 `m_pendingSwitch` 的第二份镜像，`m_pendingSwitch` 已删）：仅在 `Phase::Pending`（超窗 `TimedOut`）为 true，`Opening` / `Settling` / `Idle` 相均为 false——commit（`step` 内先 `transitionTo(Idle)` 再发 TC）/ 失败 / 作废 / 新意图进入 `Opening` 时即为 false（新意图再次超窗转 `Pending` 时重新置 true）。公开面不变。
+4. **自动跳轨与 pending 会话唯一终态**：候选循环在 Pending 失败后从下一个候选继续；一次用户命令只产生一个最终结果（切到某曲，或候选耗尽失败），中间候选不产生可见的切换事件（不补 TC）。**一旦进入过 pending（`SwitchSession::m_everPending == true`），该会话最终必须恰有一次 `onPendingSwitchSettled(const SwitchSettlementInfo &)` 回调**（被新意图顶替除外：顶替静默丢弃、不发 `Cancelled`，由新意图自身收尾；`cancelPendingSwitch` 作废则发一次 `Cancelled` 收口，`notify=false` 用于析构静默）：续做再次转 pending 由新 pending 结算；**续做在后续泵循环内同步 commit 时也必须补发一次 `Committed` settlement**——由 `SwitchSession` 按 `m_everPending` 在 `PublishSelection` 决策内置 `thenEmitSettlement = true` 原生保证（`publishSelection` 发 TC 在前、settlement 在后），无需旧 `settlePendingFailure` 式事后补丁，否则 AutoSkip 的设备重开 / `_play()` 与 play 意图兑现会丢失。
 5. **§5.6 的适用范围**：§5.6「不新增后台线程、不 detach」只约束**解码任务 join** 的策略，不约束 ADR 0020 的 IO 执行器。执行器只做 `acquire()`，不 join 任何解码线程；退场限时 200 ms 后 detach 的是执行器自身（ADR 0020 决策 5）。
-6. **失败与过期**：晚到结果按代际 + uid 双守卫丢弃（ADR 0020 决策 3）；失败语义仍按 [`player-state-contract.md`](player-state-contract.md) §4.1。
+6. **失败与过期**：晚到回投先由泵入口「`isPending() && m_activeJobSlot == slot`」外层门过滤非 pending 回投，再进 `SwitchSession` 由 `isStaleFeedback` 校验 `m_phase != Idle` 且 `event.opId == m_activeOpId`（`m_opSeq` 单调递增，旧 `opId` 一律返回 `Done` 且不碰外层在途资源；`m_generation` 在 `Request` / `Cancel` 递增）；commit 前泵另校验 `findTrackByUid(targetSnapshot->uid) == targetSnapshot` 指针一致（ADR 0020 决策 3 的 uid / 归属守卫在 PR-B 由 `opId` 会话守卫 + commit 时 uid 指针双校验承担）；失败语义仍按 [`player-state-contract.md`](player-state-contract.md) §4.1。
 7. **不预取（2026-11-23，[#288](https://github.com/wt159/SoundBridge/issues/288)）**：等待期句柄预算维持「当前 + 退役保活」≤ 2，**不引入预取槽**（裁决与反悔条件见 ADR [0020](../docs/adr/0020-switch-open-bounded-wait.md) 决策 6）；出声延迟的可感知代价由 UI 层 `SWITCHING` 文案兜底（[`doc/app-ui-spec.md`](app-ui-spec.md) §2.7），不是静默。
 8. **双预算（2026-11-23，[#288](https://github.com/wt159/SoundBridge/issues/288) / [#290](https://github.com/wt159/SoundBridge/issues/290)，预算不是门禁）**：控制面响应 **≤ 100 ms**——`stop` / `pause` / `seek` 在 in-flight open 期间最坏 50 ms（等待窗口）+ 控制队列既有延迟内生效，是硬保证，由线程模型（ADR 0020）结构性成立；切歌到出声 **≤ 300 ms**——允许超窗（慢介质上等待 open 不可取消，#286），但超窗必须可见（`SWITCHING`，150 ms 迟滞），且旧曲继续出声不是静默。两者**不是同一常量的复用**，也**不与 §2 的首播门槛 300 ms（`prefillMs` 等待上限）共用语义**——首播是 `start()` 到设备首写，切歌出声含重开与收尾。数值可断言性见 [`doc/observability-contract.md`](observability-contract.md) §5.2；真机慢盘的出声预算属待验证条目。
 
@@ -257,7 +257,7 @@ ADR [0020](../docs/adr/0020-switch-open-bounded-wait.md) 把一次切歌拆成 `
 
 两处口径更正，原句保留、仅在此记明实际语义：
 
-- `silenceFills` 只覆盖 SEEKING 窗口。上文第 209 行提到的「三类窗口」是记账侧的意图描述，不是计数器的实际覆盖范围——解码器看不到 `m_switching` / `shuttingDown`（`sdk/audio/decode/AudioStreamDecoder.cpp:346`）。
+- `silenceFills` 只覆盖 SEEKING 窗口。上文第 209 行提到的「三类窗口」是记账侧的意图描述，不是计数器的实际覆盖范围——解码器看不到播放器的切歌会话状态 / `shuttingDown`（`sdk/audio/decode/AudioStreamDecoder.cpp:346`；旧 `m_switching` 已删，解码器从未持有它）。
 - 队列 256 KB 上限来自应用侧 `kQueueThreshold`（`sdk/MusicPlayer.cpp:648`），SDL 侧不设限。
 
 一条范围声明：以上判据在 CI 的 dummy 驱动下成立（两个工作流都设 `SDL_AUDIODRIVER=dummy`），**真实设备行为仍只由人工冒烟覆盖**——§11 的「可测不等于已自动化」原句继续有效。
@@ -404,3 +404,9 @@ P2 落地前必须完成 P1 的可观测性，否则无法判断软取消是否�
 ## 时点注记（2026-12-18，地图 #622 / 裁决 #625 / 落地 #626）
 
 本文既有行一字不动。本注记只登记 §7.2「`start()` 失败的边界」中「清理语义不在本规格范围内」已闭环：设备半边见既有更正（`onMusicPlayListError()` 在上报前已 `stop()` + `close()` 设备）；任务半边由裁决 #625 落地——`MusicPlayer::Impl::_play()` 的 `m_audioDev->start() != 0` 分支先 `m_musicList->stopCurrentTask()` 回收解码任务，再走既有 `onMusicPlayListError`（错误回调、`StoppedState`、不跳轨），失败后 `metricsForTest()` 零值；判据见 `test_player_integration.cpp` 的 C3 扩展与 `a start failure leaves no task behind and a retry plays`（不新增 ctest 目标）。既有四条断言语义不变，C3 按 #625 扩展 4 条仪表零值断言，ADR 0011 末尾补记同步。
+
+## 时点注记（2026-12-26，候选 04 PR-B 切歌会话结构收敛）
+
+1. **切歌状态与门闩收敛**：`SwitchSession`（`sdk/SwitchSession.h/.cpp`）唯一持有切歌会话状态（`m_phase` 4 相、`m_everPending`、`m_origin`、候选 `m_candidateUids` + `m_cursor`、`m_playOverride`、`m_failureTerminal` 等），`MusicPlayList` 删 `m_pendingSwitch` / `m_switchPending` / `m_switchGeneration`，同步路径与 pending 续做共用同一泵 `MusicPlayList::runSwitchPump`（单循环消费 `SwitchSession::step` 返回的 7 种 `Decision`）。`MusicPlayer` 删 `m_switching` / `m_pendingPlayOverride` / `m_pendingSkipTerminal` 与 `endSegmentSwitch`，同步与 pending 的 commit / 失败终态统一由 `applySwitchOutcome(const SwitchSettlementInfo &, bool hadPending)` 执行（内部只 `switch (TerminalAction)`，真值表为 `SwitchSession::decideCommit` / `decideTerminal`）。
+2. **Q4 compaction 候选缺陷闭环核对**：PR-A 已将候选序改为 `candidateUids` 并在泵的 `ResolveCandidate` 分支以 `findTrackByUid(d.uid)` 实时解析（已删项返回 `nullptr` 即 `CandidateSkipped` 跳过），PR-B 保留该结构并收进 `SwitchSession::m_candidateUids` + `m_cursor`。已 grep 核对本规格与 `doc/player-state-contract.md`：两份现行规格中均无「compaction 后可能跳错一首」的未闭环旧注记残留（既有行中的 `m_switching` 等旧名仅作为已删除的历史消歧说明出现）。
+3. **不变边界**：`SOUNDBRIDGE_ABI_VERSION` 仍为 2，`PlayerCallbacks` 与公开 `sdk/include/soundbridge/` 头一字不动，`MusicPlayListCallback` 回调总数仍为 5 个（仅内部 `onPendingSwitchSettled` 载荷改为 `const SwitchSettlementInfo &`）；欠流 / 静音窗口判据零变化（重审见 §4.2 落点消歧注记），ctest 15 目标与 `TIMEOUT` 不变。
