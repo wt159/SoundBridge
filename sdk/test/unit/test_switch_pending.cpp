@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <doctest/doctest.h>
 #include <memory>
@@ -164,7 +165,39 @@ public:
         ++m_startCalls;
         return 0;
     }
-    int stop() override { return 0; }
+    int stop() override
+    {
+        // 一次性阻塞门闩（仅测试用）：让下一次 stop() 占住调用它的控制队列线程，
+        // 直到测试线程显式 releaseStopBlock()。后续 stop() 直接放行。
+        std::unique_lock<std::mutex> lock(m_blockMutex);
+        if (m_blockArmed) {
+            m_blockArmed   = false;
+            m_blockEntered = true;
+            m_blockCv.notify_all();
+            m_blockCv.wait(lock, [this]() { return m_blockRelease; });
+        }
+        return 0;
+    }
+
+    void armOneShotStopBlock()
+    {
+        std::lock_guard<std::mutex> lock(m_blockMutex);
+        m_blockArmed   = true;
+        m_blockEntered = false;
+        m_blockRelease = false;
+    }
+    bool waitStopEntered(int timeoutMs)
+    {
+        std::unique_lock<std::mutex> lock(m_blockMutex);
+        return m_blockCv.wait_for(lock, std::chrono::milliseconds(timeoutMs),
+                                  [this]() { return m_blockEntered; });
+    }
+    void releaseStopBlock()
+    {
+        std::lock_guard<std::mutex> lock(m_blockMutex);
+        m_blockRelease = true;
+        m_blockCv.notify_all();
+    }
     int write(const void *data, size_t len) override
     {
         if (data == nullptr || len == 0) {
@@ -224,6 +257,12 @@ public:
     }
 
 private:
+    std::mutex m_blockMutex;
+    std::condition_variable m_blockCv;
+    bool m_blockArmed   = false;
+    bool m_blockEntered = false;
+    bool m_blockRelease = false;
+
     mutable std::mutex m_mutex;
     bool m_open                = false;
     size_t m_openCalls         = 0;
@@ -769,6 +808,131 @@ TEST_SUITE("MusicPlayList Pending Switch")
         REQUIRE(task != nullptr);
         CHECK(task->trackUid == playlist->trackUidForTest(0));
     }
+
+    // 候选 04 Q4：pending 剩余候选按 uid 记账而非冻结下标。等待期删除排在候选前面的
+    // 非当前、非目标条目触发 compaction 后，续做仍命中原下一个候选 uid，而不是漂移
+    // 到新下标上的另一条曲目。
+    // 能红变异：settlePendingFailure 改回按 m_musicListProperties 下标取候选 ⇒
+    // 本例提交的会是 cand3 而非 cand2（task->trackUid != expectedUid）判红。
+    TEST_CASE("pending failure continuation resolves candidates by uid across compaction")
+    {
+        TempMediaDir temp("pendUidOrder");
+        const std::vector<char> tone = makeToneWavBytes(2);
+        const std::string x0Path     = temp.file("x0_lead.wav");
+        const std::string curPath    = temp.file("cur_now.wav");
+        const std::string c1Path     = temp.file("c1_pend.wav");
+        const std::string c2Path     = temp.file("c2_next.wav");
+        const std::string c3Path     = temp.file("c3_decoy.wav");
+        REQUIRE(writeBytes(x0Path, tone));
+        REQUIRE(writeBytes(curPath, tone));
+        REQUIRE(writeBytes(c1Path, tone));
+        REQUIRE(writeBytes(c2Path, tone));
+        REQUIRE(writeBytes(c3Path, tone));
+
+        SwitchRecordingCallback callback;
+        WorkQueue workQueue;
+        AudioSpec devSpec = pendingTestSpec();
+        std::shared_ptr<MusicPlayList> playlist
+            = std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
+        playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
+        REQUIRE(playlist->addTrackSync(x0Path)); // index 0：稍后在等待期从列表删掉的前导非当前项
+        REQUIRE(playlist->addTrackSync(curPath)); // index 1：当前曲目
+        REQUIRE(playlist->addTrackSync(
+            c1Path)); // index 2：首选 pending 候选（磁盘删文件使其 open 失败）
+        REQUIRE(playlist->addTrackSync(c2Path)); // index 3：期望续做命中的候选（原 uid）
+        REQUIRE(playlist->addTrackSync(c3Path)); // index 4：下标漂移后的诱饵候选
+        REQUIRE(playlist->setCurrentIndexSync(1));
+        REQUIRE(playlist->switchPending() == false);
+
+        // 记录期望目标与诱饵的 uid（删除前快照，杜绝下标歧义）。
+        const uint64_t expectedUid = playlist->trackUidForTest(3);
+        const uint64_t decoyUid    = playlist->trackUidForTest(4);
+        REQUIRE(expectedUid != 0);
+        REQUIRE(decoyUid != 0);
+        REQUIRE(expectedUid != decoyUid);
+
+        // 只删磁盘文件（不从列表移除）：cand1 留在列表里，open 睡满 300 ms 后失败转续做。
+        REQUIRE(std::remove(c1Path.c_str()) == 0);
+        ScopedOpenDelay delay(300); // 声明在 playlist 后：析构先归零延迟再析构 playlist
+        REQUIRE(playlist->skipToNextPlayable() == true); // cand1 50 ms 有界等待超窗 → pending
+        REQUIRE(playlist->switchPending() == true);
+        REQUIRE(callback.settlementCount() == 0);
+
+        // 等待期删 index 0 的 x0（非当前、非 pending 目标 ⇒ 不取消 pending，只触发 compaction）。
+        REQUIRE(playlist->removeTrackSync(0) == PlaylistEditOutcome::RemovedOther);
+        REQUIRE(playlist->switchPending() == true);
+        // 现在剩 [cur(0), cand1(1), cand2(2), cand3(3)]：冻结下标序的下一个下标 3 落在 cand3 上。
+        // cand1 已把 300 ms 延迟读入栈局部变量，清全局延迟只让随后的续做候选走同步快路径。
+        FileSource::setOpenDelayForTest(0);
+
+        REQUIRE(waitFor([&callback]() { return callback.settlementCount() >= 1; }, 3000));
+        drainControlQueue(workQueue);
+        CHECK(playlist->switchPending() == false);
+        REQUIRE(callback.settlements.size() == 1);
+        CHECK(callback.settlements.front() == SwitchSettlement::Committed);
+        CHECK(callback.openFailureCount() == 1); // 只有 cand1 报 FileOpenFailed
+        PlaybackTaskPtr task = playlist->currentTask();
+        REQUIRE(task != nullptr);
+        CHECK_MESSAGE(task->trackUid != decoyUid,
+                      "续做跳到了 compaction 后下标漂移到的诱饵 cand3（Q4 下标游标缺陷）");
+        CHECK_MESSAGE(task->trackUid == expectedUid,
+                      "pending 续做未按 uid 命中原候选序列中的下一个候选 cand2");
+        playlist->stopCurrentTask();
+    }
+
+    // 候选 04 Q5：cancelPendingSwitch 公开可调用、幂等且尊重 notify 参数——
+    // pending 中第一次 notify=true 调用发恰好一次 Cancelled、清 switchPending；第二次与非
+    // pending 调用零新增 settlement；notify=false 静默作废不发 Cancelled 但晚到结果仍被丢弃。
+    TEST_CASE("cancelPendingSwitch is public, idempotent and honors notify flag")
+    {
+        TempMediaDir temp("pendCancelPub");
+        const std::vector<char> tone = makeToneWavBytes(1);
+        REQUIRE(writeBytes(temp.file("t0.wav"), tone));
+        REQUIRE(writeBytes(temp.file("t1.wav"), tone));
+
+        SwitchRecordingCallback callback;
+        WorkQueue workQueue;
+        AudioSpec devSpec = pendingTestSpec();
+        std::shared_ptr<MusicPlayList> playlist
+            = std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
+        REQUIRE(playlist->addTrackSync(temp.file("t0.wav")));
+        REQUIRE(playlist->addTrackSync(temp.file("t1.wav")));
+        REQUIRE(playlist->setCurrentIndexSync(0));
+        const size_t tcBase = callback.snapshotIndexes().size();
+
+        // 1) notify=true：恰好一次 Cancelled，幂等第二次零新增 settlement。
+        {
+            ScopedOpenDelay delay(300);
+            REQUIRE(playlist->nextSync() == true);
+            REQUIRE(playlist->switchPending() == true);
+            playlist->cancelPendingSwitch();
+            CHECK(playlist->switchPending() == false);
+            REQUIRE(callback.settlementCount() == 1);
+            CHECK(callback.settlements.back() == SwitchSettlement::Cancelled);
+            playlist->cancelPendingSwitch();
+            CHECK(callback.settlementCount() == 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(350)); // 等原 open 完成并回投
+        }
+        drainControlQueue(workQueue);
+        CHECK(callback.settlementCount() == 1);
+        CHECK(callback.snapshotIndexes().size() == tcBase);
+        CHECK(playlist->switchPending() == false);
+
+        // 2) notify=false：零新增 settlement，但代际递增使晚到 IO 结果被丢弃。
+        {
+            ScopedOpenDelay delay(250);
+            REQUIRE(playlist->nextSync() == true);
+            REQUIRE(playlist->switchPending() == true);
+            playlist->cancelPendingSwitch(false);
+            CHECK(playlist->switchPending() == false);
+            CHECK(callback.settlementCount() == 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        drainControlQueue(workQueue);
+        CHECK(callback.settlementCount() == 1);
+        CHECK(callback.snapshotIndexes().size() == tcBase);
+        playlist->stopCurrentTask();
+    }
 }
 
 TEST_SUITE("MusicPlayer Pending Switch")
@@ -966,6 +1130,480 @@ TEST_SUITE("MusicPlayer Pending Switch")
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         CHECK(fake->writeCalls() > writesBase);
         CHECK(player.state() == MusicPlayerState::PlayingState);
+        player.stop();
+    }
+
+    // 候选 04 Q2：User pending 等待期用户「先 play 后 pause」，最后一次操作 pause 必须胜——
+    // commit 不得因残留的 Play 意图擅自 _play()，保持 PausedState 且消费拍不再写设备。
+    // FIFO 保证：pause 任务在 t≈120 ms 入队，早于 ~500 ms 才到达控制队列的 open 完成回投。
+    TEST_CASE("play then pause during pending commit keeps Paused without auto-play")
+    {
+        TempMediaDir temp("pendPlayPause");
+        const std::vector<char> tone = makeToneWavBytes(2);
+        REQUIRE(writeBytes(temp.file("a_first.wav"), tone));
+        REQUIRE(writeBytes(temp.file("b_second.wav"), tone));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(temp.file("a_first.wav"));
+        player.addTrack(temp.file("b_second.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 2; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+        REQUIRE(waitFor([&fake]() { return fake->nonZeroWriteCalls() >= 5; }, 2000));
+
+        ScopedOpenDelay delay(500);
+        const int tcBase = listener.index_change_count.load();
+        player.next();
+        std::this_thread::sleep_for(std::chrono::milliseconds(120)); // 进入 pending 窗口
+        REQUIRE(listener.last_current_index.load() == 0);
+        player.play();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2)); // 保证 WorkQueue 时间戳严格递增
+        player.pause();
+        // 前置守门：pause 已在 commit 前生效（落在等待期内的 Paused）。
+        REQUIRE(waitForState(player, MusicPlayerState::PausedState, 1500));
+
+        REQUIRE(waitFor(
+            [&listener, tcBase]() { return listener.index_change_count.load() > tcBase; }, 3000));
+        CHECK(listener.last_current_index.load() == 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250)); // 给任何误起播留出发酵时间
+        CHECK_MESSAGE(player.state() == MusicPlayerState::PausedState,
+                      "pending 期先 play 后 pause，commit 仍因残留 play 意图擅自起播");
+        const size_t writesAtCommit = fake->writeCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK(fake->writeCalls() == writesAtCommit); // 消费线程确已停止
+        player.stop();
+    }
+
+    // 保护性判据（护栏，防止 Q2 矫枉过正）：pending 期「先 pause 后 play」最后一次操作是 play，
+    // commit 必须兑现起播新曲并持续送 PCM。
+    TEST_CASE("pause then play during pending commit plays committed track")
+    {
+        TempMediaDir temp("pendPausePlay");
+        const std::vector<char> tone = makeToneWavBytes(2);
+        REQUIRE(writeBytes(temp.file("a_first.wav"), tone));
+        REQUIRE(writeBytes(temp.file("b_second.wav"), tone));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(temp.file("a_first.wav"));
+        player.addTrack(temp.file("b_second.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 2; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+
+        ScopedOpenDelay delay(500);
+        const int tcBase = listener.index_change_count.load();
+        player.next();
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        REQUIRE(listener.last_current_index.load() == 0);
+        player.pause();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2)); // 保证 WorkQueue 时间戳严格递增
+        player.play();
+
+        REQUIRE(waitFor(
+            [&listener, tcBase]() { return listener.index_change_count.load() > tcBase; }, 3000));
+        CHECK(listener.last_current_index.load() == 1);
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState, 1500));
+        const size_t base = fake->writeCalls();
+        CHECK(waitFor([&fake, base]() { return fake->writeCalls() > base; }, 1500));
+        CHECK(fake->isOpen());
+        player.stop();
+    }
+
+    // 候选 04 Q2：Playing 删当前曲触发 SeatReplacement pending（旧实现会自动预写 play 意图），
+    // 用户随后在等待期按 pause：commit 必须保持 Paused，不得擅自恢复播放。
+    TEST_CASE("seat replacement pending pause before commit does not auto-play")
+    {
+        TempMediaDir temp("pendSeatPause");
+        const std::vector<char> tone = makeToneWavBytes(2);
+        REQUIRE(writeBytes(temp.file("a_first.wav"), tone));
+        REQUIRE(writeBytes(temp.file("b_second.wav"), tone));
+        REQUIRE(writeBytes(temp.file("c_third.wav"), tone));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(temp.file("a_first.wav"));
+        player.addTrack(temp.file("b_second.wav"));
+        player.addTrack(temp.file("c_third.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 3; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+        REQUIRE(waitFor([&fake]() { return fake->nonZeroWriteCalls() >= 5; }, 2000));
+
+        ScopedOpenDelay delay(500);
+        const int tcBase = listener.index_change_count.load();
+        player.removeTrack(
+            0); // 删当前曲 → 补位重开 t1 进入 pending（旧曲 t0 的 m_currentPlayback 仍在）
+        std::this_thread::sleep_for(std::chrono::milliseconds(120)); // 越过 50 ms 有界等待
+        player.pause();
+        REQUIRE(waitForState(player, MusicPlayerState::PausedState, 1500));
+
+        REQUIRE(waitFor(
+            [&listener, tcBase]() { return listener.index_change_count.load() > tcBase; }, 3000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        CHECK_MESSAGE(player.state() == MusicPlayerState::PausedState,
+                      "补位 pending 期用户已 pause，commit 仍按预写 play 意图 / 原状态擅自起播");
+        const size_t writesAtCommit = fake->writeCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK(fake->writeCalls() == writesAtCommit);
+        player.stop();
+    }
+
+    // 候选 04 Q2：AutoSkip（t0 DataTruncated 触发）pending 等待期用户按 pause：
+    // 旧实现 Committed 时因 origin == AutoSkip 恒 _play() 强行起播；修复后 override==Pause 不起播，
+    // 设备保持 close（AutoSkip 错误路径已关设备，未重开）。
+    TEST_CASE("auto-skip pending pause before commit does not auto-play")
+    {
+        TempMediaDir temp("pendAutoPause");
+        const std::vector<char> fullT0 = makeToneWavBytes(1);
+        const size_t dataBytes         = fullT0.size() - 44;
+        std::vector<char> truncT0(fullT0.begin(), fullT0.begin() + 44 + dataBytes / 5);
+        const std::vector<char> tone = makeToneWavBytes(2);
+        REQUIRE(writeBytes(temp.file("a_first.wav"), truncT0));
+        REQUIRE(writeBytes(temp.file("b_second.wav"), tone));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(temp.file("a_first.wav"));
+        player.addTrack(temp.file("b_second.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 2; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+
+        ScopedOpenDelay delay(500); // 声明在 player 后：析构先归零延迟再析构 player
+        player.play();
+        REQUIRE(waitFor([&listener]() { return listener.error_count.load() >= 1; }, 8000));
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(150)); // skipToNextPlayable 50 ms 等待完成
+        // 守门：t1 已接受 pending、尚未 commit。
+        REQUIRE(listener.last_current_index.load() == 0);
+        const int tcBase = listener.index_change_count.load();
+        player.pause();
+        REQUIRE(waitForState(player, MusicPlayerState::PausedState, 1500));
+
+        REQUIRE(waitFor(
+            [&listener, tcBase]() { return listener.index_change_count.load() > tcBase; }, 3000));
+        CHECK(listener.last_current_index.load() == 1); // t1 正常 commit、TC 已发布
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        CHECK_MESSAGE(
+            player.state() == MusicPlayerState::PausedState,
+            "AutoSkip pending 期用户按了 pause，commit 仍因 origin==AutoSkip 强行 _play()");
+        CHECK_MESSAGE(!fake->isOpen(),
+                      "AutoSkip pending pause 后设备被擅自重新 open（说明触发了 _play）");
+        player.stop();
+    }
+
+    // 候选 04 Q3：play() 无条件入队、在控制队列内判 pending。pending 期用测试设备 stop 门闩
+    // 占住队列，连续投递 stop → play 后放行：修复后队列顺序执行完 stop（取消 pending、落
+    // Stopped）再执行 play 任务 → 正常起播当前曲；
+    // 旧实现 UI 线程直接看到 switchPending()==true 只写 m_pendingPlayIntent 不入队，
+    // 随后排在前面的 stop 把它清掉 ⇒ play 被吞、永久停在 Stopped。
+    TEST_CASE("stop then play queued during pending runs in order and plays current track")
+    {
+        TempMediaDir temp("pendStopPlay");
+        const std::vector<char> tone
+            = makeToneWavBytes(10); // 长音源：观测窗口内不触发 EOS 自动前进
+        REQUIRE(writeBytes(temp.file("a_first.wav"), tone));
+        REQUIRE(writeBytes(temp.file("b_second.wav"), tone));
+        REQUIRE(writeBytes(temp.file("c_third.wav"), tone));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(temp.file("a_first.wav"));
+        player.addTrack(temp.file("b_second.wav"));
+        player.addTrack(temp.file("c_third.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 3; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+        REQUIRE(waitFor([&fake]() { return fake->nonZeroWriteCalls() >= 5; }, 2000));
+
+        ScopedOpenDelay delay(600);
+        player.next(); // pending 到 t1
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        REQUIRE(listener.last_current_index.load() == 0);
+
+        // RAII 释放保护：声明在 fake 之后、player 之后（栈展开时先于 player 析构执行），
+        // 确保门闩挂起期间任何 REQUIRE 失败抛异常都先放行队列线程，再析构 player join 队列，
+        // 杜绝断言失败路径死锁至 ctest TIMEOUT。releaseStopBlock 幂等，正常路径重复调无副作用。
+        struct StopBlockReleaseGuard {
+            std::shared_ptr<PendingSwitchFakeDevice> dev;
+            ~StopBlockReleaseGuard() { dev->releaseStopBlock(); }
+        } stopBlockGuard { fake };
+
+        // 用测试设备的一次性 stop 门闩把控制队列确定性地挡在 _pause 里（不清 pending、
+        // 不动 switchPending），确保随后的 stop 已入队未执行、而 UI 线程的 play() 看到的
+        // switchPending() 必为 true——不靠线程竞态。
+        fake->armOneShotStopBlock();
+        player.pause();
+        const bool entered = fake->waitStopEntered(2000);
+        if (!entered) {
+            fake->releaseStopBlock();
+        }
+        REQUIRE(entered);
+        REQUIRE(listener.last_current_index.load() == 0); // pending 仍在途
+
+        // 队列仍被门闩挡住：相邻两条命令间隔 2 ms，确保 WorkQueue 按 runTimePointUs 排堆时
+        // pause → stop → play 的时间戳严格递增（priority_queue 同 key 不保序）。
+        const size_t openBase = fake->openCalls();
+        player.stop(); // 已入队、排在被门闩挡住的 _pause 之后
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        player.play(); // Q3：也入队、排在 _stop 之后；旧实现则在 UI 线程看到 pending=true 只记意图
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        fake->releaseStopBlock();
+
+        // 判据不取「state==Playing」裸值（放行瞬间 _pause 未落 Paused 时旧值就是 Playing，
+        // 会 TOCTOU 假阳性），而取「_stop 关闭后设备被重新 open（openCalls 越过基线）且处于
+        // Playing」： 只有排在 _stop 之后的 play 任务真正执行 _play() 才能同时满足。
+        CHECK_MESSAGE(
+            waitFor(
+                [&]() {
+                    return fake->openCalls() > openBase
+                        && player.state() == MusicPlayerState::PlayingState;
+                },
+                4000),
+            "pending 期先 stop 再 play：play 被旧 pending 状态吞掉，stop 后未重开设备起播");
+        CHECK(listener.last_current_index.load() == 0); // pending 已被取消，仍是当前曲 t0
+        CHECK(fake->isOpen());
+        const size_t base = fake->writeCalls();
+        CHECK(waitFor([&fake, base]() { return fake->writeCalls() > base; }, 2000));
+        player.stop();
+    }
+
+    // 候选 04 Q14-1：仅当 override==Play（用户显式 play 意图）在 commit 兑现时先清失败集再
+    // _play()。 链路：bad 先因 open 失败进失败集并恢复好文件 → cur 切 targ（截断曲）pending 期按
+    // play → targ commit（兑现 Play 应已清失败集）→ targ 解码 DataTruncated 触发 AutoSkip（候选序
+    // [bad, cur]）： 失败集已清则重试并命中恢复后的 bad（index 0）；失败集未清则跳过 bad 落到
+    // cur（index 1）。
+    TEST_CASE("pending play override clears failed tracks when commit fulfills play")
+    {
+        TempMediaDir temp("pendClearFail");
+        const std::vector<char> tone  = makeToneWavBytes(2);
+        const std::vector<char> fullT = makeToneWavBytes(1);
+        const size_t dataBytes        = fullT.size() - 44;
+        std::vector<char> truncTarg(fullT.begin(), fullT.begin() + 44 + dataBytes / 5);
+        const std::string badPath  = temp.file("a_bad.wav");
+        const std::string curPath  = temp.file("b_cur.wav");
+        const std::string targPath = temp.file("c_targ.wav");
+        REQUIRE(writeBytes(badPath, tone));
+        REQUIRE(writeBytes(curPath, tone));
+        REQUIRE(writeBytes(targPath, truncTarg));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(badPath); // index 0：bad（先制造失败记账，再恢复好文件）
+        player.addTrack(curPath); // index 1：cur（初始当前曲，也是 bad 之后的兜底候选）
+        player.addTrack(
+            targPath); // index 2：targ（截断曲，pending 目标，commit 后播一会儿报 DataTruncated）
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 3; }, 5000));
+        // 首曲 addTrack 已自动登记 index 0 为当前项；显式切到 index 1（cur）并等 TC 落地。
+        player.setCurrentIndex(1);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 1; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+        REQUIRE(waitFor([&fake]() { return fake->nonZeroWriteCalls() >= 5; }, 2000));
+
+        // 第一步：删掉磁盘上的 bad 并 User 切到它 → open 失败 → markTrackFailed(bad)。
+        REQUIRE(std::remove(badPath.c_str()) == 0);
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor(
+            [&listener]() {
+                return listener.error_count.load() >= 1
+                    && listener.last_error_code.load() == ErrorCode::FileOpenFailed;
+            },
+            3000));
+        REQUIRE(listener.last_current_index.load() == 1); // 切失败不改当前曲，仍在 cur
+        // 恢复 bad 为好文件：它现在物理可播，只是仍记在会话失败集里。
+        REQUIRE(writeBytes(badPath, tone));
+
+        // 第二步：cur next → targ（延迟 500 ms）pending；等待期按 play → commit 到 targ（index
+        // 2）。
+        ScopedOpenDelay delay(500); // 声明在 player 后
+        const int tcBeforeNext = listener.index_change_count.load();
+        player.next();
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        REQUIRE(listener.last_current_index.load() == 1); // 尚在 targ pending 窗口内
+        player.play();
+        REQUIRE(
+            waitFor([&listener,
+                     tcBeforeNext]() { return listener.index_change_count.load() > tcBeforeNext; },
+                    3000));
+        REQUIRE(listener.last_current_index.load() == 2); // targ 已 commit
+
+        // 第三步：清掉全局 open 延迟（targ 的 open 已完成），让随后的 AutoSkip 候选走同步快路径。
+        FileSource::setOpenDelayForTest(0);
+        // targ 是 1 s 声明 / 0.2 s 负载的截断 wav，解码到尾报 DataTruncated → AutoSkip 先试 bad
+        // 再试 cur。
+        REQUIRE(waitFor(
+            [&listener, tcBeforeNext]() {
+                return listener.index_change_count.load() >= tcBeforeNext + 2;
+            },
+            8000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        CHECK_MESSAGE(
+            listener.last_current_index.load() == 0,
+            "override==Play 的 commit 未清除失败集：AutoSkip 跳过了已恢复的 bad（落到 cur）");
+        player.stop();
+    }
+
+    // 保护性判据（Q5 护栏）：pending 期连续两次 stop 幂等取消（只一次取消语义、状态无重复抖动），
+    // 晚到的 IO open 结果零 TC、零起播、零设备写入复活。
+    TEST_CASE("stop during pending is idempotent and drops late open result")
+    {
+        TempMediaDir temp("pendStopIdem");
+        const std::vector<char> tone = makeToneWavBytes(2);
+        REQUIRE(writeBytes(temp.file("a_first.wav"), tone));
+        REQUIRE(writeBytes(temp.file("b_second.wav"), tone));
+
+        MockMusicPlayerListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.addTrack(temp.file("a_first.wav"));
+        player.addTrack(temp.file("b_second.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 2; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+        REQUIRE(waitFor([&fake]() { return fake->nonZeroWriteCalls() >= 5; }, 2000));
+
+        ScopedOpenDelay delay(500);
+        player.next();
+        std::this_thread::sleep_for(std::chrono::milliseconds(120)); // t1 pending 窗口内
+        REQUIRE(listener.last_current_index.load() == 0);
+        const int tcBase = listener.index_change_count.load();
+        player.stop();
+        player.stop(); // 幂等第二次
+        REQUIRE(waitForState(player, MusicPlayerState::StoppedState, 1500));
+        const size_t writesAfterStop = fake->writeCalls();
+
+        // 等到原 t1 open（500 ms）早已结束并回投过之后：晚到结果不得复活任务或起播。
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        CHECK(player.state() == MusicPlayerState::StoppedState);
+        CHECK(listener.last_current_index.load() == 0);
+        CHECK(listener.index_change_count.load() == tcBase);
+        CHECK(fake->writeCalls() == writesAfterStop);
+    }
+
+    // 在 onMusicPlayerError 回调内（recoverFromError 投递队列之前）同步注入 AutoSkip
+    // 候选的 open 延迟，零跨线程时序竞态（仅供下方 override 不跨会话残留判据使用）。
+    struct AutoSkipDelayListener : public MockMusicPlayerListener {
+        std::atomic<uint32_t> delayOnErrorMs { 0 };
+        void onMusicPlayerError(sdk::ErrorCode code, const std::string &detail, int index,
+                                const std::string &path, const std::string &traceId) override
+        {
+            MockMusicPlayerListener::onMusicPlayerError(code, detail, index, path, traceId);
+            const uint32_t ms = delayOnErrorMs.load(std::memory_order_acquire);
+            if (ms > 0) {
+                FileSource::setOpenDelayForTest(ms);
+            }
+        }
+    };
+
+    // 候选 04 Q2 生命周期边界（复核收口）：跨新意图顶替继承 override **仅当**新会话仍处 pending。
+    // 若旧 pending 期已登记 Pause 覆盖，随后新切歌意图顶替旧 pending 且在 50 ms 窗口内
+    // **同步 commit**（无 settlement 回调消费 override），则旧会话已非 pending 终结——
+    // override 必须立即清零，不得跨「非 pending 区间」残留到后续不相干的 AutoSkip pending，
+    // 否则后续 AutoSkip 默认起播会被陈旧 Pause 压住（TC 已切新曲但设备不重开、不出声）。
+    TEST_CASE("sync-commit replacement of pending does not leak pause override to next auto-skip")
+    {
+        TempMediaDir temp("pendSyncReplace");
+        const std::vector<char> tone  = makeToneWavBytes(2);
+        const std::vector<char> fullT = makeToneWavBytes(1);
+        const size_t dataBytes        = fullT.size() - 44;
+        std::vector<char> truncT2(fullT.begin(), fullT.begin() + 44 + dataBytes / 5);
+        REQUIRE(writeBytes(temp.file("t0.wav"), tone)); // index 0：初始当前曲（长音持续播）
+        REQUIRE(writeBytes(temp.file("t1.wav"), tone)); // index 1：pending A 的慢 open 目标
+        REQUIRE(
+            writeBytes(temp.file("t2.wav"), truncT2)); // index 2：第二次同步 commit 目标（截断）
+        REQUIRE(writeBytes(temp.file("t3.wav"), tone)); // index 3：后续 AutoSkip 首候选（好音）
+
+        AutoSkipDelayListener listener;
+        std::string logDir = "./log";
+        MusicPlayer player(&listener, logDir);
+        auto fake = std::make_shared<PendingSwitchFakeDevice>();
+        REQUIRE(player.setAudioDeviceForTest(fake));
+        player.setPlaybackMode(MusicPlaybackMode::Sequential);
+        player.addTrack(temp.file("t0.wav"));
+        player.addTrack(temp.file("t1.wav"));
+        player.addTrack(temp.file("t2.wav"));
+        player.addTrack(temp.file("t3.wav"));
+        REQUIRE(waitFor([&player]() { return player.getMusicCount() == 4; }, 5000));
+        player.setCurrentIndex(0);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 0; }, 2000));
+        player.play();
+        REQUIRE(waitForState(player, MusicPlayerState::PlayingState));
+        REQUIRE(waitFor([&fake]() { return fake->nonZeroWriteCalls() >= 5; }, 2000));
+
+        // 阶段 1：t0 → t1（open 延迟 800 ms）进入 pending A；100 ms 时清全局延迟（t1 的
+        // job 已把 800 ms 读入栈局部变量，仍睡到 ~800 ms 完成），随后 pause 登记 Pause 覆盖。
+        ScopedOpenDelay delay(800);
+        const auto tBegin = std::chrono::steady_clock::now();
+        player.next();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        REQUIRE(listener.last_current_index.load() == 0); // pending A 在途、未 commit
+        FileSource::setOpenDelayForTest(0);
+        player.pause();
+        REQUIRE(waitForState(player, MusicPlayerState::PausedState, 500));
+
+        // 阶段 2：在 t≈778 ms（旧 open 预计 ~803 ms 完成前的中心窗口内）点选 index 2：
+        // beginSwitch 在 ~778 ms 进入 50 ms 有界等待，旧 job 在 ~803 ms 完成释放串行 IO
+        // 执行器，t2 job 随即以 0 延迟打开（几 ms 内完成）→ 落在同一窗口内同步 commit t2，
+        // 顶替并终结 pending A 而不产生任何 settlement。
+        std::this_thread::sleep_until(tBegin + std::chrono::milliseconds(778));
+        player.setCurrentIndex(2);
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 2; }, 2000));
+        // t2 已同步 commit；用户此前是 Paused，t2 尚未起播。
+        REQUIRE(player.state() == MusicPlayerState::PausedState);
+
+        // 阶段 3：起播 t2 使其 DataTruncated 触发 AutoSkip；listener 在 onError 回调里把
+        // 候选 open 延迟设为 400 ms，使 AutoSkip 首选候选 t3（index 3）进入 pending B。
+        listener.delayOnErrorMs.store(400, std::memory_order_release);
+        player.play();
+        REQUIRE(waitFor([&listener]() { return listener.error_count.load() >= 1; }, 5000));
+        REQUIRE(waitFor([&fake]() { return !fake->isOpen(); }, 2000)); // 解码错误路径已关设备
+        // 记录基线：t3 的 400 ms open 尚未完成，pending B 远未 commit。
+        const size_t openBaseB   = fake->openCalls();
+        const size_t writesBaseB = fake->writeCalls();
+
+        // t3 commit 后：pending B 期间用户未再按 play/pause，合法覆盖应为 None（旧会话的
+        // Pause 已随阶段 2 非 pending 终结清零）→ AutoSkip 默认重开设备并 _play() 起播 t3。
+        REQUIRE(waitFor([&listener]() { return listener.last_current_index.load() == 3; }, 5000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        CHECK_MESSAGE(
+            fake->openCalls() > openBaseB,
+            "旧 pending 的 Pause 覆盖跨同步 commit 残留，压住后续 AutoSkip commit 的设备重开");
+        CHECK_MESSAGE(fake->isOpen(),
+                      "后续 AutoSkip pending（override 应为 None）commit 后设备未打开");
+        CHECK(waitFor([&fake, writesBaseB]() { return fake->writeCalls() > writesBaseB; }, 1500));
         player.stop();
     }
 }
