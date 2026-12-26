@@ -1398,7 +1398,8 @@ TEST_SUITE("MusicPlayer Interactive Paths")
     }
 
     // 规格 §4 / §7：慢供给 + 快消费时，DECODING 且非静默窗口的 0 字节拍必须计数；
-    // silenceFills 的口径不动（只覆盖 SEEKING / switching / shuttingDown），欠流场景应为 0。
+    // silenceFills 的计数口径不动（只覆盖 SEEKING / stop / abort，见
+    // noteSilenceFill），欠流场景应为 0。
     TEST_CASE("steady-state underrun is counted")
     {
         TempMediaDir temp("underrun");

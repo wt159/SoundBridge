@@ -19,8 +19,10 @@ struct StreamMetrics {
     size_t peakHeldBytes           = 0;
     // 2) 稳态静音填充次数：消费端在静默窗口里写出的静音块数（次数，不是字节数）。
     //    已知代价（规格第 5 节）：`shouldFillSilence()` 不含 ring 为空的条件，
-    //    取不到数据（got == 0）时消费端静默跳过本轮、不填静音，因此这个计数器
-    //    只覆盖 shuttingDown / switching / SEEKING 三类窗口。
+    //    取不到数据（got == 0）时消费端静默跳过本轮、不填静音；且计数侧
+    //    `PlaybackTaskPump::noteSilenceFill()` 还有自己的过滤器，只统计
+    //    SEEKING / 停止请求 / 解码中止窗口（看不到播放器的 m_switching；
+    //    m_switching 亦已从 shouldFillSilence() 移除，ADR 0020 注记 2026-12-26）。
     //    它判的是「稳态窗口内静音填充为零」，**不是「无欠流」**。
     size_t silenceFills            = 0;
     // 3) start() → 首次把 PCM 交给消费端（ring 写入成功）的微秒数。

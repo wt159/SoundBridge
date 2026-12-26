@@ -169,8 +169,9 @@ enum class PlaylistEditOutcome {
     CurrentCleared, // 删的是当前曲目，列表为空或全部不可播：当前曲目已置空
 };
 
-// pending 切歌的最终结果（ADR 0020，地图 #285 / #287）。同步路径不会产生本事件——
-// 调用方当场拿到返回值，按既有 endSegmentSwitch 收尾。
+// pending 切歌的最终结果（ADR 0020，地图 #285 / #287）。从未建立 pending 的同步切换不产生
+// 本事件（调用方当场拿到返回值，按既有 endSegmentSwitch 收尾）；已建立 pending 的会话（含
+// 失败后续做候选）恰有一次终态事件——Committed 时 TC 先发、本事件随后收口。
 enum class SwitchSettlement {
     Committed, // 已 commit：TC / DC / PC 已按既有次序发出
     Failed, // 重开失败：已按 #276 上报，状态不变
@@ -271,7 +272,9 @@ public:
     // 以及扫描阶段都属于这一类。调用方拿到的是快照，持有期间任务不会被销毁。
     PlaybackTaskPtr currentTask() const;
     // 是否处于「已接受切换意图、重开结果尚未回来」的等待期（ADR 0020）。等待期
-    // 当前曲目与当前任务都还是旧的；commit / 失败 / 作废之后归 false。
+    // 当前曲目与当前任务都还是旧的；commit / 失败 / 作废 / 被新意图顶替之后归 false
+    // （被顶替后若新意图又转 pending，则随新 pending 重新为 true）。恒等于「当前存在在途
+    // m_pendingSwitch」的跨线程可读镜像。
     bool switchPending() const;
     // 仅供测试（ADR 0011）：退役槽的弱引用快照。不延长任务生命周期，任务销毁后自动过期；
     // 用于观察「切换窗口是否关闭」，不暴露可操作句柄。
