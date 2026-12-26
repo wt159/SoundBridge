@@ -197,8 +197,8 @@ void clearPlaylist();
 | 音频 | 旧任务继续出声（`acquire()` 在退役之前，与上表同源）；设备队列的净空延后到 commit，见 [`buffering-switching-spec.md`](buffering-switching-spec.md) §5.1 的注记 |
 | `play()` | 等待期只记「就绪后起播」意图，**不取消**切换；commit 后按 `_play()` 既有路径起播。重开失败则丢弃意图并只报一次错，**不回退**去播旧曲 |
 | `stop` / `clearPlaylist` | 立即执行既有停止路径，不等重开；晚到的结果丢弃 |
-| `seek` | 维持既有 `m_switching` 丢弃语义，不新增分支 |
-| 失败 | 与上表逐字一致：一次 `onError(FileOpenFailed, index≥0, path)`、`markTrackFailed`、不重试、状态不变 |
+| `seek` | pending 等待期显式丢弃（`_setPosition` 开头检查 `switchPending()` 返回，不清队列、不改位置、不发位置回调）；同步切歌窗口由 WorkQueue 串行保证外部 `seek` 排在切歌完成后执行。丢弃后 `switchPending()` 不被 seek 改变，commit 后 `seek` 立即恢复（2026-12-26 落点消歧：原表述「维持 `m_switching` 丢弃」在补位 / Playlist recover 等待期 `m_switching` 未必置位，统一以 `switchPending()` 为准） |
+| 失败 | 与上表逐字一致：一次 `onError(FileOpenFailed, index≥0, path)`、`markTrackFailed`、不重试、状态不变。已建立 pending 的会话（含失败后续做候选）恰有一次内部 settlement 收口：续做再次转 pending 则顺延到新 pending 结算，续做同步 commit 则补发 `Committed` settlement（TC 在先），候选耗尽发 `Failed`；被新意图顶替按决策 3 静默（2026-12-26 落点消歧，对外回调面不变） |
 | 公开面 | `PlayerCallbacks` 一字不动、无新回调、`SOUNDBRIDGE_ABI_VERSION` 保持 2；pending 只是内部时序 |
 - **2026-11-25 扫描期控制命令语义（[地图：扫描不阻塞控制面](https://github.com/wt159/SoundBridge/issues/313) 收口，ADR [0021](../docs/adr/0021-scan-thread-model-and-handle-budget.md)）**：扫描改为在专用线程进行、结果增量插入后，列表在扫描期是**逐步变长**的，本节各命令按此口径读：①`play()` 作用于**此刻已入列**的列表，后续插入**不打断播放、不改选中**；②首曲仍由「第一个插入成功者」登记（既有 `m_selectMusicProperties == nullptr` 守卫），一旦非空不再自动改选；③`next()` / `previous()` 的目标集合是**当前列表**，末条 clamp 语义不变（「末条」在扫描期是移动目标）；④`seek` / 音量 / 播放模式 / `stop` / `pause` 与平时**完全一致**，扫描不再使其延迟；⑤**不新增 `SCANNING` 状态**，`PlayerState` 三态取值集合与 `SOUNDBRIDGE_ABI_VERSION` 均不变，可见性由列表增长本身承担。扫描插入是 **append-only**，不改变既有条目的 index / uid，故 ADR 0020 pending 切换的 uid 校验不受影响。
 

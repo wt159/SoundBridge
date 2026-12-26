@@ -650,6 +650,14 @@ void MusicPlayer::Impl::_releaseAudio()
 void MusicPlayer::Impl::_setPosition(uint64_t pos)
 {
     LOG_INFO(LOG_TAG, "%s", __func__);
+    if (m_musicList != nullptr && m_musicList->switchPending()) {
+        // ADR 0020 命令表 seek 行 / player-state-contract §4.1：切换等待期 seek 显式丢弃。
+        // 等待期旧任务仍是当前任务（无任务 / ownsTask 两条旧检查都会放行），不拦就会
+        // seek 旧 decoder、改旧曲位置并清设备队列。丢弃必须零副作用（不清队列、不上报位置）；
+        // 同步切歌在 WorkQueue 内当场完成，排在之后的 seek 看到 switchPending()==false 正常执行。
+        LOG_INFO(LOG_TAG, "seek dropped: switch pending");
+        return;
+    }
     MusicPropertiesPtr cur = m_currentPlayback.track();
     PlaybackTaskPtr task   = m_musicList->currentTask();
     if (cur == nullptr || task == nullptr || task->decoder == nullptr) {
@@ -894,7 +902,12 @@ sdk_utils::PrefillResult MusicPlayer::Impl::waitForPrefill(const PlaybackTaskPtr
 
 bool MusicPlayer::Impl::shouldFillSilence()
 {
-    if (isShuttingDown() || m_switching.load()) {
+    // m_switching 不是静音窗口：它只是「在途切换 / EOS 前进已投递」的去重标记。
+    // 同步切歌在 WorkQueue 单线程内当场完成，消费拍插不进来；pending 等待期旧任务未退役、
+    // ownsTask 仍成立，必须继续读旧 ring 让旧曲出声（ADR 0020 决策 2）——灌静音既让旧曲
+    // 失声，又绕过下方 256 KB 背压以每 10 ms 4096 B 的固定速率往设备队列塞静音（高于实时码率）。
+    // 无旧任务（Stopped 起点等待期 / 已 stop）与任务不属于当前曲仍由下面两条返回 true。
+    if (isShuttingDown()) {
         return true;
     }
     PlaybackTaskPtr task = m_musicList->currentTask();
@@ -1212,8 +1225,10 @@ void MusicPlayer::Impl::onPlaybackOpenFailed(ErrorCode code, const std::string &
     }
 }
 
-// ADR 0020 决策 2/3/4：pending 切换的终态。只在控制队列线程被调用（列表层的
-// 回投全部经 WorkQueue）；同步路径不产生本事件——同步出口当场 endSegmentSwitch。
+// ADR 0020 决策 2/3/4：pending 切换的终态。只在控制队列线程被调用（列表层的回投
+// 与续做结算都在 WorkQueue）；从未建立 pending 的当场同步切换不产生本事件（由调用方
+// 当场 endSegmentSwitch 收尾）；已建立 pending 后的续做同步 commit 属本轮 pending
+// 终态，照常走这里。
 void MusicPlayer::Impl::onPendingSwitchSettled(SwitchSettlement settlement, SwitchOrigin origin)
 {
     // play 意图无论终态都只兑现一次：commit 兑现（决策 3），失败 / 作废丢弃。

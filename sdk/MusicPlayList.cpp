@@ -1444,6 +1444,10 @@ MusicPlayList::SwitchStart MusicPlayList::beginSwitch(const MusicPropertiesPtr &
     // 守卫处被丢弃；旧租约随最后一个引用释放。在途请求无法取消（#286）——执行器
     // 串行，新请求要等旧系统调用返回才开始（ADR 0020「负向代价」已登记）。
     m_pendingSwitch.reset();
+    // 跨线程读镜像必须与 m_pendingSwitch 同步复位：若本次同步 commit / 同步失败，
+    // 没有任何回投或 cancel 会再来清它，漏清会让 switchPending() 永久卡 true（play()
+    // 因此只记意图不执行）。本次若再次转 pending，下方建立新状态时会重新 store(true)。
+    m_switchPending.store(false);
     ++m_switchGeneration;
 
     // 先回收上一个退役任务：acquire 成功后新旧租约短暂并存，峰值保持在 2（#277 D3）。
@@ -1594,13 +1598,27 @@ void MusicPlayList::settlePendingFailure(const std::shared_ptr<PendingSwitch> &s
     // tryCandidates 的越界防御与 commit 的 uid 守卫兜底（最坏是跳错一首，不崩溃）。
     // Random（ADR 0022 决策 3）：不重放冻结的 order，再取 1 条即可；下标漂移的注记
     // 在 uid 游标下自动失效。
+    bool resumed = false;
     if (state->randomBag) {
-        if (tryRandomCandidates(state->origin)) {
-            return;
+        resumed = tryRandomCandidates(state->origin);
+    } else if (state->nextCandidate < state->order.size()) {
+        resumed = tryCandidates(state->order, state->nextCandidate, state->origin);
+    }
+    if (resumed) {
+        // 续做已接受分两种去向：
+        // ① 再次超窗转 pending（m_pendingSwitch 指向新状态）：本轮尚无最终结果，直接返回，
+        //    由新 pending 的回投继续结算。
+        // ② 在本次 settle 内同步 commit（m_pendingSwitch == nullptr）：tryCandidates 直接
+        //    publishSelection 而不经过 onSwitchOpenCompleted。本轮 pending 会话必须在此
+        //    补发恰好一次 Committed settlement（先 TC 后 settlement，次序与正常 commit 一致）：
+        //    播放器的 AutoSkip 重起播（_play）、commit 净空与 play 意图兑现都挂在 settlement
+        //    上，漏发即「TC 已切到新曲、但设备停在 close / 消费线程停在停止」的永久无声。
+        //    它不违反 ADR 0020「同步路径不产生 settlement」——那条只针对从未建立 pending、
+        //    调用方当场拿到返回值的切换；本轮会话已经建立过 pending，必须恰有一次终态回调。
+        if (m_pendingSwitch == nullptr && m_callback != nullptr) {
+            m_callback->onPendingSwitchSettled(SwitchSettlement::Committed, state->origin);
         }
-    } else if (state->nextCandidate < state->order.size()
-               && tryCandidates(state->order, state->nextCandidate, state->origin)) {
-        return; // 新候选已接受（同步 commit 或又转 pending）
+        return;
     }
     if (state->origin == SwitchOrigin::SeatReplacement) {
         // 与同步 CurrentCleared 一致：补位耗尽，当前曲目置空；播放器落 Stopped。
