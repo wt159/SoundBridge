@@ -186,10 +186,11 @@ struct MusicPlayList::PendingSwitch {
     std::shared_ptr<SourceLease> lease;
     sdk_utils::status_t status = sdk_utils::UNKNOWN_ERROR;
     SwitchOrigin origin        = SwitchOrigin::User;
-    // 自动跳过 / 段末前进的剩余候选（order 是候选下标序，nextCandidate 是下一个要试的）。
-    std::vector<size_t> order;
+    // 自动跳过 / 段末前进的剩余候选（candidateUids 是冻结的候选 uid 序，nextCandidate 是
+    // 下一个要试的位置；续做按 uid 解析，不受等待期 compaction 下标重编号影响）。
+    std::vector<uint64_t> candidateUids;
     size_t nextCandidate = 0;
-    // Random 的续做不走冻结的 order（ADR 0022 决策 3）：失败后「再取 1 条」即可。
+    // Random 的续做不走冻结的 candidateUids（ADR 0022 决策 3）：失败后「再取 1 条」即可。
     bool randomBag       = false;
     std::chrono::steady_clock::time_point begin;
     // 指标标签在提交时抄下来：等待期 traceId 可能已被后续命令刷新。
@@ -500,29 +501,29 @@ bool MusicPlayList::advanceToNextTrack()
     const size_t count        = m_count.load();
     const size_t currentIndex = m_selectMusicProperties->index;
     // 段末前进与自动跳过共用同一个候选循环（ADR 0020）：Pending 也算「已接受」，
-    // 失败时由 settlePendingFailure 从剩余候选继续。
-    std::vector<size_t> order;
+    // 失败时由 settlePendingFailure 从剩余候选继续。候选序直接记 uid（候选 04 Q4）。
+    std::vector<uint64_t> candidateUids;
     switch (m_playbackMode.load()) {
     case MusicPlaybackMode::CurrentItemOnce:
         return false;
     case MusicPlaybackMode::CurrentItemInLoop:
-        order.push_back(currentIndex);
+        candidateUids.push_back(m_musicListProperties.at(currentIndex)->uid);
         break;
     case MusicPlaybackMode::Sequential:
         for (size_t index = currentIndex + 1; index < count; ++index) {
-            order.push_back(index);
+            candidateUids.push_back(m_musicListProperties.at(index)->uid);
         }
         break;
     case MusicPlaybackMode::Loop:
         for (size_t step = 1; step <= count; ++step) {
-            order.push_back((currentIndex + step) % count);
+            candidateUids.push_back(m_musicListProperties.at((currentIndex + step) % count)->uid);
         }
         break;
     case MusicPlaybackMode::Random:
         // 洗牌袋（ADR 0022 决策 1–4/13）：懒建、一次一条、失败续取、袋空时内联重洗一次。
         return tryRandomCandidates(SwitchOrigin::EndOfStream);
     }
-    return tryCandidates(order, 0, SwitchOrigin::EndOfStream);
+    return tryCandidates(candidateUids, 0, SwitchOrigin::EndOfStream);
 }
 
 bool MusicPlayList::skipToNextPlayable()
@@ -539,31 +540,31 @@ bool MusicPlayList::skipToNextPlayable()
     const size_t startIndex = m_selectMusicProperties->index;
     // step 从 1 开始且最多 count-1：本曲已经在播/已失败，绕回它自己就是「同一曲重试第二次」，
     // 也会让两首坏曲互相跳过变成死循环（规格 8.2 / 实现清单 21）。
-    std::vector<size_t> order;
-    order.reserve(count > 0 ? count - 1 : 0);
+    std::vector<uint64_t> candidateUids;
+    candidateUids.reserve(count > 0 ? count - 1 : 0);
     for (size_t step = 1; step < count; ++step) {
-        order.push_back((startIndex + step) % count);
+        candidateUids.push_back(m_musicListProperties.at((startIndex + step) % count)->uid);
     }
     // 失败终态由调用方决定（解码错误落 Paused、设备错误落 Stopped），候选循环本身
     // 只负责接受意图与续做。
-    return selectFirstPlayable(order, SwitchOrigin::AutoSkip);
+    return selectFirstPlayable(candidateUids, SwitchOrigin::AutoSkip);
 }
 
-std::vector<size_t> MusicPlayList::seatingOrder(size_t p)
+std::vector<uint64_t> MusicPlayList::seatingOrder(size_t p)
 {
     const size_t count = m_musicListProperties.size();
-    std::vector<size_t> order;
+    std::vector<uint64_t> candidateUids;
     if (count == 0) {
-        return order;
+        return candidateUids;
     }
-    order.reserve(count);
-    // Sequential / Loop / 单曲模式：从删除点起的环形顺序。单曲模式在补位语境下
+    candidateUids.reserve(count);
+    // Sequential / Loop / 单曲模式：从删除点起的环形 uid 序。单曲模式在补位语境下
     // 退化为顺序补位序——「尾部即止」约束的是自动前进，不是「必须有当前曲目」。
     // Random 不在这里造序（ADR 0022 决策 9/11）：补位改从洗牌袋取，见 selectSeatReplacement。
     for (size_t step = 0; step < count; ++step) {
-        order.push_back((p + step) % count);
+        candidateUids.push_back(m_musicListProperties.at((p + step) % count)->uid);
     }
-    return order;
+    return candidateUids;
 }
 
 // 删除当前曲目后的补位（ADR 0022 决策 9/11）：Random 从袋取，其余模式用环形序。
@@ -601,7 +602,7 @@ bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
             continue; // 防御：同线程内不会发生
         }
         // 取牌已经把 uid 从袋中消费掉（游标推进），这里失败只是 tryCandidates 的兜底跳过。
-        const std::vector<size_t> single(1, candidate->index);
+        const std::vector<uint64_t> single(1, uid);
         if (!tryCandidates(single, 0, origin)) {
             continue; // 失败已由 tryCandidates 记账；继续取下一张
         }
@@ -614,22 +615,21 @@ bool MusicPlayList::tryRandomCandidates(SwitchOrigin origin)
     return false;
 }
 
-bool MusicPlayList::selectFirstPlayable(const std::vector<size_t> &order, SwitchOrigin origin)
+bool MusicPlayList::selectFirstPlayable(const std::vector<uint64_t> &candidateUids,
+                                        SwitchOrigin origin)
 {
-    return tryCandidates(order, 0, origin);
+    return tryCandidates(candidateUids, 0, origin);
 }
 
-bool MusicPlayList::tryCandidates(const std::vector<size_t> &order, size_t from,
+bool MusicPlayList::tryCandidates(const std::vector<uint64_t> &candidateUids, size_t from,
                                   SwitchOrigin origin)
 {
-    const size_t count = m_musicListProperties.size();
-    for (size_t i = from; i < order.size(); ++i) {
-        const size_t index = order.at(i);
-        if (index >= count) {
-            continue; // 防御：候选序由 seatingOrder 生成，正常情况下必然在范围内
-        }
-        MusicPropertiesPtr candidate = m_musicListProperties.at(index);
-        if (isTrackFailed(candidate->uid)) {
+    for (size_t i = from; i < candidateUids.size(); ++i) {
+        const uint64_t uid           = candidateUids[i];
+        // 按 uid 解析而非冻结下标：等待期 compaction 不会让游标错位到别的条目；
+        // 候选已被删除（不在列表）或已失败则跳过本条、继续下一候选（候选 04 Q4）。
+        MusicPropertiesPtr candidate = findTrackByUid(uid);
+        if (candidate == nullptr || isTrackFailed(uid)) {
             continue;
         }
         const SwitchStart start = beginSwitch(candidate, origin);
@@ -641,7 +641,7 @@ bool MusicPlayList::tryCandidates(const std::vector<size_t> &order, size_t from,
             // 等待期失败后从下一个候选继续（ADR 0020 决策 4）；一次用户命令
             // 只产生一个最终结果，中间候选不产生可见的切换事件。
             if (m_pendingSwitch != nullptr) {
-                m_pendingSwitch->order         = order;
+                m_pendingSwitch->candidateUids = candidateUids;
                 m_pendingSwitch->nextCandidate = i + 1;
             }
             return true;
@@ -1594,15 +1594,14 @@ void MusicPlayList::onSwitchOpenCompleted(const std::shared_ptr<PendingSwitch> &
 void MusicPlayList::settlePendingFailure(const std::shared_ptr<PendingSwitch> &state)
 {
     // 自动跳轨 / 补位从下一个候选继续；中间候选不产生可见的切换事件，一次命令
-    // 最多一个最终结果。注意：等待期发生过的 compaction 会让候选下标漂移，
-    // tryCandidates 的越界防御与 commit 的 uid 守卫兜底（最坏是跳错一首，不崩溃）。
-    // Random（ADR 0022 决策 3）：不重放冻结的 order，再取 1 条即可；下标漂移的注记
-    // 在 uid 游标下自动失效。
+    // 最多一个最终结果。剩余候选按 uid 序存储并在 tryCandidates 内用 findTrackByUid
+    // 解析（候选 04 Q4）：等待期 compaction 重编下标不漂移；候选已被删则自动跳过。
+    // Random（ADR 0022 决策 3）：不重放冻结的 candidateUids，再取 1 条即可。
     bool resumed = false;
     if (state->randomBag) {
         resumed = tryRandomCandidates(state->origin);
-    } else if (state->nextCandidate < state->order.size()) {
-        resumed = tryCandidates(state->order, state->nextCandidate, state->origin);
+    } else if (state->nextCandidate < state->candidateUids.size()) {
+        resumed = tryCandidates(state->candidateUids, state->nextCandidate, state->origin);
     }
     if (resumed) {
         // 续做已接受分两种去向：

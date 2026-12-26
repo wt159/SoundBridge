@@ -151,3 +151,7 @@ Random 模式下，**段末前进、自动跳过、删除补位三个入口统�
 - `GLOSSARY.md` 一字不动。
 - ADR 0018 的 `index == 位置` 与「列表非空必有当前」两条一字不动；本 ADR 只改候选来源，不改位置语义。
 - 不新增 ctest 目标；不改 `sdk/3rdparty/`；不动 `doc/app-ui-spec.md` §10 的界外清单。
+
+## 归档注记
+
+- **注记（2026-12-26，候选 04 PR-A）**：正文与既有决策一字不动。正文决策 3 及「后果 / 负向」中提到的 `m_pendingSwitch->order`（`vector<size_t>` 冻结下标序）与「下标漂移注记在非 Random 路径上仍然成立」，自候选 04 PR-A（ADR 0020 同日 PR-A 注记第 3 条，裁决 Q4）起失效：非 Random 候选序也已改为 `PendingSwitch::candidateUids`（`vector<uint64_t>`），`tryCandidates` 统一按 `findTrackByUid` 解析并跳过已删 / 已失败条目，compaction 下标漂移对所有模式均不再存在；字段 `order` 相应更名为 `candidateUids`。本 ADR 的洗牌袋 13 条决策本身完全不变。

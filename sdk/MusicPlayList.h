@@ -188,6 +188,15 @@ enum class SwitchOrigin {
     SeatReplacement,
 };
 
+// 切歌等待期的用户播放/暂停覆盖（候选 04 Q2）：pending 期最后一次 play/pause 胜；
+// None 表示等待期用户未表态，起播完全按 origin 既有默认规则。跨新切歌意图顶替保留，
+// commit / 失败 / 作废终态消费清零。
+enum class PlayOverride {
+    None,
+    Play,
+    Pause,
+};
+
 class MusicPlayListCallback {
 public:
     virtual ~MusicPlayListCallback()                                    = default;
@@ -286,6 +295,10 @@ public:
     // 丢弃当前任务：先回收退役任务，再 join 当前解码线程，然后销毁 ring
     // （旧 PCM 一律丢弃、不 drain）。stop 是终态，两个槽都同步 join。
     void stopCurrentTask();
+    // 作废 pending 并通知播放器清门闩（ADR 0020 决策 3 stop 行：stop / clearPlaylist /
+    // 删除目标曲目 / 析构）。幂等：非 pending 时立即返回、不递增代际、不发 settlement。
+    // 析构路径传 notify=false：回调对象可能已半析构，只作废不通知。
+    void cancelPendingSwitch(bool notify = true);
     // 非阻塞回收：退役任务的解码线程已退出时 join 并释放。消费定时任务每拍调用，
     // 让「切换窗口」在旧线程退出后立即结束，而不是拖到下一次控制事件（规格 §5.3）。
     void reapRetiredTaskIfFinished();
@@ -352,16 +365,14 @@ private:
     // pending commit 两条出口共用，防止漂移。lease 必须已 valid；失败上报归调用方。
     bool installSwitchTask(const MusicPropertiesPtr &musicProperties,
                            std::shared_ptr<SourceLease> &lease, const std::string &traceId);
-    // 按候选序试播：跳过已失败条目，beginSwitch 失败即记账并继续；
-    // 命中（Committed / Pending）返回 true。
-    bool tryCandidates(const std::vector<size_t> &order, size_t from, SwitchOrigin origin);
+    // 按 uid 候选序试播：按 findTrackByUid 解析并跳过已删/已失败条目，beginSwitch
+    // 失败即记账并继续；命中（Committed / Pending）返回 true。
+    bool tryCandidates(const std::vector<uint64_t> &candidateUids, size_t from,
+                       SwitchOrigin origin);
     // pending 失败后的续做与终态通知（ADR 0020 决策 4）。
     void settlePendingFailure(const std::shared_ptr<PendingSwitch> &state);
     // 发布「已切到这条」：位置归零、重置其他条目进度、回调 TC/DC/PC。
     void publishSelection(const MusicPropertiesPtr &musicProperties);
-    // 作废 pending 并通知播放器清门闩（stop / clearPlaylist / 删除目标曲目 / 析构）。
-    // 析构路径传 notify=false：回调对象可能已半析构，只作废不通知。
-    void cancelPendingSwitch(bool notify = true);
     MusicPropertiesPtr findTrackByUid(uint64_t uid) const;
     // 扫描（ADR 0021）：控制线程提交 / 取消；扫描线程只跑 runScanRequest。
     void cancelScan();
@@ -390,20 +401,20 @@ private:
                                          const std::shared_ptr<ScanRequest> &request);
     // 请求级拒绝汇总（ADR 0021 决策 6）：数据源是请求自己的 rejects / causes。
     void reportScanSummaryFor(const std::shared_ptr<ScanRequest> &request);
-    // 补位序（ADR 0018 §1）：只算候选位置，不产生副作用。
-    // Sequential / Loop / 单曲模式 → 从 p 起的环形顺序（Random 改走洗牌袋，见下）。
-    std::vector<size_t> seatingOrder(size_t p);
+    // 补位序（ADR 0018 §1）：只算候选 uid 序，不产生副作用。
+    // Sequential / Loop / 单曲模式 → 从 p 起的环形 uid 序（Random 改走洗牌袋，见下）。
+    std::vector<uint64_t> seatingOrder(size_t p);
     // 删除当前曲目后的补位（ADR 0022 决策 9/11）：Random 从袋取候选，其余模式沿用
     // seatingOrder 的环形序。两处补位调用点共用，保证候选来源只有一个。
     bool selectSeatReplacement(size_t position);
     // 三入口共用的取牌循环（决策 11）：只做「向 RandomBag 取一张牌 → 映射成单元素
-    // 候选序交给 tryCandidates」，跳过失败 / 记账 / pending 全部复用既有实现。
+    // uid 候选序交给 tryCandidates」，跳过失败 / 记账 / pending 全部复用既有实现。
     bool tryRandomCandidates(SwitchOrigin origin);
-    // 按序试播：跳过已失败条目、逐个 beginSwitch，失败即记账并继续；命中
-    // （Committed / Pending）返回 true。skipToNextPlayable 走 AutoSkip（失败落
+    // 按 uid 序试播（跳过已删 / 已失败条目、逐个 beginSwitch，失败即记账并继续；命中
+    // （Committed / Pending）返回 true）。skipToNextPlayable 走 AutoSkip（失败落
     // Paused / Stopped），removeTrack 的补位走 SeatReplacement（失败等价
     // CurrentCleared）；pending 失败的候选续做也复用同一份（ADR 0020 决策 4）。
-    bool selectFirstPlayable(const std::vector<size_t> &order, SwitchOrigin origin);
+    bool selectFirstPlayable(const std::vector<uint64_t> &candidateUids, SwitchOrigin origin);
     // 无条件发布全量列表（列表编辑命令专用）。扫描路径仍走 _updateList() 的空列表守卫。
     void publishPlaylist();
     // 换任务：旧任务只 abort、移入退役槽（不 join），再为新曲造 ring + decoder 并 start()。
