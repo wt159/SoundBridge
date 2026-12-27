@@ -356,6 +356,501 @@ TEST_SUITE("ID3 MemorySource")
         ID3 tinyTag(tiny, sizeof(tiny));
         CHECK_FALSE(tinyTag.isValid());
     }
+
+    class Id3BufferSource : public DataSourceBase {
+    public:
+        explicit Id3BufferSource(const std::vector<uint8_t> &b)
+            : m_b(b)
+        {
+        }
+
+        sdk_utils::status_t initCheck() const override { return sdk_utils::OK; }
+
+        ssize_t readAt(off64_t offset, void *data, size_t size) override
+        {
+            if (offset < 0 || static_cast<size_t>(offset) >= m_b.size()) {
+                return 0;
+            }
+            size_t remain = m_b.size() - static_cast<size_t>(offset);
+            size_t n      = size < remain ? size : remain;
+            if (data && n > 0) {
+                std::memcpy(data, m_b.data() + offset, n);
+            }
+            return static_cast<ssize_t>(n);
+        }
+
+        sdk_utils::status_t getSize(off64_t *size) override
+        {
+            if (size) {
+                *size = static_cast<off64_t>(m_b.size());
+            }
+            return sdk_utils::OK;
+        }
+
+    private:
+        const std::vector<uint8_t> &m_b;
+    };
+
+    static std::vector<uint8_t> id3Syncsafe4(uint32_t val)
+    {
+        std::vector<uint8_t> b(4, 0);
+        b[0] = static_cast<uint8_t>((val >> 21) & 0x7f);
+        b[1] = static_cast<uint8_t>((val >> 14) & 0x7f);
+        b[2] = static_cast<uint8_t>((val >> 7) & 0x7f);
+        b[3] = static_cast<uint8_t>(val & 0x7f);
+        return b;
+    }
+
+    static std::vector<uint8_t> id3U32be4(uint32_t val)
+    {
+        return { static_cast<uint8_t>((val >> 24) & 0xff), static_cast<uint8_t>((val >> 16) & 0xff),
+                 static_cast<uint8_t>((val >> 8) & 0xff), static_cast<uint8_t>(val & 0xff) };
+    }
+
+    static std::vector<uint8_t> id3Header(int ver, uint8_t flags, uint32_t bodyLen)
+    {
+        std::vector<uint8_t> h = { 'I', 'D', '3', static_cast<uint8_t>(ver), 0, flags, 0, 0, 0, 0 };
+        std::vector<uint8_t> ss = id3Syncsafe4(bodyLen);
+        for (int i = 0; i < 4; ++i) {
+            h[6 + i] = ss[i];
+        }
+        return h;
+    }
+
+    static void id3Append(std::vector<uint8_t> & dst, const std::vector<uint8_t> &src)
+    {
+        dst.insert(dst.end(), src.begin(), src.end());
+    }
+
+    static std::vector<uint8_t> id3FrameV23(const char *id4, uint16_t flags,
+                                            const std::vector<uint8_t> &payload,
+                                            bool syncsafeSize = false)
+    {
+        std::vector<uint8_t> f;
+        for (int i = 0; i < 4; ++i) {
+            f.push_back(static_cast<uint8_t>(id4[i]));
+        }
+        std::vector<uint8_t> sz = syncsafeSize ? id3Syncsafe4(static_cast<uint32_t>(payload.size()))
+                                               : id3U32be4(static_cast<uint32_t>(payload.size()));
+        id3Append(f, sz);
+        f.push_back(static_cast<uint8_t>((flags >> 8) & 0xff));
+        f.push_back(static_cast<uint8_t>(flags & 0xff));
+        id3Append(f, payload);
+        return f;
+    }
+
+    static std::vector<uint8_t> id3FrameV22(const char *id3, const std::vector<uint8_t> &payload)
+    {
+        std::vector<uint8_t> f;
+        for (int i = 0; i < 3; ++i) {
+            f.push_back(static_cast<uint8_t>(id3[i]));
+        }
+        f.push_back(static_cast<uint8_t>((payload.size() >> 16) & 0xff));
+        f.push_back(static_cast<uint8_t>((payload.size() >> 8) & 0xff));
+        f.push_back(static_cast<uint8_t>(payload.size() & 0xff));
+        id3Append(f, payload);
+        return f;
+    }
+
+    static std::vector<uint8_t> id3StrBytes(const char *s, uint8_t enc = 0x00)
+    {
+        std::vector<uint8_t> b = { enc };
+        while (*s) {
+            b.push_back(static_cast<uint8_t>(*s++));
+        }
+        return b;
+    }
+
+    static std::vector<uint8_t> id3Pad4()
+    {
+        return std::vector<uint8_t>(4, 0);
+    }
+
+    // 能红变异：ID3::applyV2ExtendedHeader ext_size < 6 → ext_size < 5（M1）
+    TEST_CASE("ID3v2.4 extended header parses title and rejects short ext size")
+    {
+        std::vector<uint8_t> tit2 = id3FrameV23("TIT2", 0, id3StrBytes("Title"), true);
+        std::vector<uint8_t> body = { 0, 0, 0, 10, 0, 0, 0, 0, 0, 0 };
+        id3Append(body, tit2);
+        id3Append(body, id3Pad4());
+        std::vector<uint8_t> full = id3Header(4, 0x40, static_cast<uint32_t>(body.size()));
+        id3Append(full, body);
+        ID3 tag(full.data(), full.size(), true);
+        CHECK_MESSAGE(tag.isValid(), "S1_pos_valid");
+        if (!tag.isValid()) {
+            return;
+        }
+        CHECK_MESSAGE(tag.version() == ID3::ID3_V2_4, "S1_pos_ver");
+        CHECK_MESSAGE(tag.rawSize() == full.size(), "S1_pos_rawsize");
+        {
+            ID3::Iterator it(tag, "TIT2");
+            bool found = !it.done();
+            CHECK_MESSAGE(found, "S1_pos_found");
+            if (found) {
+                std::string s;
+                it.getString(&s);
+                CHECK_MESSAGE(s == "Title", "S1_pos_str");
+            }
+        }
+
+        std::vector<uint8_t> negBody(30, 0);
+        std::vector<uint8_t> ss5 = id3Syncsafe4(5);
+        for (int i = 0; i < 4; ++i) {
+            negBody[i] = ss5[i];
+        }
+        std::vector<uint8_t> negFull = id3Header(4, 0x40, static_cast<uint32_t>(negBody.size()));
+        id3Append(negFull, negBody);
+        ID3 neg(negFull.data(), negFull.size(), true);
+        CHECK_MESSAGE(!neg.isValid(), "S1_neg_invalid");
+    }
+
+    // 能红变异：ID3::applyV2ExtendedHeader extendedHeaderSize += 4 → += 3（M8）
+    TEST_CASE("ID3v2.3 extended header alignment rejects inconsistent frame offsets")
+    {
+        std::vector<uint8_t> tit2 = id3FrameV23("TIT2", 0, id3StrBytes("Title"), false);
+        std::vector<uint8_t> b1   = { 0, 0, 0, 2, 0, 0 };
+        id3Append(b1, tit2);
+        std::vector<uint8_t> f1 = id3Header(3, 0x40, static_cast<uint32_t>(b1.size()));
+        id3Append(f1, b1);
+        ID3 tag1(f1.data(), f1.size(), true);
+        CHECK_MESSAGE(tag1.isValid(), "S2_a_valid");
+        if (tag1.isValid()) {
+            CHECK_MESSAGE(tag1.version() == ID3::ID3_V2_3, "S2_a_ver");
+            ID3::Iterator it(tag1, "TIT2");
+            bool fnd1 = !it.done();
+            CHECK_MESSAGE(fnd1, "S2_a_found");
+            if (fnd1) {
+                std::string s1;
+                it.getString(&s1);
+                CHECK_MESSAGE(s1 == "Title", "S2_a_str");
+            }
+        }
+
+        std::vector<uint8_t> b2 = { 0, 0, 0, 6, 0, 0, 0, 0, 0, 20 };
+        id3Append(b2, tit2);
+        b2.insert(b2.end(), 20, 0);
+        std::vector<uint8_t> f2 = id3Header(3, 0x40, static_cast<uint32_t>(b2.size()));
+        id3Append(f2, b2);
+        ID3 tag2(f2.data(), f2.size(), true);
+        CHECK_MESSAGE(tag2.isValid(), "S2_b_valid");
+        if (tag2.isValid()) {
+            ID3::Iterator it(tag2, "TIT2");
+            bool fnd = !it.done();
+            CHECK_MESSAGE(fnd, "S2_b_found");
+            if (fnd) {
+                std::string s;
+                it.getString(&s);
+                CHECK_MESSAGE(s == "Title", "S2_b_str");
+                it.next();
+                CHECK_MESSAGE(it.done(), "S2_b_done_after_frame");
+            }
+        }
+
+        std::vector<uint8_t> b3 = { 0, 0, 0, 6, 0, 0, 0, 0, 0, 37 };
+        id3Append(b3, tit2);
+        b3.insert(b3.end(), 20, 0);
+        std::vector<uint8_t> f3 = id3Header(3, 0x40, static_cast<uint32_t>(b3.size()));
+        id3Append(f3, b3);
+        ID3 tag3(f3.data(), f3.size(), true);
+        CHECK_MESSAGE(!tag3.isValid(), "S2_c_invalid");
+    }
+
+    // 能红变异：ID3::removeUnsynchronizationV2_4 dataSize -= 4 → dataSize -= 3（M2）
+    TEST_CASE("ID3v2.4 unsynchronization removal preserves encoded payload")
+    {
+        std::vector<uint8_t> body = { 'T', 'I', 'T', '2' };
+        id3Append(body, id3Syncsafe4(9));
+        body.push_back(0x00);
+        body.push_back(0x03);
+        id3Append(body, id3Syncsafe4(4));
+        const uint8_t enc5[5] = { 0x00, 'A', 0xff, 0x00, 'B' };
+        body.insert(body.end(), enc5, enc5 + 5);
+        id3Append(body, id3FrameV23("TPE1", 0, id3StrBytes("Next"), true));
+        id3Append(body, id3Pad4());
+        std::vector<uint8_t> full = id3Header(4, 0x00, static_cast<uint32_t>(body.size()));
+        id3Append(full, body);
+        ID3 tag(full.data(), full.size(), true);
+        CHECK_MESSAGE(tag.isValid(), "S3_valid");
+        if (!tag.isValid()) {
+            return;
+        }
+        {
+            ID3::Iterator it(tag, "TIT2");
+            bool f1 = !it.done();
+            CHECK_MESSAGE(f1, "S3_tit2_found");
+            if (f1) {
+                std::string s1;
+                it.getString(&s1);
+                const char expected1[3] = { 'A', static_cast<char>(0xff), 'B' };
+                CHECK_MESSAGE(s1 == std::string(expected1, 3), "S3_tit2_str");
+            }
+        }
+        {
+            ID3::Iterator it(tag, "TPE1");
+            bool f2 = !it.done();
+            CHECK_MESSAGE(f2, "S3_tpe1_found");
+            if (f2) {
+                std::string s2;
+                it.getString(&s2);
+                CHECK_MESSAGE(s2 == "Next", "S3_tpe1_str");
+            }
+        }
+    }
+
+    // 能红变异：ID3::parseV2 removeUnsynchronizationV2_4 iTunes fallback → success = false（M3）
+    TEST_CASE("ID3v2.4 syncsafe large frame length parses data and rejects non-syncsafe size")
+    {
+        std::vector<uint8_t> body(10 + 32778, 'x');
+        body[0]                   = 'T';
+        body[1]                   = 'I';
+        body[2]                   = 'T';
+        body[3]                   = '2';
+        body[4]                   = 0x00;
+        body[5]                   = 0x00;
+        body[6]                   = 0x80;
+        body[7]                   = 0x0A;
+        body[8]                   = 0x00;
+        body[9]                   = 0x00;
+        body[10]                  = 0x00;
+        std::vector<uint8_t> full = id3Header(4, 0x00, static_cast<uint32_t>(body.size()));
+        id3Append(full, body);
+        ID3 tag(full.data(), full.size(), true);
+        CHECK_MESSAGE(tag.isValid(), "S4_pos_valid");
+        if (tag.isValid()) {
+            ID3::Iterator it(tag, "TIT2");
+            bool fnd = !it.done();
+            CHECK_MESSAGE(fnd, "S4_pos_found");
+            if (fnd) {
+                size_t len       = 0;
+                const uint8_t *p = it.getData(&len);
+                CHECK_MESSAGE(p != nullptr, "S4_pos_ptr");
+                CHECK_MESSAGE(len == 32778, "S4_pos_len");
+                if (p && len == 32778) {
+                    const bool edgeBytesOk = (p[0] == 0x00 && p[len - 1] == 'x');
+                    CHECK_MESSAGE(edgeBytesOk, "S4_pos_bytes");
+                }
+            }
+        }
+
+        std::vector<uint8_t> nbody(1024, 'x');
+        for (int i = 0; i < 4; ++i) {
+            nbody[4 + i] = 0x7f;
+        }
+        nbody[0]                   = 'T';
+        nbody[1]                   = 'I';
+        nbody[2]                   = 'T';
+        nbody[3]                   = '2';
+        std::vector<uint8_t> nfull = id3Header(4, 0x00, static_cast<uint32_t>(nbody.size()));
+        id3Append(nfull, nbody);
+        ID3 neg(nfull.data(), nfull.size(), true);
+        CHECK_MESSAGE(!neg.isValid(), "S4_neg_invalid");
+    }
+
+    // 能红变异：ID3::Iterator::findV23Frame v2.4 压缩标志掩码 0x004c → 0x0000（M4a）
+    // 能红变异：ID3::Iterator::findV23Frame v2.3 标志掩码 0x00e0 → 0x0000（M4b）
+    // 能红变异：ID3::Iterator::findV22Frame mFrameSize += 6 → += 5（M9）
+    TEST_CASE("ID3 frame flags skip unsupported frames and walk v2.2 frames")
+    {
+        std::vector<uint8_t> bodyA = id3FrameV23("TIT2", 0x0008, id3StrBytes("Bad"), true);
+        id3Append(bodyA, id3FrameV23("TIT2", 0, id3StrBytes("Good"), true));
+        id3Append(bodyA, id3Pad4());
+        std::vector<uint8_t> fA = id3Header(4, 0x00, static_cast<uint32_t>(bodyA.size()));
+        id3Append(fA, bodyA);
+        ID3 tagA(fA.data(), fA.size(), true);
+        if (tagA.isValid()) {
+            ID3::Iterator it(tagA, "TIT2");
+            bool fa = !it.done();
+            CHECK_MESSAGE(fa, "S5_v24_skip_found");
+            if (fa) {
+                std::string sa;
+                it.getString(&sa);
+                CHECK_MESSAGE(sa == "Good", "S5_v24_skip_str");
+            }
+        } else {
+            CHECK_MESSAGE(tagA.isValid(), "S5_v24_valid");
+        }
+
+        std::vector<uint8_t> bodyB = id3FrameV23("TIT2", 0x0008, id3StrBytes("Bad"), true);
+        id3Append(bodyB, id3Pad4());
+        std::vector<uint8_t> fB = id3Header(4, 0x00, static_cast<uint32_t>(bodyB.size()));
+        id3Append(fB, bodyB);
+        ID3 tagB(fB.data(), fB.size(), true);
+        if (tagB.isValid()) {
+            ID3::Iterator itB(tagB, "TIT2");
+            CHECK_MESSAGE(itB.done(), "S5_v24_done");
+        }
+
+        std::vector<uint8_t> bodyC = id3FrameV23("TIT2", 0x0080, id3StrBytes("Bad"), false);
+        id3Append(bodyC, id3Pad4());
+        std::vector<uint8_t> fC = id3Header(3, 0x00, static_cast<uint32_t>(bodyC.size()));
+        id3Append(fC, bodyC);
+        ID3 tagC(fC.data(), fC.size(), true);
+        if (tagC.isValid()) {
+            ID3::Iterator itC(tagC, "TIT2");
+            CHECK_MESSAGE(itC.done(), "S5_v23_done");
+        }
+
+        std::vector<uint8_t> body22 = id3FrameV22("TT2", id3StrBytes("Old"));
+        id3Append(body22, id3FrameV22("TP1", id3StrBytes("Art")));
+        id3Append(body22, id3Pad4());
+        std::vector<uint8_t> f22 = id3Header(2, 0x00, static_cast<uint32_t>(body22.size()));
+        id3Append(f22, body22);
+        ID3 tag22(f22.data(), f22.size(), true);
+        CHECK_MESSAGE(tag22.isValid(), "S5_v22_valid");
+        if (!tag22.isValid()) {
+            return;
+        }
+        CHECK_MESSAGE(tag22.version() == ID3::ID3_V2_2, "S5_v22_ver");
+        {
+            ID3::Iterator it1(tag22, "TT2");
+            bool fd1 = !it1.done();
+            CHECK_MESSAGE(fd1, "S5_v22_tt2_found");
+            if (fd1) {
+                std::string s, id;
+                it1.getString(&s);
+                it1.getID(&id);
+                CHECK_MESSAGE(s == "Old", "S5_v22_tt2_str");
+                CHECK_MESSAGE(id == "TT2", "S5_v22_tt2_id");
+            }
+        }
+        {
+            ID3::Iterator it2(tag22, "TP1");
+            bool fd2 = !it2.done();
+            CHECK_MESSAGE(fd2, "S5_v22_tp1_found");
+            if (fd2) {
+                std::string s2;
+                it2.getString(&s2);
+                CHECK_MESSAGE(s2 == "Art", "S5_v22_tp1_str");
+            }
+        }
+    }
+
+    // 能红变异：ID3::Iterator::getstring otherdata frameData += 4 → frameData += 1（M5）
+    TEST_CASE("ID3v2.3 COMM second string skips language and descriptor")
+    {
+        const uint8_t commPayload[10] = { 0x00, 'e', 'n', 'g', 'c', 'm', 'd', 0x00, 'H', 'i' };
+        std::vector<uint8_t> body
+            = id3FrameV23("COMM", 0, std::vector<uint8_t>(commPayload, commPayload + 10), false);
+        id3Append(body, id3Pad4());
+        std::vector<uint8_t> full = id3Header(3, 0x00, static_cast<uint32_t>(body.size()));
+        id3Append(full, body);
+        ID3 tag(full.data(), full.size(), true);
+        CHECK_MESSAGE(tag.isValid(), "S6_valid");
+        if (!tag.isValid()) {
+            return;
+        }
+        ID3::Iterator it(tag, "COMM");
+        bool fnd = !it.done();
+        CHECK_MESSAGE(fnd, "S6_comm_found");
+        if (!fnd) {
+            return;
+        }
+        std::string first, second;
+        it.getString(&first, &second);
+        CHECK_MESSAGE(second == "Hi", "S6_comm_comment");
+    }
+
+    // 能红变异：ID3::Iterator::getstring v1.1 mOffset == 126 || mOffset == 127 → mOffset ==
+    // 125（M6）
+    TEST_CASE("ID3v1.1 DataSourceBase track number and title decode")
+    {
+        std::vector<uint8_t> buf(128, 0);
+        buf[0] = 'T';
+        buf[1] = 'A';
+        buf[2] = 'G';
+        for (int i = 0; i < 30; ++i) {
+            buf[3 + i] = 'A';
+        }
+        buf[125] = 0;
+        buf[126] = 7;
+        buf[127] = 17;
+        Id3BufferSource src(buf);
+        ID3 tag(&src, false, 0);
+        CHECK_MESSAGE(tag.isValid(), "S7_valid");
+        if (!tag.isValid()) {
+            return;
+        }
+        CHECK_MESSAGE(tag.version() == ID3::ID3_V1_1, "S7_ver");
+        {
+            ID3::Iterator it(tag, "TRK");
+            bool f1 = !it.done();
+            CHECK_MESSAGE(f1, "S7_trk_found");
+            if (f1) {
+                std::string s1, id;
+                it.getString(&s1);
+                it.getID(&id);
+                CHECK_MESSAGE(s1 == "7", "S7_trk_str");
+                CHECK_MESSAGE(id == "TRK", "S7_getid_trk");
+            }
+        }
+        {
+            ID3::Iterator it(tag, "TT2");
+            bool f2 = !it.done();
+            CHECK_MESSAGE(f2, "S7_tt2_found");
+            if (f2) {
+                std::string s2;
+                it.getString(&s2);
+                CHECK_MESSAGE(s2 == std::string(30, 'A'), "S7_tt2_str");
+            }
+        }
+    }
+
+    // 能红变异：StringSize strnlen + 1 → 去掉 + 1（M7'）
+    TEST_CASE("ID3v2.3 APIC album art length bytes and negative cases")
+    {
+        std::vector<uint8_t> artPayload = { 0x00, 'i',  'm',  'a',  'g',  'e',  '/',  'p', 'n',
+                                            'g',  0x00, 0x03, 0x00, 0x89, 0x50, 0x4E, 0x47 };
+        std::vector<uint8_t> body       = id3FrameV23("APIC", 0, artPayload, false);
+        id3Append(body, id3Pad4());
+        std::vector<uint8_t> full = id3Header(3, 0x00, static_cast<uint32_t>(body.size()));
+        id3Append(full, body);
+        ID3 tag(full.data(), full.size(), true);
+        CHECK_MESSAGE(tag.isValid(), "S8_valid");
+        if (!tag.isValid()) {
+            return;
+        }
+        size_t len       = 999;
+        const uint8_t *p = static_cast<const uint8_t *>(tag.getAlbumArt(&len, nullptr));
+        CHECK_MESSAGE(p != nullptr, "S8_art_ptr");
+        CHECK_MESSAGE(len == 4, "S8_art_len");
+        if (p && len == 4) {
+            const bool artBytesOk = (p[0] == 0x89 && p[1] == 0x50 && p[2] == 0x4E && p[3] == 0x47);
+            CHECK_MESSAGE(artBytesOk, "S8_art_bytes");
+        }
+
+        std::vector<uint8_t> negPayloadA
+            = { 0x00, 'i', 'm', 'a', 'g', 'e', '/', 'p', 'n', 'g', 0x00, 0x03 };
+        std::vector<uint8_t> nbA = id3FrameV23("APIC", 0, negPayloadA, false);
+        id3Append(nbA, id3Pad4());
+        std::vector<uint8_t> nfA = id3Header(3, 0x00, static_cast<uint32_t>(nbA.size()));
+        id3Append(nfA, nbA);
+        ID3 tagNA(nfA.data(), nfA.size(), true);
+        size_t lenA    = 999;
+        const void *pA = tagNA.getAlbumArt(&lenA, nullptr);
+        CHECK_MESSAGE(pA == nullptr, "S8_negA_null");
+        CHECK_MESSAGE(lenA == 0, "S8_negA_len0");
+
+        std::vector<uint8_t> nbB = id3FrameV23("TIT2", 0, id3StrBytes("NoArt"), false);
+        id3Append(nbB, id3Pad4());
+        std::vector<uint8_t> nfB = id3Header(3, 0x00, static_cast<uint32_t>(nbB.size()));
+        id3Append(nfB, nbB);
+        ID3 tagNB(nfB.data(), nfB.size(), true);
+        size_t lenB    = 999;
+        const void *pB = tagNB.getAlbumArt(&lenB, nullptr);
+        CHECK_MESSAGE(pB == nullptr, "S8_negB_null");
+        CHECK_MESSAGE(lenB == 0, "S8_negB_len0");
+
+        std::vector<uint8_t> negPayloadC = { 0x00, 'i', 'm', 'g' };
+        std::vector<uint8_t> nbC         = id3FrameV23("APIC", 0, negPayloadC, false);
+        id3Append(nbC, id3Pad4());
+        std::vector<uint8_t> nfC = id3Header(3, 0x00, static_cast<uint32_t>(nbC.size()));
+        id3Append(nfC, nbC);
+        ID3 tagNC(nfC.data(), nfC.size(), true);
+        size_t lenC    = 999;
+        const void *pC = tagNC.getAlbumArt(&lenC, nullptr);
+        CHECK_MESSAGE(pC == nullptr, "S8_negC_null");
+        CHECK_MESSAGE(lenC == 0, "S8_negC_len0");
+    }
 }
 
 TEST_SUITE("ExtractorFactory")
