@@ -19,6 +19,7 @@ sdk/test/log/**
 .codegraph/
 build-coverage/
 build-asan/
+build-tsan/
 __pycache__/
 *.pyc
 ui_shot_*.png

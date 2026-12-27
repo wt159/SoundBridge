@@ -635,3 +635,22 @@ new:
     m_cursor += 2;
     if (m_cursor < m_candidateUids.size()) {
 ```
+
+## pending 取消路径门控化替换判据表时点注记（T-06，2026-12-28）
+
+本注记仅追加新节，不改本文件历史行与前文 T-03、T-05 小节文字。本节覆盖 T-06 在 `sdk/test/unit/test_switch_pending.cpp` 的 `MusicPlayList Pending Switch` 中完成固定盲睡消除的 3 个既有判据（与 T-05 改造的 3 个用例互不重叠）：复用 T-05 已合入的 `OpenGateDataSource` / `attachOpenGate` / `drainPostedCallbacks`（零重复定义），取消或移除目标前先 `gate->awaitEntered()` 确保 IO 线程已卡在门控 `acquire()` 内，取消后按 `gate->openGate()` → `gate->awaitReleased()` → `drainPostedCallbacks(workQueue)` 确定性等待迟到回投入队并被工作线程消费丢弃，替代原 `500ms` / `350ms` / `300ms` 固定盲睡与 `ScopedOpenDelay` 注入。三个用例全部原断言期望值、断言计数与冻结边界（Q13、§3.3、`:385` 的 `== tcBaseline + 1`）零改动。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| `stopCurrentTask` 取消 pending 后迟到 open 结果被丢弃且仅产生 1 次取消 settlement | `MusicPlayList Pending Switch`（目标 `sdk_unit_tests`） | `stop cancels a pending switch and the late result is dropped` | 14（14 → 14） | `T6-M1`：`MusicPlayList::cancelPendingSwitch` 的 `Event::Kind::Cancel` 改为 `Event::Kind::PlayOverrideEvent` |
+| `removeTrackSync` 移除 pending 目标等效取消且迟到回投不恢复任务 | `MusicPlayList Pending Switch`（目标 `sdk_unit_tests`） | `removing the pending target cancels the switch` | 14（14 → 14） | `T6-M1`：`MusicPlayList::cancelPendingSwitch` 的 `Event::Kind::Cancel` 改为 `Event::Kind::PlayOverrideEvent`（与上行共用同一变异，各自 `-tc=` 单跑实测变红） |
+| 公开 `cancelPendingSwitch` 幂等且 `notify=false` 时不发取消 settlement | `MusicPlayList Pending Switch`（目标 `sdk_unit_tests`） | `cancelPendingSwitch is public, idempotent and honors notify flag` | 20（20 → 20） | `T6-M1`：`MusicPlayList::cancelPendingSwitch` 的 `Event::Kind::Cancel` 改为 `Event::Kind::PlayOverrideEvent`（与上两行共用同一变异，含逗号用例以无逗号通配 `-tc=cancelPendingSwitch is public*` 单跑实测变红） |
+
+`T6-M1` 精确改法（位于 `sdk/MusicPlayList.cpp` `cancelPendingSwitch`，已核全文 `count(old) == 1`）：
+
+```text
+old:
+    SwitchSession::Event event(SwitchSession::Event::Kind::Cancel);
+new:
+    SwitchSession::Event event(SwitchSession::Event::Kind::PlayOverrideEvent);
+```
