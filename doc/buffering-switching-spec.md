@@ -410,3 +410,177 @@ P2 落地前必须完成 P1 的可观测性，否则无法判断软取消是否�
 1. **切歌状态与门闩收敛**：`SwitchSession`（`sdk/SwitchSession.h/.cpp`）唯一持有切歌会话状态（`m_phase` 4 相、`m_everPending`、`m_origin`、候选 `m_candidateUids` + `m_cursor`、`m_playOverride`、`m_failureTerminal` 等），`MusicPlayList` 删 `m_pendingSwitch` / `m_switchPending` / `m_switchGeneration`，同步路径与 pending 续做共用同一泵 `MusicPlayList::runSwitchPump`（单循环消费 `SwitchSession::step` 返回的 7 种 `Decision`）。`MusicPlayer` 删 `m_switching` / `m_pendingPlayOverride` / `m_pendingSkipTerminal` 与 `endSegmentSwitch`，同步与 pending 的 commit / 失败终态统一由 `applySwitchOutcome(const SwitchSettlementInfo &, bool hadPending)` 执行（内部只 `switch (TerminalAction)`，真值表为 `SwitchSession::decideCommit` / `decideTerminal`）。
 2. **Q4 compaction 候选缺陷闭环核对**：PR-A 已将候选序改为 `candidateUids` 并在泵的 `ResolveCandidate` 分支以 `findTrackByUid(d.uid)` 实时解析（已删项返回 `nullptr` 即 `CandidateSkipped` 跳过），PR-B 保留该结构并收进 `SwitchSession::m_candidateUids` + `m_cursor`。已 grep 核对本规格与 `doc/player-state-contract.md`：两份现行规格中均无「compaction 后可能跳错一首」的未闭环旧注记残留（既有行中的 `m_switching` 等旧名仅作为已删除的历史消歧说明出现）。
 3. **不变边界**：`SOUNDBRIDGE_ABI_VERSION` 仍为 2，`PlayerCallbacks` 与公开 `sdk/include/soundbridge/` 头一字不动，`MusicPlayListCallback` 回调总数仍为 5 个（仅内部 `onPendingSwitchSettled` 载荷改为 `const SwitchSettlementInfo &`）；欠流 / 静音窗口判据零变化（重审见 §4.2 落点消歧注记），ctest 15 目标与 `TIMEOUT` 不变。
+
+## SwitchSession 状态机判据三载体补齐时点注记（T-03，2026-12-28）
+
+本注记仅追加新节，不改本文件任何历史行。`sdk/test/unit/test_switch_session.cpp` 保持零测试逻辑改动（13 个 `TEST_CASE` 语句与断言原样不动、相对基线 0 删除行、纯新增 13 行标准单行 `// 能红变异` 注释紧贴各 `TEST_CASE`），并用 **11 个独立变异**（PR #694 的 `M1`–`M10` 加补判据 09 盲区的 `M-09`）逐一在 `UnitTests` 中以 `-tc=<精确用例名>` 独立进程实测覆盖全部 13 例。套件为 `SwitchSession`（归 ctest 目标 `sdk_unit_tests`）。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| 01（step 空候选走 exhaustedFailure） | `SwitchSession` | `01 sync commit publishes without settlement` | 30 | `M10`：`step` 空候选分支返回裸 `Done` 不走 `exhaustedFailure` |
+| 02（pending 失败续做 settlement 标记） | `SwitchSession` | `02 pending commit clears isPending before PublishSelection` | 18 | `M2`：pending 失败续做 `d.thenEmitSettlement = everPending` 改 `false` |
+| 03（非反馈事件与迟到 BoundedOpenFinished 去重） | `SwitchSession` | `03 late and duplicate feedback is ignored` | 52 | `M3`：`isStaleFeedback` 的 `!isFeedback` 额外放行 `BoundedOpenFinished` |
+| 04（进入 Settling 后 isPending 清零） | `SwitchSession` | `04 pending failure resumes and can go pending again` | 19 | `M1`：`transitionTo` 的 `m_pendingFlag` 判等宽化含 `Settling` |
+| 05（pending 续做提交发布 settlement 标记） | `SwitchSession` | `05 pending failure then sync commit still settles once` | 17 | `M2`：pending 失败续做 `d.thenEmitSettlement = everPending` 改 `false` |
+| 06（Settling 非 pending 原子旗标同步） | `SwitchSession` | `06 exhaustion emits Failed at most once and honors clearSeatSelection` | 69 | `M1`：`transitionTo` 的 `m_pendingFlag` 判等宽化含 `Settling` |
+| 07（PlayOverrideEvent 不置 pending 位） | `SwitchSession` | `07 playOverride three states and decideCommit full table` | 209 | `M8`：`PlayOverrideEvent` 分支末尾补写 `d.pending = true` |
+| 08（Request 继承 playOverride 而非 None） | `SwitchSession` | `08 playOverride inherits on supersede and clears on terminal or cancel` | 22 | `M4`：`Request` 的 `inherited` 三元两臂对调 `None` 与 `m_playOverride` |
+| 09（CandidateSkipped 后游标推进取下一候选 uid） | `SwitchSession` | `09 uid cursor skips removed candidates without backtracking` | 13 | `M-09`：`nextCandidateOrExhausted` 的 `++m_cursor` 改为 `m_cursor += 0` |
+| 10（随机取牌后禁止同袋重洗标记） | `SwitchSession` | `10 random draw and allowReshuffle burst discipline` | 27 | `M6`：随机取牌后 `m_randomAllowReshuffle = false` 改 `true` |
+| 11（Cancel settlement 上报清零后 playOverride） | `SwitchSession` | `11 cancel semantics and idempotence` | 22 | `M9`：`Cancel` settlement 的 override 实参改传清零前的 `beforeClear` |
+| 12（decideTerminal 的 Pause 不自动起播） | `SwitchSession` | `12 decideTerminal full table and Pause precedence` | 236 | `M5`：`decideTerminal` 去掉 `Pause` 分支落入 `else` 默认 |
+| 13（旧 opId 迟到失败反馈按 stale 丢弃） | `SwitchSession` | `13 stale FailureReported after superseding Request cannot perturb new session` | 15 | `M7`：`isStaleFeedback` 的 `opId` 不等守卫加 `false &&` 屏蔽 |
+
+基线与红集口径：13 例 clean 实测合计 **749 断言**、`skipped=0`；`M-09` 精确改法为 `++m_cursor;` → `m_cursor += 0;`（实测红集 `{03,04,05,06,08,09,13}`，补齐了 `M1`–`M10` 红集并集遗漏的判据 `09`）。各用例主映射变异均保证该例在 `-tc=` 单跑下变红，变异连带触发的其余红例如实记录于 PR `res` 完整红矩阵，不作「只红一例」的虚假声明。
+
+### 11 个变异的精确唯一锚点（应用前均核 `count(old) == 1`，位于 `sdk/SwitchSession.cpp`）
+
+`M1`：
+
+```text
+old:
+    m_phase = next;
+    m_pendingFlag.store(next == Phase::Pending, std::memory_order_release);
+new:
+    m_pendingFlag.store(next == Phase::Pending || next == Phase::Settling
+                            || (next == Phase::Idle && m_phase == Phase::Settling),
+                        std::memory_order_release);
+    m_phase = next;
+```
+
+`M2`：
+
+```text
+old:
+            d.thenEmitSettlement = everPending;
+new:
+            d.thenEmitSettlement = false;
+```
+
+`M3`：
+
+```text
+old:
+    if (!isFeedback) {
+new:
+    if (!isFeedback || event.kind == Event::Kind::BoundedOpenFinished) {
+```
+
+`M4`：
+
+```text
+old:
+        const PlayOverride inherited = wasPending ? m_playOverride : PlayOverride::None;
+new:
+        const PlayOverride inherited = wasPending ? PlayOverride::None : m_playOverride;
+```
+
+`M5`：
+
+```text
+old:
+    if (playOverride == PlayOverride::Play) {
+        directive.autoPlay = true;
+    } else if (playOverride == PlayOverride::Pause) {
+        directive.autoPlay = false;
+    } else {
+new:
+    if (playOverride == PlayOverride::Play) {
+        directive.autoPlay = true;
+    } else {
+```
+
+`M6`：
+
+```text
+old:
+        m_randomAllowReshuffle = false;
+new:
+        m_randomAllowReshuffle = true;
+```
+
+`M7`：
+
+```text
+old:
+    if (event.opId != m_activeOpId) {
+new:
+    if (false && event.opId != m_activeOpId) {
+```
+
+`M8`：
+
+```text
+old:
+            // switch_open_pending_total，override 覆盖不是转 pending）。
+            m_playOverride = event.playOverride;
+            d.handled      = true;
+new:
+            // switch_open_pending_total，override 覆盖不是转 pending）。
+            m_playOverride = event.playOverride;
+            d.handled      = true;
+            d.pending      = true;
+```
+
+`M9`：
+
+```text
+old:
+        ++m_generation;
+        m_playOverride    = PlayOverride::None;
+        m_failureTerminal = SwitchFailureTerminal::NotApplicable;
+        m_everPending     = false;
+        m_candidateUids.clear();
+        m_cursor               = 0;
+        m_randomAllowReshuffle = true;
+        transitionTo(Phase::Idle);
+
+        if (event.notify) {
+            Decision d(Decision::Kind::EmitSettlement);
+            d.info = SwitchSettlementInfo(SwitchSettlement::Cancelled, origin, PlayOverride::None,
+                                          terminal);
+    
+new:
+        ++m_generation;
+        const PlayOverride beforeClear = m_playOverride;
+        m_playOverride    = PlayOverride::None;
+        m_failureTerminal = SwitchFailureTerminal::NotApplicable;
+        m_everPending     = false;
+        m_candidateUids.clear();
+        m_cursor               = 0;
+        m_randomAllowReshuffle = true;
+        transitionTo(Phase::Idle);
+
+        if (event.notify) {
+            Decision d(Decision::Kind::EmitSettlement);
+            d.info = SwitchSettlementInfo(SwitchSettlement::Cancelled, origin, beforeClear,
+                                          terminal);
+    
+```
+
+`M10`：
+
+```text
+old:
+        if (m_candidateUids.empty() && !m_randomBag) {
+            // 空候选非 Random 与「同步候选耗尽」同义：统一走 exhaustedFailure 清全部会话字段
+            // （everPending 刚置 false，故返回 Done 且零 settlement）。
+            return exhaustedFailure();
+        }
+new:
+        if (m_candidateUids.empty() && !m_randomBag) {
+            Decision d(Decision::Kind::Done);
+            return d;
+        }
+```
+
+`M-09`：
+
+```text
+old:
+    ++m_cursor;
+    if (m_cursor < m_candidateUids.size()) {
+new:
+    m_cursor += 0;
+    if (m_cursor < m_candidateUids.size()) {
+```

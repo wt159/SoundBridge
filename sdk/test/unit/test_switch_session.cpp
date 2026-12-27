@@ -82,6 +82,7 @@ TEST_SUITE("SwitchSession")
 {
     // 判据 1：同步 50 ms 窗口内 commit —— ResolveCandidate → CommitTask → PublishSelection，
     // 全程零 EmitSettlement，isPending() 恒为 false，thenEmitSettlement == false。
+    // 能红变异：step 空候选分支 → 返回裸 Done 不走 exhaustedFailure
     TEST_CASE("01 sync commit publishes without settlement")
     {
         SwitchSession session;
@@ -136,6 +137,7 @@ TEST_SUITE("SwitchSession")
     // 判据 2：超窗转 pending 后 commit —— ArmPending(Done{pending=true}) → 异步 BoundedOpenFinished
     // → CommitTask → PublishSelection(thenEmitSettlement=true)，在 PublishSelection 返回时即断言
     // isPending()==false（钉死发布序不变量；M1 判据）。
+    // 能红变异：pending 失败续做 d.thenEmitSettlement = everPending → false
     TEST_CASE("02 pending commit clears isPending before PublishSelection")
     {
         SwitchSession session;
@@ -175,6 +177,7 @@ TEST_SUITE("SwitchSession")
 
     // 判据 3：迟到/重复回投去重 —— 同步重复消费、Cancel 后迟到回投（Idle 守卫）、旧 opId 在
     // 新尝试 Opening / Pending 进行中到达（opId 守卫）全部返回 Done 且不改任何状态（M3、M7 判据）。
+    // 能红变异：isStaleFeedback 的 !isFeedback → 额外放行 BoundedOpenFinished
     TEST_CASE("03 late and duplicate feedback is ignored")
     {
         // A. 同步 BoundedOpenFinished 已消费后重复喂同 opId + 旧 CommitFinished 干扰：
@@ -297,6 +300,7 @@ TEST_SUITE("SwitchSession")
 
     // 判据 4：pending 失败续做再 pending —— 中间候选零 settlement；ReportOpenFailure →
     // FailureReported → 下一候选 TimedOut 再回 Done(pending=true) → 最终命中恰一次 Committed。
+    // 能红变异：transitionTo 的 m_pendingFlag 判等 → 宽化含 Settling
     TEST_CASE("04 pending failure resumes and can go pending again")
     {
         SwitchSession session;
@@ -339,6 +343,7 @@ TEST_SUITE("SwitchSession")
     // 判据 5：续做同步 commit —— pending 失败后 ReportOpenFailure → 下一候选在窗口内同步完成
     // → PublishSelection 仍带 thenEmitSettlement=true 与 Committed（M2 判据）；补
     // CommitFinished{ok=false}。
+    // 能红变异：pending 续做提交 d.thenEmitSettlement = everPending → false
     TEST_CASE("05 pending failure then sync commit still settles once")
     {
         SwitchSession session;
@@ -388,6 +393,7 @@ TEST_SUITE("SwitchSession")
     // 判据 6：候选耗尽只一次失败终态 —— 中间 N 个候选失败零 settlement，最后候选失败恰一次
     // EmitSettlement(Failed)；SeatReplacement clearSeatSelection==true、其他 origin 为 false；
     // 从未 pending 的同步耗尽返回 Done{accepted=false} 零 settlement 且带 clearSeatSelection。
+    // 能红变异：transitionTo 的 m_pendingFlag 判等 → 宽化含 Settling
     TEST_CASE("06 exhaustion emits Failed at most once and honors clearSeatSelection")
     {
         const SwitchOrigin origins[3]
@@ -462,6 +468,7 @@ TEST_SUITE("SwitchSession")
 
     // 判据 7：playOverride 三态 —— 仅 Pending 相消费且后到覆盖先到；非 Pending 返回 handled=false
     // 不写状态；decideCommit 全 96 组合真值表断言（M5 判据之一）。
+    // 能红变异：PlayOverrideEvent 分支末尾 → 补写 d.pending = true
     TEST_CASE("07 playOverride three states and decideCommit full table")
     {
         SwitchSession session;
@@ -555,6 +562,7 @@ TEST_SUITE("SwitchSession")
     // 判据 8：playOverride 跨顶替继承与清零 —— pending 期的 Play/Pause 在新 Request 顶替后保留到
     // 新会话的 Committed / Failed 终态快照；终态与 Cancel 后清零；被顶替旧 pending 不发
     // Cancelled（M4 判据）。
+    // 能红变异：Request 的 inherited 三元两臂 → 对调 None 与 m_playOverride
     TEST_CASE("08 playOverride inherits on supersede and clears on terminal or cancel")
     {
         // A. Pause 跨顶替保留到新 pending commit → info.playOverride==Pause；消费后下轮不残留。
@@ -633,6 +641,7 @@ TEST_SUITE("SwitchSession")
 
     // 判据 9：uid 游标抗下标漂移 —— 候选 [u1,u2,u3] 在 u1 pending 失败后推进到 u2；外层模拟
     // u2 已被 compaction 删除回 CandidateSkipped → 直接 ResolveCandidate u3，绝不回退 u1 或错位。
+    // 能红变异：nextCandidateOrExhausted 的 ++m_cursor → m_cursor += 0
     TEST_CASE("09 uid cursor skips removed candidates without backtracking")
     {
         SwitchSession session;
@@ -677,6 +686,7 @@ TEST_SUITE("SwitchSession")
     // 判据 10：Random 取牌与 allowReshuffle 纪律 —— 同 burst 取到一张后即 false（候选跳过 / 同步
     // open 失败续取均不重洗）；跨 pending 回投新一轮续做 burst 重置回 true；drew=false 走耗尽（M6
     // 判据）。
+    // 能红变异：取牌后 m_randomAllowReshuffle = false → true
     TEST_CASE("10 random draw and allowReshuffle burst discipline")
     {
         SwitchSession session;
@@ -741,6 +751,7 @@ TEST_SUITE("SwitchSession")
     // 判据 11：Cancel 语义 —— pending 中 notify=true 发一次 EmitSettlement(Cancelled) 并增代际、清
     // pending；再次与非 pending Cancel 幂等不增代际零 settlement；notify=false 零 EmitSettlement
     // 但增代际。
+    // 能红变异：Cancel settlement 的 override 实参 → 改传清零前的 beforeClear
     TEST_CASE("11 cancel semantics and idempotence")
     {
         SwitchSession session;
@@ -788,6 +799,7 @@ TEST_SUITE("SwitchSession")
     // 判据 12：decideTerminal 与 playOverride==Pause 优先 —— 108 组合笛卡尔积断言（Q14-3 含
     // SeatReplacement 不被 Pause 豁免、Cancelled 一律 None、Keep 严格语义）+ Pause 对 decideCommit
     // 的压制优先断言（使 M5「删 decideCommit Pause 分支」按 Q13 约定判据 7 与判据 12 双红）。
+    // 能红变异：decideTerminal 去掉 Pause 分支 → Pause 落入 else 默认
     TEST_CASE("12 decideTerminal full table and Pause precedence")
     {
         const SwitchSettlement settlements[3]
@@ -866,6 +878,7 @@ TEST_SUITE("SwitchSession")
     // 判据 13（Q15 专属）：opId 守卫抗新会话扰动 —— 外层收到 ReportOpenFailure 后故意不喂
     // FailureReported 而改喂新 Request 开启新会话，随后补喂旧 opId 的 FailureReported → 旧事件返回
     // Done 且新会话游标 / 目标 / origin / pending 状态零扰动（M7 判据）。
+    // 能红变异：isStaleFeedback 的 opId 不等守卫 → 加 false && 屏蔽
     TEST_CASE("13 stale FailureReported after superseding Request cannot perturb new session")
     {
         SwitchSession session;
