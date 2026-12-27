@@ -2684,4 +2684,60 @@ TEST_SUITE("PublicPlayer Interactive Paths")
             "切到已删曲后当前曲目停止推进（设备被停）");
         player.stop();
     }
+
+    // 能红变异：_clearPlaylist 先 clearPlaylistSync() → 先 _stopAfterPlaylistEmptied()
+    TEST_CASE("Playing clearPlaylist emits PL then SC once without TC or position")
+    {
+        TempMediaDir temp("pubClearPlaying");
+        const std::string only = temp.write("only.wav", makeToneWavBytes(10));
+        REQUIRE(!only.empty());
+
+        MockPlayerCallbacks callbacks;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callbacks, config);
+
+        player.addTrack(only);
+        REQUIRE(waitFor(
+            [&callbacks]() {
+                return callbacks.track_change_count.load() >= 1
+                    && callbacks.playlist_change_count.load() >= 1;
+            },
+            3000));
+        player.play();
+        if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                     4000)) {
+            // env-dep: ENV-7
+            skipCase("no usable audio device: play never reached Playing");
+            return;
+        }
+
+        const size_t evBase = callbacks.eventSequence().size();
+        const int plBase    = callbacks.playlist_change_count.load();
+        const int tcBase    = callbacks.track_change_count.load();
+        const int scBase    = callbacks.state_change_count.load();
+
+        player.clearPlaylist();
+        REQUIRE(waitFor(
+            [&callbacks, plBase, scBase]() {
+                return callbacks.playlist_change_count.load() >= plBase + 1
+                    && callbacks.state_change_count.load() >= scBase + 1
+                    && callbacks.last_state.load() == soundbridge::PlayerState::Stopped;
+            },
+            3000));
+
+        std::vector<std::string> filtered;
+        const std::vector<std::string> events = callbacks.eventSequence();
+        for (size_t i = evBase; i < events.size(); ++i) {
+            if (events[i] != "position") {
+                filtered.push_back(events[i]);
+            }
+        }
+        CHECK(filtered == std::vector<std::string>({ "playlist", "state" }));
+        CHECK(callbacks.track_change_count.load() == tcBase);
+        CHECK(player.trackCount() == 0);
+        CHECK(callbacks.playlistSnapshot().empty());
+        const std::vector<soundbridge::PlayerState> seq = callbacks.stateSequence();
+        CHECK(std::adjacent_find(seq.begin(), seq.end()) == seq.end());
+    }
 }
