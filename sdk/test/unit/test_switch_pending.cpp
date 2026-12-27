@@ -473,6 +473,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     }
 
     // ADR 0020 决策 3：stop 作废在途切换；晚到的 IO 结果被代际守卫静默丢弃。
+    // 能红变异：cancelPendingSwitch 的 Kind::Cancel → Kind::PlayOverrideEvent
     TEST_CASE("stop cancels a pending switch and the late result is dropped")
     {
         TempMediaDir temp("pendStop");
@@ -490,17 +491,20 @@ TEST_SUITE("MusicPlayList Pending Switch")
         REQUIRE(playlist->setCurrentIndexSync(0));
         const size_t tcBaseline = callback.snapshotIndexes().size();
 
-        ScopedOpenDelay delay(300);
+        std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 1);
         CHECK(playlist->nextSync() == true);
         CHECK(playlist->switchPending() == true);
+        gate->awaitEntered();
         playlist->stopCurrentTask();
         CHECK(playlist->switchPending() == false);
         REQUIRE(callback.settlementCount() == 1);
         CHECK(callback.settlements.front() == SwitchSettlement::Cancelled);
         CHECK(callback.settlementOrigins.front() == SwitchOrigin::User);
 
-        // 300 ms 注入的 open 返回后，晚到的结果不得再建任务、不得发布 TC。
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // 门控源 open 返回后，晚到的结果不得再建任务、不得发布 TC。
+        gate->openGate();
+        gate->awaitReleased();
+        drainPostedCallbacks(workQueue);
         CHECK(callback.snapshotIndexes().size() == tcBaseline);
         CHECK(callback.settlementCount() == 1);
         CHECK(playlist->currentTask() == nullptr);
@@ -546,6 +550,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     }
 
     // ADR 0020 决策 3：删除 pending 目标作废切换，晚到结果丢弃。
+    // 能红变异：cancelPendingSwitch 的 Kind::Cancel → Kind::PlayOverrideEvent
     TEST_CASE("removing the pending target cancels the switch")
     {
         TempMediaDir temp("pendRm");
@@ -564,15 +569,18 @@ TEST_SUITE("MusicPlayList Pending Switch")
         REQUIRE(playlist->setCurrentIndexSync(0));
         const size_t tcBaseline = callback.snapshotIndexes().size();
 
-        ScopedOpenDelay delay(300);
+        std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 1);
         CHECK(playlist->nextSync() == true);
         CHECK(playlist->switchPending() == true);
+        gate->awaitEntered();
         CHECK(playlist->removeTrackSync(1) == PlaylistEditOutcome::RemovedOther);
         CHECK(playlist->switchPending() == false);
         REQUIRE(callback.settlementCount() == 1);
         CHECK(callback.settlements.front() == SwitchSettlement::Cancelled);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        gate->openGate();
+        gate->awaitReleased();
+        drainPostedCallbacks(workQueue);
         CHECK(callback.snapshotIndexes().size() == tcBaseline);
         CHECK(playlist->currentTask() != nullptr);
         CHECK(playlist->currentTask()->trackUid == playlist->trackUidForTest(0));
@@ -1026,6 +1034,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     // 候选 04 Q5：cancelPendingSwitch 公开可调用、幂等且尊重 notify 参数——
     // pending 中第一次 notify=true 调用发恰好一次 Cancelled、清 switchPending；第二次与非
     // pending 调用零新增 settlement；notify=false 静默作废不发 Cancelled 但晚到结果仍被丢弃。
+    // 能红变异：cancelPendingSwitch 的 Kind::Cancel → Kind::PlayOverrideEvent
     TEST_CASE("cancelPendingSwitch is public, idempotent and honors notify flag")
     {
         TempMediaDir temp("pendCancelPub");
@@ -1045,16 +1054,19 @@ TEST_SUITE("MusicPlayList Pending Switch")
 
         // 1) notify=true：恰好一次 Cancelled，幂等第二次零新增 settlement。
         {
-            ScopedOpenDelay delay(300);
+            std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 1);
             REQUIRE(playlist->nextSync() == true);
             REQUIRE(playlist->switchPending() == true);
+            gate->awaitEntered();
             playlist->cancelPendingSwitch();
             CHECK(playlist->switchPending() == false);
             REQUIRE(callback.settlementCount() == 1);
             CHECK(callback.settlements.back() == SwitchSettlement::Cancelled);
             playlist->cancelPendingSwitch();
             CHECK(callback.settlementCount() == 1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(350)); // 等原 open 完成并回投
+            gate->openGate();
+            gate->awaitReleased();
+            drainPostedCallbacks(workQueue);
         }
         drainControlQueue(workQueue);
         CHECK(callback.settlementCount() == 1);
@@ -1063,13 +1075,16 @@ TEST_SUITE("MusicPlayList Pending Switch")
 
         // 2) notify=false：零新增 settlement，但代际递增使晚到 IO 结果被丢弃。
         {
-            ScopedOpenDelay delay(250);
+            std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 1);
             REQUIRE(playlist->nextSync() == true);
             REQUIRE(playlist->switchPending() == true);
+            gate->awaitEntered();
             playlist->cancelPendingSwitch(false);
             CHECK(playlist->switchPending() == false);
             CHECK(callback.settlementCount() == 1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            gate->openGate();
+            gate->awaitReleased();
+            drainPostedCallbacks(workQueue);
         }
         drainControlQueue(workQueue);
         CHECK(callback.settlementCount() == 1);

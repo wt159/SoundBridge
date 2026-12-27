@@ -105,6 +105,7 @@ struct ScanRecordingCallback : public MusicPlayListCallback {
     // 非 0 时在 updateMusicList 里原地睡这么久：用来把控制队列占住，
     // 让扫描结果积压在队列里（迟到结果判据的确定性窗口）。
     std::atomic<int> blockPublishMs { 0 };
+    std::atomic<int> blockPublishEntered { 0 };
     mutable std::mutex mutex;
     std::vector<std::string> publishedPaths;
     std::vector<int> errorIndices;
@@ -115,6 +116,7 @@ struct ScanRecordingCallback : public MusicPlayListCallback {
     {
         const int blockMs = blockPublishMs.load(std::memory_order_acquire);
         if (blockMs > 0) {
+            blockPublishEntered.fetch_add(1, std::memory_order_release);
             std::this_thread::sleep_for(std::chrono::milliseconds(blockMs));
         }
         publishCount.fetch_add(1);
@@ -313,6 +315,7 @@ TEST_SUITE("Scan Thread Model")
 
     // ADR 0021 决策 6「第二次 addMusicDir 后者胜」：第一次扫描**已经回投**的结果
     // 也必须在插入时被代际守卫丢弃（不是只靠扫描线程提前退出）。
+    // 能红变异：maybeFinishScan 的 _updateList() → (void)0
     TEST_CASE("a second scan supersedes the first and drops its late results")
     {
         TempMediaDir firstDir("scanFirst");
@@ -335,7 +338,11 @@ TEST_SUITE("Scan Thread Model")
         callback.blockPublishMs.store(400);
         playlist->updateList();
         playlist->scanDirectory(firstDir.dir());
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        (void)waitFor(
+            [&callback]() {
+                return callback.blockPublishEntered.load(std::memory_order_acquire) >= 1;
+            },
+            3000, 5);
         playlist->scanDirectory(secondDir.dir());
         callback.blockPublishMs.store(0);
 

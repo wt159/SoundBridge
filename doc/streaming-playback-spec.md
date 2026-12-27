@@ -357,3 +357,22 @@ canonical 术语是 **「边解边播」**：一种数据供给契约，解码�
 | 析构返回后音频设备已关闭（`close()` 未被弱化为 `stop()`） | `sdk_unit_tests`（doctest `UnitTests` 内 suite `MusicPlayer Teardown Serial`） | `destruction after pause/play bursts closes device and avoids adjacent state repeats` | 设置守卫 `REQUIRE_FALSE(wavPath.empty())`、`REQUIRE(player.setAudioDeviceForTest(dev))`、扫到 `>= 1` 首与 `sawPlaying` 达成的 `REQUIRE`；50 轮每轮 `CHECK_FALSE(dev->isOpen())` | M2：`MusicPlayer::Impl::_releaseAudio` 内 `m_audioDev->stop();` 之后的 `m_audioDev->close();` 改为 `m_audioDev->stop();`（前两行 `clearQueue()` / `stop()` 不动）→ 普通构建 `CHECK_FALSE(dev->isOpen())` 每轮判红、确定性满轮恰红 50 条断言（`sawPlaying` `REQUIRE` 已保证 `FakeDev::start()` 在 `m_open=true` 时执行）、进程 exit 1 |
 | 对外状态通知序列无相邻重复（`updatePlayState` 去重契约） | 同上（`sdk_unit_tests`） | 同上（同一 `TEST_CASE`） | 50 轮每轮读取 `listener.states()` 逐对比较相邻元素得 `noAdjacentDup`，`CHECK(noAdjacentDup)` 非致命断言让 50 轮跑满 | M3：`MusicPlayer::Impl::updatePlayState` 内 `if (m_stateNotified && m_lastReportedState == state)` 的 `==` 改为 `!=` → 普通构建 `CHECK(noAdjacentDup)` 判红、进程 exit 1（前置 `REQUIRE` 全过、50 轮共 251 条断言全执行、全部失败行均为 `CHECK(noAdjacentDup)` 且 `CHECK_FALSE` 零误伤；未红轮次的成因：`sawPlaying` 达成后 `m_lastReportedState` 已为 `PlayingState`，`!=` 变异下仅 `state == m_lastReportedState` 才发回调且不改变该键，故 `m_lastReportedState` 恒为 `PlayingState`、整轮发出的回调必为 `k` 个 `PlayingState`（`k>=1`）；当主线程在队列只发出首播 1 条状态前就置 `m_shuttingDown=true` 时 `k=1`（其余 burst 被 `isShuttingDown()` 早退或 `WorkQueue::stop()` 丢弃未发回调），序列长度为 1 无相邻对可比而 vacuous 通过，单轮次失败断言数非固定 50 条，实跑条数与多次重放分布记录于票面 res） |
 | 析构串行顺序为 `m_shuttingDown.store(true)` → `m_workQueue.shutdown()` → `stopConsumerThread()` → `_releaseAudio()`（队列 join 后才停 consumer 定时器，不并发读写 `m_consumerTaskID`） | 同上（普通 CI 验证前置与两条契约全绿；M1 在本地 TSan 构建跑同一用例，不新增 CI TSan job） | 同上（同一 `TEST_CASE`） | 普通构建 50 轮全部 `REQUIRE` 与 `CHECK` 通过（契约层面 50/50）；同步析构由既有 CTest `TIMEOUT 180` 硬兜底，不靠 sleep 采样断言「无迟到回调」 | M1：`MusicPlayer::Impl::~Impl` 把 `stopConsumerThread();` 移回 `m_workQueue.shutdown();` 之前 → TSan 构建 5 进程重放（`TSAN_OPTIONS=halt_on_error=0`、`SDL_AUDIODRIVER=dummy`）必报 `ThreadSanitizer: data race`（`SUMMARY` 全部指向 `stopConsumerThread()`，均为 `m_consumerTaskID` 8 字节读写竞争；栈对一侧固定为主线程 `~Impl` 内 `stopConsumerThread()` 的读或写，另一侧为队列 `_pause` 内 `stopConsumerThread()` 的读/写或 `_play` 内 `startConsumerThread()` 的写，实测三类栈对分布记录于票面 res）且退出码非 0；修复序 5 进程 0 warning、全 exit 0；普通构建不以 sleep 采样断言其必红（实跑计数记录于票面 res） |
+
+## 扫描代际取代判据门控化时点注记（T-06，2026-12-28）
+
+本注记仅追加新节，不改本文件任何历史行。`sdk/test/unit/test_scan_thread.cpp` 的 `Scan Thread Model` 用例 `a second scan supersedes the first and drops its late results`（对应 ADR 0021 决策 6「第二次扫描目录后者胜、旧扫描迟到结果必须丢弃」；ADR 只作引用，不往 ADR 贴判据表）只把主线程 120ms 固定盲睡替换为对回调已进入本次发布阻塞的有界条件等待（新增原子计数 `blockPublishEntered`，在 `updateMusicList` 的 `blockMs > 0` 分支内、`sleep_for(blockMs)` 之前 `fetch_add(1, std::memory_order_release)`，主线程以既有 `waitFor` 等 `>= 1` 到位后立即发起第二次 `scanDirectory`）。回调内的 `sleep_for(blockMs)` 占队列装置与后续 400ms 迟到结果负向稳定窗**原样保留**，判据期望值与全部断言零改动。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| 第二次扫描取代第一次后旧扫描迟到结果不进入列表 | `Scan Thread Model`（目标 `sdk_unit_tests`） | `a second scan supersedes the first and drops its late results` | 11（11 → 11） | `T6-M2`：`MusicPlayList::maybeFinishScan` 中 `reportScanSummaryFor(request);` 后的 `_updateList();` 改为 `(void)0;`（只跳过汇总发布，实测只红本例） |
+
+`T6-M2` 精确改法（位于 `sdk/MusicPlayList.cpp` `maybeFinishScan`，已核全文 `count(old) == 1`）：
+
+```text
+old:
+    reportScanSummaryFor(request);
+    _updateList();
+new:
+    reportScanSummaryFor(request);
+    (void)0;
+```
