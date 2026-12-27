@@ -748,6 +748,160 @@ def audit_no_bare_skip() -> None:
         ok("裸 [SKIP] 旁路", "0 处")
 
 
+def split_shell_segments(text: str) -> list[str]:
+    """按 shell 引号外分隔符（&& / || / ; / |）切段：单双引号内的分隔符属于参数内容，不切分。"""
+    segs: list[str] = []
+    start = 0
+    i = 0
+    n = len(text)
+    quote = ""
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == ";":
+            segs.append(text[start:i])
+            i += 1
+            start = i
+            continue
+        if ch == "|":
+            segs.append(text[start:i])
+            i += 2 if (i + 1 < n and text[i + 1] == "|") else 1
+            start = i
+            continue
+        if ch == "&" and i + 1 < n and text[i + 1] == "&":
+            segs.append(text[start:i])
+            i += 2
+            start = i
+            continue
+        i += 1
+    segs.append(text[start:])
+    return segs
+
+
+def audit_doc_ctest_filter() -> None:
+    """文档/脚本中的 ctest 过滤参数守卫：字面参数须在安全子集内可编译且至少命中 1 个真实目标。"""
+    targets = sorted(
+        set(
+            CTEST_LEGACY_TIMEOUT_60
+            + CTEST_BADINPUT_TIMEOUT_60
+            + CTEST_UNIT_TIMEOUT_180
+            + (CTEST_APP_UI,)
+        )
+    )
+    r_ctest = re.compile(r"(?<![A-Za-z0-9_])ctest(?![A-Za-z0-9_])")
+    r_flag = re.compile(r"(?<![A-Za-z0-9_])-R(?:\s+|=)(?:'([^']*)'|\"([^\"]*)\"|([^\s'\"`]+))")
+    r_var = re.compile(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+    unsafe_tokens = ("(?", "{", "[:", "\\w", "\\d", "\\s")
+
+    bad_dialect: list[str] = []
+    bad_zero: list[str] = []
+    files_scanned = 0
+    literals_checked = 0
+
+    for base, dirs, files in os.walk(ROOT):
+        dirs[:] = sorted(
+            d for d in dirs if d not in (".git", "3rdparty") and not d.startswith("build")
+        )
+        for fn in sorted(files):
+            if not (fn.endswith((".md", ".yml", ".yaml", ".sh", ".cmake", ".py")) or fn == "CMakeLists.txt"):
+                continue
+            path = Path(base) / fn
+            rel = path.relative_to(ROOT).as_posix()
+            is_cmake = fn == "CMakeLists.txt" or fn.endswith(".cmake")
+            files_scanned += 1
+
+            logical: list[tuple[int, str]] = []
+            buf = ""
+            start_lineno = 1
+            in_cont = False
+            for lineno, raw in enumerate(read(path).split("\n"), 1):
+                line = raw[:-1] if raw.endswith("\r") else raw
+                if is_cmake:
+                    hash_pos = line.find("#")
+                    piece = line[hash_pos:] if hash_pos >= 0 else ""
+                else:
+                    piece = line
+                if not in_cont:
+                    buf = piece
+                    start_lineno = lineno
+                else:
+                    buf += piece
+                if buf.endswith("\\"):
+                    buf = buf[:-1]
+                    in_cont = True
+                else:
+                    logical.append((start_lineno, buf))
+                    in_cont = False
+            if in_cont:
+                logical.append((start_lineno, buf))
+
+            for line_no, line_text in logical:
+                for seg in split_shell_segments(line_text):
+                    if not r_ctest.search(seg):
+                        continue
+                    for m in r_flag.finditer(seg):
+                        pattern = next(g for g in m.groups() if g is not None).strip()
+                        if r_var.search(pattern) or "$(" in pattern or "<" in pattern or ">" in pattern:
+                            continue
+                        where = f"{rel}:{line_no} pattern={pattern!r}"
+                        if any(tok in pattern for tok in unsafe_tokens):
+                            bad_dialect.append(where)
+                            continue
+                        try:
+                            re.compile(pattern)
+                        except re.error:
+                            bad_dialect.append(where)
+                            continue
+                        literals_checked += 1
+                        matched = False
+                        for t in targets:
+                            if re.search(pattern, t):
+                                matched = True
+                                break
+                        if not matched:
+                            bad_zero.append(where)
+
+    if bad_dialect:
+        bad(
+            "文档 ctest 过滤参数在 CTest 安全子集且可编译",
+            "0 处非法结构/编译错",
+            f"{len(bad_dialect)} 处 -> " + "; ".join(bad_dialect[:10]),
+        )
+    else:
+        ok("文档 ctest 过滤参数安全子集与可编译", "0 处违规")
+
+    if bad_zero:
+        bad(
+            "文档 ctest 过滤参数至少命中 1 个真实目标",
+            "0 处幽灵过滤",
+            f"{len(bad_zero)} 处 -> " + "; ".join(bad_zero[:10]),
+        )
+    else:
+        ok(
+            "文档 ctest 过滤参数命中目标",
+            f"{files_scanned} 文件 / {literals_checked} 处字面过滤全命中（目标集 {len(targets)} 个）",
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="终态不变量核验（只读）")
     parser.add_argument("--ctest", action="store_true", help="附加 ctest 目标数（需已配置 build/）")
@@ -766,6 +920,7 @@ def main() -> int:
     audit_error_codes()
     audit_metrics()
     audit_no_bare_skip()
+    audit_doc_ctest_filter()
     if args.ctest:
         audit_ctest()
         audit_ctest_properties()

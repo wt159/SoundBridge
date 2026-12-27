@@ -272,7 +272,7 @@ add_test(
 set_tests_properties(sdk_streaming_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
-    # 实测 59 s，180 s 留 3 倍余量。
+    # 2026-12 复核：CI 16.67 s（原「实测 59 s」为旧时点数据），180 s 余量充足。
     TIMEOUT 180)
 
 add_test(
@@ -284,7 +284,7 @@ set_tests_properties(sdk_interaction_tests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "LD_LIBRARY_PATH=${SDK_TEST_LD_PATH}"
     # 真实音频设备 + 真实文件，单独一组：设备打不开或播放卡住都不连累快集。
-    # 2026-11-07 实测 14 例 / 11.8 s（含播放位置推进对真实时间的等待），180 s 给足余量。
+    # 2026-12 复核：CI 35 例 / 20.02 s，180 s 余量充足（含播放位置推进对真实时间的等待；原「14 例 / 11.8 s」为 2026-11-07 旧时点数据）。
     TIMEOUT 180)
 
 # ============================================================
