@@ -1618,10 +1618,14 @@ TEST_SUITE("BadInput Rejection")
         // P0 的前提：尾部 128 字节正好是 ID3v1 尾标，即砍掉的不是音频（规格 3.2 末段）。
         // 规格写的是「末 3 字节为 TAG」，那是 ID3v1 的**块首**位置——尾标占最后 128 字节，
         // 末 3 字节是 genre/comment。所以判据落在 size-128 上。
-        // 不满足就 SKIP 而不是 FAIL——素材换了也不该让用例变成假红。
+        // 素材前提不满足走 skipCase（本地计入 skipped 并打印 SKIP:，CI strict
+        // 下判红，不静默变绿）。
         const size_t tagStart = good.size() - 128;
         if (good[tagStart] != 'T' || good[tagStart + 1] != 'A' || good[tagStart + 2] != 'G') {
-            std::printf("[SKIP] %s has no 128-byte ID3v1 tail\n", name);
+            // 能红变异：good[tagStart] 尾标条件 → if (true || (...))（恒进非 TAG skipCase 分支）
+            skipCase((std::string("id3v1 tail premise unmet: ") + name
+                      + " has no TAG header at size-128")
+                         .c_str());
             return;
         }
 
@@ -1741,8 +1745,8 @@ TEST_SUITE("BadInput Rejection")
 
         // P2 的前提：末端确实是一个 moov（顶层 box 链走一遍）。
         // 无论 moov 落在头还是尾，box 链结构本身都是一条真实断言：至少能解析出一个
-        // 顶层 box。这样即便 faststart 布局不能构造「砍尾 moov 断」坏文件，本用例
-        // 也不会 0 断言空跑。
+        // 顶层 box。这样即便 faststart 布局不能构造「砍尾 moov 断」坏文件，也能在
+        // skipCase 报告跳过前保留顶层 box 结构前置断言（不裸 return）。
         bool tailIsMoov = false;
         size_t off      = 0;
         size_t boxCount = 0;
@@ -1762,13 +1766,11 @@ TEST_SUITE("BadInput Rejection")
         }
         REQUIRE(boxCount > 0); // 顶层 box 链可构造：真实断言，不依赖 moov 位置
         if (!tailIsMoov) {
-            // faststart（moov 在前）：砍尾巴砍不到 moov，构造不出坏文件。
-            // 退化为对现有好素材做一条真实 CHECK（box 链结构自洽），避免 0 断言静默
-            // return；判据（!bad.opened + bytes == 0）只在 non-faststart 素材上执行。
-            CHECK_MESSAGE(good.size() > 1024,
-                          "faststart 素材仍应是结构自洽的 m4a：顶层 box "
-                              << boxCount << " 个、文件 " << good.size() << " 字节");
-            std::printf("[SKIP] %s is faststart (moov is not in the tail)\n", name);
+            // faststart 前提不满足：上方已保留顶层 boxCount 结构前置断言（REQUIRE(boxCount > 0)），
+            // 本分支按 skipCase 报告跳过（本地计入 skipped），CI strict 下转红；
+            // 判据（!bad.opened + bytes == 0）只在 non-faststart 素材上执行。
+            // 能红变异：!tailIsMoov 条件 → if (true || !tailIsMoov)（恒进 faststart skipCase 分支）
+            skipCase((std::string(name) + " is faststart (moov is not in the tail)").c_str());
             return;
         }
 
@@ -2164,7 +2166,10 @@ TEST_SUITE("BadInput Duration")
 
         const AudioSpec honest = inner->getAudioSpec();
         if (honest.sampleRate != 44100 || honest.numChannel != 2) {
-            std::printf("[SKIP] %s is not 44100/2ch anymore\n", name);
+            // 能红变异：honest 采样率/声道前提 → if (true || (...))（恒进非 44100/2ch skipCase）
+            skipCase((std::string("first-frame spec premise unmet: ") + name
+                      + " is not 44100/2ch anymore")
+                         .c_str());
             return;
         }
 

@@ -767,14 +767,17 @@ bool test_extractor_single(const char *ext, const char *filename)
            src ? src->initCheck() : sdk_utils::NAME_NOT_FOUND);
     fflush(stdout);
 
-    if (!src || src->initCheck() != sdk_utils::OK) {
-        printf("[SKIP] %s (file not found)\n", ext);
-        return true;
+    // 能红变异：RealMediaFixture::create 3 参版 → 对指定文件返回空 ExtractorHelper（open 判据红）
+    if (!src || src->initCheck() != sdk_utils::OK || !extHelper) {
+        const std::string msg = std::string(ext) + " source/extractor open";
+        return check(false, msg.c_str());
     }
     printf("  test_extractor_single: extractor created\n");
     fflush(stdout);
 
-    bool ok = extHelper && extHelper->initCheck() == sdk_utils::OK;
+    // 能红变异：initCheck 判据 → 加 std::strcmp(ext, ".flac") != 0 &&（.flac initCheck 红）
+    const std::string initMsg = std::string(ext) + " initCheck";
+    bool ok                   = check(extHelper->initCheck() == sdk_utils::OK, initMsg.c_str());
     printf("  %s initCheck: %s\n", ext, ok ? "OK" : "FAIL");
     fflush(stdout);
 
@@ -782,6 +785,11 @@ bool test_extractor_single(const char *ext, const char *filename)
         AudioSpec s = extHelper->getAudioSpec();
         printf("  sampleRate: %d, numChannel: %d, durationMs: %zu\n", s.sampleRate, s.numChannel,
                s.durationMs);
+        // 能红变异：ExtractorHelper::getAudioSpec → sampleRate / numChannel / durationMs 任一置 0
+        const std::string extName(ext);
+        ok &= check(s.sampleRate > 0, (extName + " sampleRate > 0").c_str());
+        ok &= check(s.numChannel > 0, (extName + " numChannel > 0").c_str());
+        ok &= check(s.durationMs > 0, (extName + " durationMs > 0").c_str());
     }
 
     printf("  about to destroy extractor...\n");
@@ -863,6 +871,8 @@ bool test_extractor_isolated()
 
 bool test_extractor_spec()
 {
+    // 能红变异：RealMediaFixture::create 4 参版 → ".flac" 返回 false（flac opened/initCheck 红）
+    // 能红变异：AAC 块 AudioSpec s → 插入 s.bitsPerSample = 8;（aac bitsPerSample 断言红）
     bool ok = true;
     RealMediaFixture fixture;
 
@@ -870,16 +880,16 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("music.wav", ".wav", "ExtractorSpec wav", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec wav initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec wav sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec wav numChannel");
-                ok          &= check(s.bitsPerSample > 0, "ExtractorSpec wav bitsPerSample");
-                ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec wav format");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec wav durationMs");
-            }
+        bool opened  = fixture.create("music.wav", ".wav", src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec wav source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec wav initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec wav sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec wav numChannel");
+            ok          &= check(s.bitsPerSample > 0, "ExtractorSpec wav bitsPerSample");
+            ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec wav format");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec wav durationMs");
         }
     }
 
@@ -887,18 +897,18 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("\xe4\xbf\xb1\xe4\xb9\x90\xe9\x83\xa8\xe9\x9f\xb3\xe4\xb9"
-                               "\x90\xe5\xbe\xaa\xe7\x8e\xaf-Freesound.aiff",
-                               ".aiff", "ExtractorSpec aiff", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec aiff initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec aiff sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec aiff numChannel");
-                ok          &= check(s.bitsPerSample > 0, "ExtractorSpec aiff bitsPerSample");
-                ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec aiff format");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec aiff durationMs");
-            }
+        bool opened = fixture.create("\xe4\xbf\xb1\xe4\xb9\x90\xe9\x83\xa8\xe9\x9f\xb3\xe4\xb9"
+                                     "\x90\xe5\xbe\xaa\xe7\x8e\xaf-Freesound.aiff",
+                                     ".aiff", src, ext);
+        ok &= check(opened && ext != nullptr, "ExtractorSpec aiff source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec aiff initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec aiff sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec aiff numChannel");
+            ok          &= check(s.bitsPerSample > 0, "ExtractorSpec aiff bitsPerSample");
+            ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec aiff format");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec aiff durationMs");
         }
     }
 
@@ -906,18 +916,18 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip(
-                "\xe5\xb0\x8f\xe9\x95\x87\xe5\xa7\x91\xe5\xa8\x98-\xe9\x99\xb6\xe5\x96\x86.flac",
-                ".flac", "ExtractorSpec flac", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec flac initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec flac sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec flac numChannel");
-                ok          &= check(s.bitsPerSample > 0, "ExtractorSpec flac bitsPerSample");
-                ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec flac format");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec flac durationMs");
-            }
+        bool opened = fixture.create(
+            "\xe5\xb0\x8f\xe9\x95\x87\xe5\xa7\x91\xe5\xa8\x98-\xe9\x99\xb6\xe5\x96\x86.flac",
+            ".flac", src, ext);
+        ok &= check(opened && ext != nullptr, "ExtractorSpec flac source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec flac initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec flac sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec flac numChannel");
+            ok          &= check(s.bitsPerSample > 0, "ExtractorSpec flac bitsPerSample");
+            ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec flac format");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec flac durationMs");
         }
     }
 
@@ -925,17 +935,17 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip(
-                "\xe6\xb6\x88\xe6\x84\x81-\xe6\xaf\x9b\xe4\xb8\x8d\xe6\x98\x93.320.mp3", ".mp3",
-                "ExtractorSpec mp3", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec mp3 initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec spec  = ext->getAudioSpec();
-                ok             &= check(spec.sampleRate > 0, "ExtractorSpec mp3 sampleRate");
-                ok             &= check(spec.numChannel > 0, "ExtractorSpec mp3 numChannel");
-                ok             &= check(spec.durationMs > 0, "ExtractorSpec mp3 durationMs");
-                // MP3 is lossy: bitsPerSample/format not asserted
-            }
+        bool opened = fixture.create(
+            "\xe6\xb6\x88\xe6\x84\x81-\xe6\xaf\x9b\xe4\xb8\x8d\xe6\x98\x93.320.mp3", ".mp3", src,
+            ext);
+        ok &= check(opened && ext != nullptr, "ExtractorSpec mp3 source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec mp3 initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec spec  = ext->getAudioSpec();
+            ok             &= check(spec.sampleRate > 0, "ExtractorSpec mp3 sampleRate");
+            ok             &= check(spec.numChannel > 0, "ExtractorSpec mp3 numChannel");
+            ok             &= check(spec.durationMs > 0, "ExtractorSpec mp3 durationMs");
+            // MP3 is lossy: bitsPerSample/format not asserted
         }
     }
 
@@ -943,16 +953,16 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("Ringtones-\xe8\x80\xb3\xe8\x81\x86\xe7\xbd\x91.ogg", ".ogg",
-                               "ExtractorSpec ogg", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec ogg initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec ogg sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec ogg numChannel");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec ogg durationMs");
-                // OGG/Vorbis: bitsPerSample/format NOT asserted (lossy)
-            }
+        bool opened  = fixture.create("Ringtones-\xe8\x80\xb3\xe8\x81\x86\xe7\xbd\x91.ogg", ".ogg",
+                                      src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec ogg source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec ogg initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec ogg sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec ogg numChannel");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec ogg durationMs");
+            // OGG/Vorbis: bitsPerSample/format NOT asserted (lossy)
         }
     }
 
@@ -960,16 +970,16 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("48000_fltp_1.aac", ".aac", "ExtractorSpec aac", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec aac initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec aac sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec aac numChannel");
-                ok          &= check(s.bitsPerSample == 16, "ExtractorSpec aac bitsPerSample");
-                ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec aac format");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec aac durationMs");
-            }
+        bool opened  = fixture.create("48000_fltp_1.aac", ".aac", src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec aac source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec aac initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec aac sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec aac numChannel");
+            ok          &= check(s.bitsPerSample == 16, "ExtractorSpec aac bitsPerSample");
+            ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec aac format");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec aac durationMs");
         }
     }
 
@@ -977,15 +987,15 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("\xe6\x91\x87\xe6\xbb\x9a\xe4\xb9\x90_Freesound.m4a", ".m4a",
-                               "ExtractorSpec m4a", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec m4a initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec m4a sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec m4a numChannel");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec m4a durationMs");
-            }
+        bool opened  = fixture.create("\xe6\x91\x87\xe6\xbb\x9a\xe4\xb9\x90_Freesound.m4a", ".m4a",
+                                      src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec m4a source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec m4a initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec m4a sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec m4a numChannel");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec m4a durationMs");
         }
     }
 
@@ -993,15 +1003,15 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("\xe8\x90\xa8\xe5\x85\x8b\xe6\x96\xaf\xe6\x9c\xba.asf", ".asf",
-                               "ExtractorSpec asf", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec asf initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec asf sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec asf numChannel");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec asf durationMs");
-            }
+        bool opened = fixture.create("\xe8\x90\xa8\xe5\x85\x8b\xe6\x96\xaf\xe6\x9c\xba.asf", ".asf",
+                                     src, ext);
+        ok &= check(opened && ext != nullptr, "ExtractorSpec asf source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec asf initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec asf sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec asf numChannel");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec asf durationMs");
         }
     }
 
@@ -1009,16 +1019,16 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("music-ape.ape", ".ape", "ExtractorSpec ape", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec ape initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec ape sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec ape numChannel");
-                ok          &= check(s.bitsPerSample > 0, "ExtractorSpec ape bitsPerSample");
-                ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec ape format");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec ape durationMs");
-            }
+        bool opened  = fixture.create("music-ape.ape", ".ape", src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec ape source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec ape initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec ape sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec ape numChannel");
+            ok          &= check(s.bitsPerSample > 0, "ExtractorSpec ape bitsPerSample");
+            ok          &= check(s.format != AudioFormatUnknown, "ExtractorSpec ape format");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec ape durationMs");
         }
     }
 
@@ -1026,14 +1036,14 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("music-mkv.mkv", ".mkv", "ExtractorSpec mkv", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec mkv initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec mkv sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec mkv numChannel");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec mkv durationMs");
-            }
+        bool opened  = fixture.create("music-mkv.mkv", ".mkv", src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec mkv source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec mkv initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec mkv sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec mkv numChannel");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec mkv durationMs");
         }
     }
 
@@ -1041,16 +1051,16 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip(
-                "\xe5\x8d\x81\xe4\xb8\x83\xe5\xb2\x81-\xe9\x99\xb6\xe5\x96\x86.96.wma", ".wma",
-                "ExtractorSpec wma", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec wma initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate > 0, "ExtractorSpec wma sampleRate");
-                ok          &= check(s.numChannel > 0, "ExtractorSpec wma numChannel");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec wma durationMs");
-            }
+        bool opened
+            = fixture.create("\xe5\x8d\x81\xe4\xb8\x83\xe5\xb2\x81-\xe9\x99\xb6\xe5\x96\x86.96.wma",
+                             ".wma", src, ext);
+        ok &= check(opened && ext != nullptr, "ExtractorSpec wma source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec wma initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate > 0, "ExtractorSpec wma sampleRate");
+            ok          &= check(s.numChannel > 0, "ExtractorSpec wma numChannel");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec wma durationMs");
         }
     }
 
@@ -1058,14 +1068,14 @@ bool test_extractor_spec()
     {
         std::shared_ptr<FileSource> src;
         std::unique_ptr<ExtractorHelper> ext;
-        if (fixture.openOrSkip("music-amr.amr", ".amr", "ExtractorSpec amr", src, ext)) {
-            ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec amr initCheck");
-            if (ext && ext->initCheck() == sdk_utils::OK) {
-                AudioSpec s  = ext->getAudioSpec();
-                ok          &= check(s.sampleRate == 8000, "ExtractorSpec amr sampleRate");
-                ok          &= check(s.numChannel == 1, "ExtractorSpec amr numChannel");
-                ok          &= check(s.durationMs > 0, "ExtractorSpec amr durationMs");
-            }
+        bool opened  = fixture.create("music-amr.amr", ".amr", src, ext);
+        ok          &= check(opened && ext != nullptr, "ExtractorSpec amr source/extractor opened");
+        ok &= check(ext && ext->initCheck() == sdk_utils::OK, "ExtractorSpec amr initCheck");
+        if (opened && ext && ext->initCheck() == sdk_utils::OK) {
+            AudioSpec s  = ext->getAudioSpec();
+            ok          &= check(s.sampleRate == 8000, "ExtractorSpec amr sampleRate");
+            ok          &= check(s.numChannel == 1, "ExtractorSpec amr numChannel");
+            ok          &= check(s.durationMs > 0, "ExtractorSpec amr durationMs");
         }
     }
 

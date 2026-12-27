@@ -184,3 +184,13 @@ mp3/ogg 的提取器 `bytesPerSample` 是 0（会除零），而 aac/asf/mp3/wma
 2. 摘除格式 = 删注册 + 删映射/枚举 + 本表移到「不支持」+ 同步用例。
 3. `FileSearch` 以 `defaultExtractorMap` 作为扫描白名单，所以本表的增删会直接改变播放列表能看到什么。
 4. **2026-11-11 补充**：URL 入口不改变「受支持格式」定义；清单类 URL（`.m3u8` / `.mpd`）不是受支持格式，也不注册提取器，见 [`doc/network-audio-source-spec.md`](network-audio-source-spec.md) §4。
+
+## 真实容器提取器规格判据（D-1）
+
+落点：`sdk/test/TestSdkSuite.cpp` 与 `sdk/test/fixtures/RealMediaFixture.hpp`（维持 #568 双轨：legacy `TestSdkSuite` 不接入 `SkipGuard`，素材/提取器未就绪直接经 `check` 判失败、进程返回非零；`RealMediaFixture::openOrSkip` 浅 helper 已删除）。本节仅记录 D-1 判据，既有覆盖矩阵与维护规则不变。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| 12 格式真实容器源与提取器必须实际打开，素材缺失不得假绿 | `TestSdkSuite`（目标 `sdk_extractor_spec_tests`，组 `extractor`） | `test_extractor_spec`（WAV/AIFF/FLAC/MP3/OGG/AAC/M4A/ASF/APE/MKV/WMA/AMR 12 块） | 每块 `check(opened && ext != nullptr, "ExtractorSpec <fmt> source/extractor opened")` 与 `check(ext && ext->initCheck() == sdk_utils::OK, ... initCheck)`（`initCheck` check 在条件块外，不恒真） | `RealMediaFixture::create` 4 参版函数体首行插入 `.flac` 分支 `source.reset(); extractor.reset(); return false;`（M1a）；或将 `SB_MEDIA_DIR` 指向空目录跑 `extractor` 组（M1b） |
+| 12 格式 `initCheck` 与差异化字段判据全量保留、不削弱为统一三元组 | `TestSdkSuite`（目标 `sdk_extractor_spec_tests`，组 `extractor`） | `test_extractor_spec`（12 条 `initCheck` + 46 条字段 check 原样保留，含 `#568` 独有面③ lossless `bitsPerSample > 0`、AAC `bitsPerSample == 16`、AMR `8000/1`、MP3/OGG 不查 bit depth） | 正常素材下 58 条 `ExtractorSpec` check 全 PASS、0 裸方括号 SKIP 输出；任一格式字段读数偏离即打 `[FAIL]` 并非零退出 | AAC 块 `AudioSpec s = ext->getAudioSpec();` 后临时插入 `s.bitsPerSample = 8;`（M1c：AAC `bitsPerSample == 16` 断言变红） |
+| `test_extractor_isolated` 经 `test_extractor_single` 对 12 格式校验打开、`initCheck` 与通用三元组（`sampleRate/numChannel/durationMs > 0`） | `TestSdkSuite`（目标 `sdk_extractor_iso_tests`，组 `extractor_iso`） | `test_extractor_isolated` → `test_extractor_single`（12 组 `(ext, filename)`） | 源/`extHelper` 未就绪时 `check(false, "<ext> source/extractor open")` 返回 false；`initCheck` 经 `check(extHelper->initCheck() == sdk_utils::OK, "<ext> initCheck")` 判红并累计 `ok`（`if (ok)` 门控保留）；`initCheck` 通过时再执行 `sampleRate > 0`、`numChannel > 0`、`durationMs > 0` 三条 `check`；正常素材整组 49 条 `[PASS]`（1 条 `LogWrapper init` + 12 条 `initCheck` + 36 条三元组） | M3a：`test_extractor_isolated` 的 `.wav` 调用文件名改为不存在的 `missing_t01_fixture.wav`；M3b-1/2/3：`test_extractor_single` 读数 `s` 后分别插入 `s.sampleRate = 0;` / `s.numChannel = 0;` / `s.durationMs = 0;`；M3c：`test_extractor_single` 的 `initCheck` `check` 条件临时改为 `(std::strcmp(ext, ".flac") != 0 && extHelper->initCheck() == sdk_utils::OK)`（仅 `.flac initCheck` 1 条 `[FAIL]` 且 `rc=1`，其余 11 格式 check 全 PASS） |
