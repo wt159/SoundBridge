@@ -173,6 +173,7 @@ set(UNIT_TEST_SOURCES
     unit/test_switch_session.cpp
     unit/test_mock_publish_order.cpp
     unit/test_player.cpp
+    unit/test_player_teardown.cpp
     unit/test_lyrics.cpp
     unit/test_player_integration.cpp
     unit/test_error.cpp
