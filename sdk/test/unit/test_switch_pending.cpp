@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <doctest/doctest.h>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -280,6 +281,108 @@ void drainControlQueue(WorkQueue &workQueue)
     auto done = std::make_shared<std::atomic<bool>>(false);
     workQueue.asyncRunTask([done]() { done->store(true, std::memory_order_release); });
     waitFor([&done]() { return done->load(std::memory_order_acquire); }, 3000, 10);
+}
+
+// 测试专用的 open 门控数据源：把切歌 open 阶段的 acquire() 精确卡在门闩上，
+// 用条件变量同步替代固定 open 延迟与盲睡，不碰任何生产成员。
+class OpenGateDataSource : public DataSource {
+public:
+    explicit OpenGateDataSource(const std::shared_ptr<DataSource> &inner)
+        : m_inner(inner)
+        , m_state(std::make_shared<GateState>())
+    {
+    }
+
+    sdk_utils::status_t initCheck() const override { return m_inner->initCheck(); }
+    ssize_t readAt(off64_t offset, void *data, size_t size) override
+    {
+        return m_inner->readAt(offset, data, size);
+    }
+    sdk_utils::status_t getSize(off64_t *size) override { return m_inner->getSize(size); }
+    uint32_t flags() override { return m_inner->flags(); }
+
+    sdk_utils::status_t acquire() override
+    {
+        std::shared_ptr<GateState> st = m_state;
+        {
+            std::unique_lock<std::mutex> lock(st->mutex);
+            st->entered = true;
+            st->cv.notify_all();
+            st->cv.wait_for(lock, std::chrono::milliseconds(5000), [&st]() { return st->opened; });
+        }
+        return m_inner->acquire();
+    }
+
+    void release() override
+    {
+        m_inner->release();
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        m_state->released = true;
+        m_state->cv.notify_all();
+    }
+
+    void awaitEntered()
+    {
+        std::shared_ptr<GateState> st = m_state;
+        std::unique_lock<std::mutex> lock(st->mutex);
+        st->cv.wait_for(lock, std::chrono::milliseconds(3000), [&st]() { return st->entered; });
+    }
+
+    void openGate()
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        m_state->opened = true;
+        m_state->cv.notify_all();
+    }
+
+    void awaitReleased()
+    {
+        std::shared_ptr<GateState> st = m_state;
+        std::unique_lock<std::mutex> lock(st->mutex);
+        st->cv.wait_for(lock, std::chrono::milliseconds(3000), [&st]() { return st->released; });
+    }
+
+    std::shared_ptr<DataSource> innerSource() const { return m_inner; }
+
+private:
+    struct GateState {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool opened   = false;
+        bool entered  = false;
+        bool released = false;
+    };
+
+    std::shared_ptr<DataSource> m_inner;
+    std::shared_ptr<GateState> m_state;
+};
+
+std::shared_ptr<OpenGateDataSource> attachOpenGate(MusicPlayList &playlist, size_t index)
+{
+    std::shared_ptr<MusicProperties> entry = playlist.trackRefForTest(index).lock();
+    if (entry == nullptr) {
+        return nullptr;
+    }
+    std::shared_ptr<DataSource> base         = entry->processProperties.source;
+    std::shared_ptr<OpenGateDataSource> prev = std::dynamic_pointer_cast<OpenGateDataSource>(base);
+    while (prev != nullptr) {
+        base = prev->innerSource();
+        prev = std::dynamic_pointer_cast<OpenGateDataSource>(base);
+    }
+    std::shared_ptr<OpenGateDataSource> gate = std::make_shared<OpenGateDataSource>(base);
+    entry->processProperties.source          = gate;
+    return gate;
+}
+
+// 排空栅栏：外层 syncRunTask 执行时前序投递已在堆里；内层 asyncRunTask 的投递时刻
+// 晚于前序入队时刻，单工作线程必先跑完前序任务再跑内层任务兑现 promise。
+void drainPostedCallbacks(WorkQueue &workQueue)
+{
+    std::shared_ptr<std::promise<void>> done = std::make_shared<std::promise<void>>();
+    std::future<void> fut                    = done->get_future();
+    workQueue.syncRunTask(
+        [&workQueue, done]() { workQueue.asyncRunTask([done]() { done->set_value(); }); });
+    fut.wait();
 }
 
 } // namespace
@@ -701,6 +804,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     // 时序确定性：控制队列先被一个 300 ms 任务占住 ⇒ s1 的 IO 在 ~150 ms 完成并把回投任务
     // 排在阻塞任务之后；阻塞任务尾部（t≈300 ms，s1 已回投未执行）清延迟并同步 setCurrentIndex(2)，
     // 必然顶替 s1 且同步 commit t2。随后排空队列让 s1 的晚到回投也被守卫丢弃处理完。
+    // 能红变异：CommitFinished 的 transitionTo(Phase::Idle) → transitionTo(Phase::Pending)
     TEST_CASE("superseding pending with synchronous commit keeps switchPending false")
     {
         TempMediaDir temp("pendSupSyncC");
@@ -714,32 +818,42 @@ TEST_SUITE("MusicPlayList Pending Switch")
         AudioSpec devSpec = pendingTestSpec();
         std::shared_ptr<MusicPlayList> playlist
             = std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
-        REQUIRE(playlist->addTrackSync(temp.file("t0.wav")));
-        REQUIRE(playlist->addTrackSync(temp.file("t1.wav")));
-        REQUIRE(playlist->addTrackSync(temp.file("t2.wav")));
-        REQUIRE(playlist->setCurrentIndexSync(0));
+        bool add0    = false;
+        bool add1    = false;
+        bool add2    = false;
+        bool initSel = false;
+        workQueue.syncRunTask([&]() { add0 = playlist->addTrackSync(temp.file("t0.wav")); });
+        workQueue.syncRunTask([&]() { add1 = playlist->addTrackSync(temp.file("t1.wav")); });
+        workQueue.syncRunTask([&]() { add2 = playlist->addTrackSync(temp.file("t2.wav")); });
+        workQueue.syncRunTask([&]() { initSel = playlist->setCurrentIndexSync(0); });
+        REQUIRE(add0 == true);
+        REQUIRE(add1 == true);
+        REQUIRE(add2 == true);
+        REQUIRE(initSel == true);
         drainControlQueue(workQueue);
         const size_t tcBaseline = callback.snapshotIndexes().size();
 
-        auto syncAccepted  = std::make_shared<std::atomic<int>>(-1);
-        auto pendingInside = std::make_shared<std::atomic<int>>(-1);
-        // 阻塞任务先于 nextSync() 入队，因此必排在 t1 晚到的回投任务之前；
-        // 它睡 300 ms 时 t1（150 ms 延迟）早已完成 open 并把回投压在队列里。
-        auto bodyDone      = std::make_shared<std::atomic<bool>>(false);
-        workQueue.asyncRunTask([bodyDone, syncAccepted, pendingInside, playlist]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
-            FileSource::setOpenDelayForTest(0);
+        auto syncAccepted                        = std::make_shared<std::atomic<int>>(-1);
+        auto pendingInside                       = std::make_shared<std::atomic<int>>(-1);
+        auto bodyDone                            = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 1);
+        bool nextOk                              = false;
+        workQueue.syncRunTask([&]() { nextOk = playlist->nextSync(); });
+        REQUIRE(nextOk == true); // t1：pending（门控源卡住 open，50 ms 超窗）
+        REQUIRE(playlist->switchPending() == true);
+        gate->awaitEntered();
+        // 先占住串行 workQueue 并固定更早的时间戳，再在门闩 release() 回执后于队列线程跑 t2，
+        // 保证 t2 同步 commit 先于 t1 晚到回投 C 执行，且 t1 串行 open 执行器已完全空闲。
+        workQueue.asyncRunTask([playlist, gate, syncAccepted, pendingInside, bodyDone]() {
+            gate->awaitReleased();
             const bool accepted = playlist->setCurrentIndexSync(2);
             syncAccepted->store(accepted ? 1 : 0, std::memory_order_release);
             pendingInside->store(playlist->switchPending() ? 1 : 0, std::memory_order_release);
             bodyDone->store(true, std::memory_order_release);
         });
-
-        ScopedOpenDelay delay(150);
-        REQUIRE(playlist->nextSync() == true); // t1：pending（在 300 ms 阻塞窗口内）
-        REQUIRE(playlist->switchPending() == true);
+        gate->openGate();
         REQUIRE(waitFor([&bodyDone]() { return bodyDone->load(); }, 3000, 10));
-        drainControlQueue(workQueue); // 让被顶替的 s1 晚到回投先跑完
+        drainPostedCallbacks(workQueue); // 让被顶替的 s1 晚到回投先跑完
 
         CHECK(syncAccepted->load() == 1); // 前置条件：t2 确实走了同步 commit（非再次 pending）
         CHECK_MESSAGE(pendingInside->load() == 0, "同步 commit 后 switchPending 镜像未归 false");
@@ -757,6 +871,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     // 同上的镜像泄漏，覆盖「新意图同步失败」出口：beginSwitch 失败返回 Failed 时既不走
     // publishSelection（无 TC 清播放器门闩），也不会发 settlement，`switchPending()` 仍必须归
     // false。
+    // 能红变异：reportPlaybackOpenFailure 的 m_callback != nullptr → false
     TEST_CASE("superseding pending with synchronous failure keeps switchPending false")
     {
         TempMediaDir temp("pendSupSyncF");
@@ -771,32 +886,42 @@ TEST_SUITE("MusicPlayList Pending Switch")
         AudioSpec devSpec = pendingTestSpec();
         std::shared_ptr<MusicPlayList> playlist
             = std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
-        REQUIRE(playlist->addTrackSync(temp.file("t0.wav")));
-        REQUIRE(playlist->addTrackSync(temp.file("t1.wav")));
-        REQUIRE(playlist->addTrackSync(t2));
-        REQUIRE(playlist->setCurrentIndexSync(0));
+        bool add0    = false;
+        bool add1    = false;
+        bool add2    = false;
+        bool initSel = false;
+        workQueue.syncRunTask([&]() { add0 = playlist->addTrackSync(temp.file("t0.wav")); });
+        workQueue.syncRunTask([&]() { add1 = playlist->addTrackSync(temp.file("t1.wav")); });
+        workQueue.syncRunTask([&]() { add2 = playlist->addTrackSync(t2); });
+        workQueue.syncRunTask([&]() { initSel = playlist->setCurrentIndexSync(0); });
+        REQUIRE(add0 == true);
+        REQUIRE(add1 == true);
+        REQUIRE(add2 == true);
+        REQUIRE(initSel == true);
         drainControlQueue(workQueue);
         const size_t tcBaseline = callback.snapshotIndexes().size();
 
-        auto bodyDone      = std::make_shared<std::atomic<bool>>(false);
-        auto syncAccepted  = std::make_shared<std::atomic<int>>(-1);
-        auto pendingInside = std::make_shared<std::atomic<int>>(-1);
-        workQueue.asyncRunTask([bodyDone, syncAccepted, pendingInside, playlist, t2]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        auto bodyDone                            = std::make_shared<std::atomic<bool>>(false);
+        auto syncAccepted                        = std::make_shared<std::atomic<int>>(-1);
+        auto pendingInside                       = std::make_shared<std::atomic<int>>(-1);
+        std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 1);
+        bool nextOk                              = false;
+        workQueue.syncRunTask([&]() { nextOk = playlist->nextSync(); });
+        REQUIRE(nextOk == true); // t1：pending（门控源卡住 open）
+        REQUIRE(playlist->switchPending() == true);
+        gate->awaitEntered();
+        workQueue.asyncRunTask([bodyDone, syncAccepted, pendingInside, playlist, gate, t2]() {
+            gate->awaitReleased();
             // t2 入列后才删：s1（t1）open 的是未删的 t1，正常成功回投；新目标 t2 open 必败。
             std::remove(t2.c_str());
-            FileSource::setOpenDelayForTest(0);
             const bool accepted = playlist->setCurrentIndexSync(2);
             syncAccepted->store(accepted ? 1 : 0, std::memory_order_release);
             pendingInside->store(playlist->switchPending() ? 1 : 0, std::memory_order_release);
             bodyDone->store(true, std::memory_order_release);
         });
-
-        ScopedOpenDelay delay(150);
-        REQUIRE(playlist->nextSync() == true); // t1：pending
-        REQUIRE(playlist->switchPending() == true);
+        gate->openGate();
         REQUIRE(waitFor([&bodyDone]() { return bodyDone->load(); }, 3000, 10));
-        drainControlQueue(workQueue);
+        drainPostedCallbacks(workQueue);
 
         CHECK(syncAccepted->load() == 0); // 前置条件：t2 同步失败
         CHECK_MESSAGE(pendingInside->load() == 0, "同步失败后 switchPending 镜像未归 false");
@@ -814,6 +939,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
     // 到新下标上的另一条曲目。
     // 能红变异：settlePendingFailure 改回按 m_musicListProperties 下标取候选 ⇒
     // 本例提交的会是 cand3 而非 cand2（task->trackUid != expectedUid）判红。
+    // 能红变异：nextCandidateOrExhausted 的 ++m_cursor → m_cursor += 2
     TEST_CASE("pending failure continuation resolves candidates by uid across compaction")
     {
         TempMediaDir temp("pendUidOrder");
@@ -835,13 +961,24 @@ TEST_SUITE("MusicPlayList Pending Switch")
         std::shared_ptr<MusicPlayList> playlist
             = std::make_shared<MusicPlayList>(&callback, &workQueue, devSpec);
         playlist->setPlaybackMode(MusicPlaybackMode::Sequential);
-        REQUIRE(playlist->addTrackSync(x0Path)); // index 0：稍后在等待期从列表删掉的前导非当前项
-        REQUIRE(playlist->addTrackSync(curPath)); // index 1：当前曲目
-        REQUIRE(playlist->addTrackSync(
-            c1Path)); // index 2：首选 pending 候选（磁盘删文件使其 open 失败）
-        REQUIRE(playlist->addTrackSync(c2Path)); // index 3：期望续做命中的候选（原 uid）
-        REQUIRE(playlist->addTrackSync(c3Path)); // index 4：下标漂移后的诱饵候选
-        REQUIRE(playlist->setCurrentIndexSync(1));
+        bool add0    = false;
+        bool add1    = false;
+        bool add2    = false;
+        bool add3    = false;
+        bool add4    = false;
+        bool initSel = false;
+        workQueue.syncRunTask([&]() { add0 = playlist->addTrackSync(x0Path); });
+        workQueue.syncRunTask([&]() { add1 = playlist->addTrackSync(curPath); });
+        workQueue.syncRunTask([&]() { add2 = playlist->addTrackSync(c1Path); });
+        workQueue.syncRunTask([&]() { add3 = playlist->addTrackSync(c2Path); });
+        workQueue.syncRunTask([&]() { add4 = playlist->addTrackSync(c3Path); });
+        workQueue.syncRunTask([&]() { initSel = playlist->setCurrentIndexSync(1); });
+        REQUIRE(add0 == true); // index 0：稍后在等待期从列表删掉的前导非当前项
+        REQUIRE(add1 == true); // index 1：当前曲目
+        REQUIRE(add2 == true); // index 2：首选 pending 候选（磁盘删文件使其 open 失败）
+        REQUIRE(add3 == true); // index 3：期望续做命中的候选（原 uid）
+        REQUIRE(add4 == true); // index 4：下标漂移后的诱饵候选
+        REQUIRE(initSel == true);
         REQUIRE(playlist->switchPending() == false);
 
         // 记录期望目标与诱饵的 uid（删除前快照，杜绝下标歧义）。
@@ -851,22 +988,28 @@ TEST_SUITE("MusicPlayList Pending Switch")
         REQUIRE(decoyUid != 0);
         REQUIRE(expectedUid != decoyUid);
 
-        // 只删磁盘文件（不从列表移除）：cand1 留在列表里，open 睡满 300 ms 后失败转续做。
+        // 只删磁盘文件（不从列表移除）：cand1 留在列表里，门闩放开后 open 失败转续做。
         REQUIRE(std::remove(c1Path.c_str()) == 0);
-        ScopedOpenDelay delay(300); // 声明在 playlist 后：析构先归零延迟再析构 playlist
-        REQUIRE(playlist->skipToNextPlayable() == true); // cand1 50 ms 有界等待超窗 → pending
+        std::shared_ptr<OpenGateDataSource> gate = attachOpenGate(*playlist, 2);
+        bool skipOk                              = false;
+        workQueue.syncRunTask([&]() { skipOk = playlist->skipToNextPlayable(); });
+        REQUIRE(skipOk == true); // cand1 50 ms 有界等待超窗 → pending
         REQUIRE(playlist->switchPending() == true);
         REQUIRE(callback.settlementCount() == 0);
+        gate->awaitEntered();
 
         // 等待期删 index 0 的 x0（非当前、非 pending 目标 ⇒ 不取消 pending，只触发 compaction）。
-        REQUIRE(playlist->removeTrackSync(0) == PlaylistEditOutcome::RemovedOther);
+        PlaylistEditOutcome rmOut = PlaylistEditOutcome::Dropped;
+        workQueue.syncRunTask([&]() { rmOut = playlist->removeTrackSync(0); });
+        REQUIRE(rmOut == PlaylistEditOutcome::RemovedOther);
         REQUIRE(playlist->switchPending() == true);
         // 现在剩 [cur(0), cand1(1), cand2(2), cand3(3)]：冻结下标序的下一个下标 3 落在 cand3 上。
-        // cand1 已把 300 ms 延迟读入栈局部变量，清全局延迟只让随后的续做候选走同步快路径。
-        FileSource::setOpenDelayForTest(0);
+        // 放开 c1 门闩让 c1 真实 open 失败并回投；续做候选未设延迟，走同步快路径。
+        gate->openGate();
 
         REQUIRE(waitFor([&callback]() { return callback.settlementCount() >= 1; }, 3000));
         drainControlQueue(workQueue);
+        drainPostedCallbacks(workQueue);
         CHECK(playlist->switchPending() == false);
         REQUIRE(callback.settlements.size() == 1);
         CHECK(callback.settlements.front() == SwitchSettlement::Committed);
@@ -877,7 +1020,7 @@ TEST_SUITE("MusicPlayList Pending Switch")
                       "续做跳到了 compaction 后下标漂移到的诱饵 cand3（Q4 下标游标缺陷）");
         CHECK_MESSAGE(task->trackUid == expectedUid,
                       "pending 续做未按 uid 命中原候选序列中的下一个候选 cand2");
-        playlist->stopCurrentTask();
+        workQueue.syncRunTask([playlist]() { playlist->stopCurrentTask(); });
     }
 
     // 候选 04 Q5：cancelPendingSwitch 公开可调用、幂等且尊重 notify 参数——
