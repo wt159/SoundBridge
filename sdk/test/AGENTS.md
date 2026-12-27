@@ -32,19 +32,21 @@ sdk/test/
 | Playlist 单测 | `unit/test_playlist.cpp` | 播放列表行为 |
 
 ## REAL MEDIA FIXTURE
-**所有测试必须使用 `RealMediaFixture` 获取媒体路径，禁止硬编码路径**
+**真实容器素材用 `RealMediaFixture`；合成素材（PCM/WAV）用 `TempMediaDir` / `SyntheticWav`（路径仍走 fixture/临时目录，禁止硬编码相对路径）**
 
 ```cpp
 #include "fixtures/RealMediaFixture.hpp"
+#include "fixtures/SkipGuard.hpp"
 
-// 正确：使用 fixture
+// 正确：真实容器路径仍用 fixture.mediaPath
 RealMediaFixture fixture;
 std::string mediaPath = fixture.mediaPath("music.wav");
 std::string mediaDir = fixture.mediaDir();
 
-// 检查文件存在
-if (fixture.exists("music.wav")) {
-    // 使用媒体文件
+// 素材缺失走 skipCase 反向守卫（本地计入 skipped，CI strict 下判红）
+if (!fixture.exists("music.wav")) {
+    skipCase("media missing: music.wav");
+    return;
 }
 ```
 

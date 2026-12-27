@@ -20,7 +20,7 @@ sdk/test/unit/
 
 `../LiveSmoke.cpp`（`sdk/test/` 根）是独立可执行（D23）：注册构建、不注册 ctest，承接 LIVE / ICY 稳态 8s 与 `stop()` 有限时间返回的手工冒烟；不在本子目录树内，也不编进 `UnitTests`。
 
-上面的树只列**主要入口，不是穷举**（该目录现有 26 个 `test_*.cpp`）。找具体套件用 `grep -rn 'TEST_SUITE(' sdk/test/unit`，不要据树的缺失判断某个套件不存在。
+上面的树只列**主要入口，不是穷举**（`test_*.cpp` 清单以 `sdk/test/CMakeLists.txt` 的 `UNIT_TEST_SOURCES` 为准，可用 `grep -c` 现算，不写死数量）。找具体套件用 `grep -rn 'TEST_SUITE(' sdk/test/unit`，不要据树的缺失判断某个套件不存在。
 
 ## WHERE TO LOOK
 | 任务 | 位置 | 备注 |
@@ -56,7 +56,16 @@ sdk/test/unit/
 ## LOCAL CHECKS
 ```bash
 cmake --build build --target UnitTests
+
+# doctest UnitTests 派生目标：sdk_unit_tests（快集）及 4 个 badinput 目标、
+# sdk_streaming_tests；交互用例在 sdk_interaction_tests。
 ctest --test-dir build -R sdk_unit_tests --output-on-failure
+ctest --test-dir build -R sdk_badinput_ --output-on-failure
+ctest --test-dir build -R sdk_streaming_tests --output-on-failure
+ctest --test-dir build -R sdk_interaction_tests --output-on-failure
+
+# legacy TestSdkSuite 目标：sdk_player_tests、sdk_extractor_spec_tests 等跑 TestSdkSuite 分组，
+# 不含 doctest 交互用例。
 ctest --test-dir build -R sdk_player_tests --output-on-failure
 ctest --test-dir build -R sdk_extractor_spec_tests --output-on-failure
 ```

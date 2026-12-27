@@ -512,3 +512,25 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 | 判据 | 套件 | 用例 | 断言 | 能红变异点 |
 |---|---|---|---|---|
 | `sdk/test` 下 C++ 源码与注释零裸方括号 SKIP 输出，跳过统一走 `skipCase` | 脚本审计（非 doctest 套件） | `audit_no_bare_skip()`（默认模式与 `--ctest` 模式均执行） | `hits` 为空时计 `ok`、脚本 exit 0；`hits` 非空时 `bad("裸 [SKIP] 旁路", "0 处", ...)` 报文件行号、脚本 exit 1 | 在 `sdk/test/unit/` 任一受跟踪 `.cpp` 的注释或字符串字面量中临时写入一行含 `"[SKIP]"` 的文本（M4），分别跑默认模式与 `--ctest` 模式审计脚本验证均非零退出，`git checkout --` 还原后两模式均 exit 0 |
+
+## 文档 ctest 过滤参数守卫时点注记（T-02）
+
+本注记只追加记录，既有行（含 §12 E-B1 表行、§13 状态表与 #566 / #580 注记）一字未改，不回填 `docs/research/*`：
+
+1. **新增常驻审计 `audit_doc_ctest_filter()`**：挂在 `scripts/audit_invariants.py` `main()` 的无条件执行段（默认模式与 `--ctest` 模式均执行，`invariants.yml` 零构建门禁与 `sdk-coverage.yml` / `sdk-windows.yml` 的 `--ctest` 门禁均生效）。纯 Python 标准库只读检查，不依赖 `build/`、不调用外部 `ctest`、零白名单、不存基线计数阈值。
+   - **目标集合**：取脚本已有 4 个常量并集 `set(CTEST_LEGACY_TIMEOUT_60 + CTEST_BADINPUT_TIMEOUT_60 + CTEST_UNIT_TIMEOUT_180 + (CTEST_APP_UI,))`（15 个真实目标），不新增第二真相源。
+   - **扫描文件集**：`os.walk(ROOT)`，`dirs[:]` 剔除 `.git`、`3rdparty` 与名字以 `build` 开头的目录；收集后缀 `.md/.yml/.yaml/.sh/.cmake/.py` 及文件名恰为 `CMakeLists.txt` 的文件（本票基线 120 个受跟踪文件，与 `core.quotepath` 无关；相对路径统一 `as_posix()`，读取走脚本 `read()` 的 `utf-8` / `errors="replace"`）。
+   - **命令段提取**：CMake 文件只取每行首个 `#` 起的注释文本；合并行尾 `\` 续行（直接拼接，行号记逻辑段起始行）；按 shell **引号外**分隔符 `&&` / `||` / `;` / `|` 切段（`split_shell_segments()`：单/双引号内的 `|`、`;` 等属参数内容不切分），仅处理含独立 `ctest` token（前后非 `[A-Za-z0-9_]`）的命令段。提取旗标 `-R`（后接空白或 `=`，参数支持单引号、双引号、无引号裸参且裸参遇反引号截断）并去掉首尾空白。**接缝精确化说明**：若无视引号直接裸切 `|`，`'^(sdk_unit_tests|sdk_streaming_tests)$'` 这类组合正则会从内部 `|` 处被截断成未闭合单引号而整行漏提（M2 组合样例实际未被检查），且幽灵组合正则可借引号内 `|` 逃逸审计；引号外切分符合 shell 分隔符本义，且在 120 文件基线上与全行裸切结果完全一致（102 处、31 文件、17 种正则集合逐项相同、0 误报）。
+2. **判据规则**：
+   - **非字面豁免**：仅当参数含 shell 变量 `$VAR` / `${VAR}`、`$(` 或 `<` / `>` 占位符时跳过；**单独的 `$`（含行尾锚点 `$`）绝不豁免**。
+   - **安全子集与可编译**：字面参数含 `(?`、`{`、`[:` 或 `\w`/`\d`/`\s`（CTest 不支持或语义漂移的结构，会在 CTest 下静默 0 匹配）或 `re.compile` 抛 `re.error`（如未闭合 `[`，CTest 下编译失败并返回 0 测试）→ 判 `bad`（报文件、行号与参数原文），脚本 exit 1。
+   - **真实目标命中**：通过上项后，用 `re.search(pattern, t)` 对 15 个目标逐个做搜索匹配，至少命中 1 个才通过；命中 0 个即判幽灵过滤、报 `bad` 并 exit 1。基线实测 102 处过滤、31 文件、17 种正则全部命中，与真实 `ctest -N` 匹配集合偏差 0。
+3. **审计项计数口径**：按 `main()` **实际调用函数个数**计——默认模式执行审计 **13 → 14 项**，`--ctest` 模式执行审计 **15 → 16 项**（`def audit_*` 定义总数 15 → 16）。根 `AGENTS.md` 与 #580 注记及 T-01 注记的历史口径数字保留原文；ctest 目标总数仍为 **15**，不新增 ctest 目标。
+4. **活指南与纯注释欠账补齐（Q5 范围）**：`sdk/test/AGENTS.md` 的 `## REAL MEDIA FIXTURE` 规则句与 `if (!fixture.exists("music.wav"))` 反向守卫示例按 §12 E-B1 已裁文案补齐（§13 的 E-B1「已落地」历史行不改，仅在此记录文档接缝欠账已补）；`sdk/test/unit/AGENTS.md` 去掉写死的「26 个」计数（改指 `UNIT_TEST_SOURCES`）并将 `LOCAL CHECKS` 拆分为 doctest `UnitTests` 派生目标与 legacy `TestSdkSuite` 目标两组（命令参数全为真实目标）；`sdk/test/CMakeLists.txt` 两处耗时注释（`sdk_streaming_tests` 与 `sdk_interaction_tests`）更新为带时点的 2026-12 CI 实测值，`TIMEOUT 180` 及其余属性不动。按 Q5 裁决**不纳入 `fixture.exists` 窄审计**。
+
+### 文档 ctest 过滤参数守卫判据（D-1）
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| 命令段内 `ctest` 过滤的字面参数必须在 CTest 安全子集内可编译且至少命中 1 个真实目标（支持前缀/锚定/组合正则，不误判组合写法） | 脚本审计（非 doctest 套件） | `audit_doc_ctest_filter()`（默认模式与 `--ctest` 模式均执行） | 全部字面参数命中 ≥1 目标时计 `ok`、脚本 exit 0；出现 CTest 不支持结构、`re.error` 或 0 命中目标时 `bad(...)` 报文件行号与参数原文、脚本 exit 1；`sdk_`、`^sdk_unit_tests$` 与组合交替正则样例均计通过 | M1：向受跟踪 `.md` 临时追加一条 `ctest` 过滤命令，`-R` 参数独立写成不存在的目标名 `` `sdk_player_unit_tests` ``，另分别换用未闭合括号字符 `[` 开头的正则参数与含区间花括号的 `sdk_[a-z]{4,12}_tests`（写作参数文本与旗标分离描述），验证三种注入下默认与 `--ctest` 两模式均非零退出，`git checkout --` 还原后均 exit 0；M1d：向受跟踪 `.md` 注入一条 `ctest` 过滤命令，`-R` 参数独立写成两个幽灵分支交替的引号组合正则 `` `^(sdk_ghost_a\|sdk_ghost_b)$` ``，验证引号感知切分下完整提取并判非零退出（对照：切片内退回不区分引号的裸分隔符切分时该样本漏提而 exit 0 假绿）；M2：注入 `sdk_`、`^sdk_unit_tests$` 与 `^(sdk_unit_tests\|sdk_streaming_tests)$` 三条样例验证两模式通过且字面计数 +3（证明组合样例被真实提取并命中），再在 `audit_doc_ctest_filter` 函数体切片内仅把 `re.search(pattern, t)` 改为 `pattern == t`（count==1），跑真实基线两模式均非零退出，`git checkout --` 还原后均 exit 0 |
+| 非字面豁免仅限 shell 变量、`$(` 与尖括号占位；含单独 `$` 尾锚的字面参数不豁免且须真实命中目标 | 脚本审计（非 doctest 套件） | `audit_doc_ctest_filter()`（豁免分支与尾锚判定） | 参数含 `$VAR` / `${VAR}` / `$(` / `<` / `>` 时跳过不计违规（exit 0）；仅含尾锚 `$` 的字面参数照常参与匹配，0 命中时计 `bad`（exit 1） | M3：向受跟踪 `.md` 注入三条 `ctest` 过滤命令，每条 `-R` 参数分别独立写 `$suite`、`${suite}`、`<suite>`（旗标与参数以文字分隔描述），验证两模式 exit 0；再注入参数为 `^sdk_nonexistent$` 的命令验证两模式必 exit 1；保留前三条豁免样本并临时改坏脚本 `r_var` 豁免正则使其不匹配 `$`，验证样本转为非零退出，`git checkout --` 还原脚本与文档后两模式均 exit 0 |
