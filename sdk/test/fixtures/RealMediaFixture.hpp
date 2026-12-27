@@ -65,18 +65,6 @@ struct RealMediaFixture {
         return source && source->initCheck() == sdk_utils::OK;
     }
 
-    bool openOrSkip(const std::string &fileName, const std::string &extension,
-                    const std::string &skipName, std::shared_ptr<FileSource> &source,
-                    std::unique_ptr<ExtractorHelper> &extractor) const
-    {
-        if (create(fileName, extension, source, extractor)) {
-            return true;
-        }
-
-        std::printf("[SKIP] %s (file not found)\n", skipName.c_str());
-        return false;
-    }
-
     // 覆盖度断言的双向容差（决策来源 #16）：max(声明时长 × 1%, 150ms)，上限为声明时长的 25%。
     //   1%   ：相对量，随素材时长放大；实测最大偏差是 asf 的 +0.20%，留 5× 余量
     //   150ms：绝对下限，覆盖帧/页量化误差（ogg 一页最多约 93ms、AAC 一帧 21ms）

@@ -729,6 +729,25 @@ def audit_metrics() -> None:
         ok("LogMetric 字段顺序", " < ".join(keys))
 
 
+def audit_no_bare_skip() -> None:
+    """跳过旁路守卫：sdk/test 下 C++ 源码（含注释）禁止裸方括号 SKIP 输出，前提跳过须走 skipCase。"""
+    hits: list[str] = []
+    for base, dirs, files in os.walk(ROOT / "sdk" / "test"):
+        dirs[:] = [d for d in dirs if d != "3rdparty"]
+        for fn in sorted(files):
+            if not fn.endswith((".cpp", ".h", ".hpp")):
+                continue
+            path = Path(base) / fn
+            rel = path.relative_to(ROOT).as_posix()
+            for lineno, ln in enumerate(read(path).split("\n"), 1):
+                if "[SKIP]" in ln:
+                    hits.append(f"{rel}:{lineno}: {ln.strip()[:120]}")
+    if hits:
+        bad("裸 [SKIP] 旁路", "0 处", f"{len(hits)} 处 -> " + "; ".join(hits[:10]))
+    else:
+        ok("裸 [SKIP] 旁路", "0 处")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="终态不变量核验（只读）")
     parser.add_argument("--ctest", action="store_true", help="附加 ctest 目标数（需已配置 build/）")
@@ -746,6 +765,7 @@ def main() -> int:
     audit_trace_guard()
     audit_error_codes()
     audit_metrics()
+    audit_no_bare_skip()
     if args.ctest:
         audit_ctest()
         audit_ctest_properties()

@@ -498,3 +498,17 @@ grep -c "CHECK" sdk/test/unit/test_audio_device_lifecycle.cpp
 - `skipCase` 调用点 **214**（8 文件：`test_player_integration` 126 / `test_bad_input` 35 / `test_streaming_budget` 18 / `test_stream_decoder` 14 / `test_extractor_isolated` 12 / `test_packet_factory` 7 / `test_media_coverage` 1 / `test_packet_supply` 1）；`QSKIP` / `DOCTEST_SKIP` / `QEXPECT_FAIL` 均 0。
 - 上文 702 例 / 3292 处断言宏 / 87 处 `skipCase` 均为 2026-12-16 时点记录，保留原样；所有计数仅作规模声明，**不作门禁、不设审计项**（#619 决议）。
 - 同轮按 #618 决议：删除零引用素材 `sdk/test/6-48000_fltp_2.aac`；测试内 `文件:行` 注释全部改为符号引用；`resample with minimum valid sample rate` 补 `CHECK(resample.initCheck() == sdk_utils::OK)`；其余 6 个无断言用例与 12 处恒真断言登记维持（重开条件见 #618 决议）。
+
+## 跳过旁路机械守卫时点注记（T-01）
+
+本注记只追加记录，既有行（含 §13 状态表与 #566 / #580 注记）一字未改，不回填 `docs/research/*`：
+
+1. **新增常驻审计 `audit_no_bare_skip()`**：挂在 `scripts/audit_invariants.py` `main()` 的无条件执行段（默认模式与 `--ctest` 模式都执行，因此 `invariants.yml` 零构建门禁、`sdk-coverage.yml` 与 `sdk-windows.yml` 的 `--ctest` 门禁均生效）。扫描口径：`os.walk(ROOT / "sdk" / "test")`（剔除 `3rdparty`）下 `.cpp/.h/.hpp` 文件的**原始文本（含注释）**子串 `"[SKIP]"`；发现任一处即报 `bad("裸 [SKIP] 旁路", "0 处", ...)`（列出文件与行号）并使脚本 exit 1。零白名单、不存基线计数（审确定性布尔性质 `0 处`）。
+2. **审计项计数口径**：本注记统一按 `main()` **实际调用函数个数**计——默认模式执行审计 **12 → 13 项**，`--ctest` 模式执行审计 **14 → 15 项**（脚本内 `def audit_*` 定义总数由 14 变为 15）。历史注记把随 `--ctest` 执行的审计计入「常驻」的口径（如 #580 注记「审计项 12 → 13」）与根 `AGENTS.md` 的既有数字保留原文，不作回改。ctest 目标总数仍为 **15**，审计不注册为 ctest 目标（§4.6 不变）。
+3. **基线与清理范围**：本票同步清零 `sdk/` 下全部 5 处裸方括号 SKIP `printf`（`TestSdkSuite.cpp` 1 处、`RealMediaFixture.hpp` 1 处、`test_bad_input.cpp` 3 处），落地后基线为 **0 命中、零白名单**。`TestSdkSuite.cpp` 维持 #568 双轨（不接 `SkipGuard`），本次触碰 `TestSdkSuite.cpp` 的 D-2 证据由 M1a / M1b / M1c / M3a / M3b / M3c 双向取证充当（记录于票面 res）。
+
+### `audit_no_bare_skip` 判据（D-1）
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| `sdk/test` 下 C++ 源码与注释零裸方括号 SKIP 输出，跳过统一走 `skipCase` | 脚本审计（非 doctest 套件） | `audit_no_bare_skip()`（默认模式与 `--ctest` 模式均执行） | `hits` 为空时计 `ok`、脚本 exit 0；`hits` 非空时 `bad("裸 [SKIP] 旁路", "0 处", ...)` 报文件行号、脚本 exit 1 | 在 `sdk/test/unit/` 任一受跟踪 `.cpp` 的注释或字符串字面量中临时写入一行含 `"[SKIP]"` 的文本（M4），分别跑默认模式与 `--ctest` 模式审计脚本验证均非零退出，`git checkout --` 还原后两模式均 exit 0 |

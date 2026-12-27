@@ -726,3 +726,13 @@ else:                             next = offset + declared
 ## 时点注记（2026-12-19，地图 [#635](https://github.com/wt159/SoundBridge/issues/635) / 裁决 [#638](https://github.com/wt159/SoundBridge/issues/638) / 落地 [#640](https://github.com/wt159/SoundBridge/issues/640)）
 
 既有行一字不动。`:159` 的 `TIMEOUT 240`（2026-11-06）与 `:162,632` 的 `TIMEOUT 120`（2026-11-07 起）为时点更正，原文保留；现行坏输入拆为四段目标（`sdk_badinput_{rejection,frames,duration,tags}_tests`）、TIMEOUT 60（`sdk/test/CMakeLists.txt:248-251,262`；另见 `doc/test-integrity-spec.md:320` 的 #580 注记），ctest 目标总数 15（`sdk/test/CMakeLists.txt:80-146,236-286` 与 `app/CMakeLists.txt:124-128`）。
+
+## 素材结构前提跳过判据（D-1）
+
+既有条款原文不动（含 §3.2「切完不满足就 SKIP 而不是 FAIL」的本地语义）。三处素材结构前提不满足统一走 `skipCase`：本地计入 `skipped` 并打印 `SKIP:` 原因（不静默计 PASS），CI strict（`ciStrict()`）下由 `SkipGuard.hpp` 的 `FAIL_CHECK` 判红、进程非零退出；由 `audit_no_bare_skip` 封禁裸方括号 SKIP 输出旁路。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| mp3 尾部 128 字节非 ID3v1 `TAG` 前提不满足时按 `skipCase` 报告、不静默通过 | `BadInput Rejection`（目标 `sdk_badinput_rejection_tests`） | `mp3 cut inside the trailing tag stays silent` | 前提满足进入 `TAG` 分支测量判据；前提不满足走 `skipCase`：本地 `skipped` +1 且无失败断言，CI strict 下 `FAIL_CHECK` 触发非零退出 | 该用例 `if (good[tagStart] != 'T' || good[tagStart + 1] != 'A' || good[tagStart + 2] != 'G')` → `if (true || (good[tagStart] != 'T' || good[tagStart + 1] != 'A' || good[tagStart + 2] != 'G'))` |
+| m4a `moov` 不在尾部（faststart）时保留顶层 box 链前置断言并按 `skipCase` 报告、不重复凑断言 | `BadInput Rejection`（目标 `sdk_badinput_rejection_tests`） | `m4a with its trailing moov cut off is rejected` | `REQUIRE(boxCount > 0)` 前置结构断言保留；`!tailIsMoov` 分支走 `skipCase`（无重复 `CHECK_MESSAGE(good.size() > 1024)`），CI strict 下非零退出 | 该用例 `if (!tailIsMoov)` → `if (true || !tailIsMoov)` |
+| ogg 提取器 `honest` spec 非 44100/2ch 时按 `skipCase` 报告、不静默通过 | `BadInput Duration`（目标 `sdk_badinput_duration_tests`） | `decoder takes the first frame spec even when the extractor matches the device` | 前提满足执行首帧实测 spec 覆盖判据；前提不满足走 `skipCase`：本地 `skipped` +1，CI strict 下非零退出 | 该用例 `if (honest.sampleRate != 44100 || honest.numChannel != 2)` → `if (true || honest.sampleRate != 44100 || honest.numChannel != 2)` |
