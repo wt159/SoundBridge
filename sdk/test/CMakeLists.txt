@@ -182,6 +182,7 @@ set(UNIT_TEST_SOURCES
     unit/test_packet_factory.cpp
     unit/test_packet_supply.cpp
     unit/test_bad_input.cpp
+    unit/test_avformat_init_probe.cpp
     unit/test_streaming_budget.cpp
     unit/test_http_source.cpp
     unit/test_live_source.cpp
