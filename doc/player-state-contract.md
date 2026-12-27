@@ -539,3 +539,225 @@ std::vector<TrackRecord> Player::trackRecords() const;
 
 1. **14 个 `sdk_*` 目标 → 15**：`:386,444,448,450,452,455,456` 的「14 个 `sdk_*` 目标 / 14/14 轮次」为 2026-11-08..24 时点记录，原文保留；现行 15 个 `sdk_*` 目标（第 15 个 `sdk_app_ui_tests` 注册在 `app/CMakeLists.txt:124-128`，其余见 `sdk/test/CMakeLists.txt:80-146,236-286`）。
 2. **TIMEOUT 现值**：legacy 7 目标 60（`sdk/test/CMakeLists.txt:77-79`）、坏输入四段 60（`:248-251,262`）、`sdk_unit_tests` / `sdk_streaming_tests` / `sdk_interaction_tests` 180（`:245,274,286`）、`sdk_app_ui_tests` 120（`app/CMakeLists.txt:127`）。
+
+## 公开 `Player` 门面契约判据 K1–K6（D-1）与状态去重口径时点注记（T-07，2026-12-28）
+
+本注记只追加新节，不改本文件历史行（含 `:151` 括注原文一字不动）。T-07 在 `sdk/test/unit/test_player.cpp` 的既有 `TEST_SUITE("PublicPlayer")` 末尾新增 K1–K5 共 5 个快集用例（归 `sdk_unit_tests`），在 `sdk/test/unit/test_player_integration.cpp` 的既有 `TEST_SUITE("PublicPlayer Interactive Paths")` 末尾新增 K6 共 1 个用例（归 `sdk_interaction_tests`），全部只经 `soundbridge::Player` 公开方法与 `MockPlayerCallbacks` 公开成员进出，零生产改动、不加测试专用生产方法、不碰 `TestSdkSuite`、不改任何冻结断言。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| K1 配置与运行期 `autoSkipOnError` 门面一致 | `PublicPlayer`（目标 `sdk_unit_tests`） | autoSkipOnError config and runtime setter match facade | 4 | `M1b`：`Player::setAutoSkipOnError` 转发实参 `enabled` 改 `!enabled` |
+| K2 音量上下界钳制与静音正交门面（引用 ADR 0013 软件音量增益） | `PublicPlayer`（目标 `sdk_unit_tests`） | volume and mute clamp and stay orthogonal on facade | 7 | `M2b`：`MusicPlayer::Impl::setVolume` 下界 `percent = 0` 改 `percent = 100` |
+| K3 三曲 `next`/`previous` 环绕与 `SingleLoop` 下显式 `next` 导航 | `PublicPlayer`（目标 `sdk_unit_tests`） | next previous and SingleLoop navigation on three tracks | 17 | `M3a`：`Player::next` 转发 `m_impl->next()` 改 `m_impl->previous()` |
+| K4 空列表 `clearPlaylist` 幂等零回调只发空表错误 | `PublicPlayer`（目标 `sdk_unit_tests`） | clearPlaylist on empty list is idempotent without callbacks | 8 | `M4`：`MusicPlayList::clearPlaylistSync` 空表判等 `m_musicListProperties.empty()` 改 `false` |
+| K5 非空 Stopped 列表 `clearPlaylist` 恰发一次 PL 与 SC 且无 TC | `PublicPlayer`（目标 `sdk_unit_tests`） | clearPlaylist on non-empty stopped list publishes PL then SC once | 14 | `M5a`：`clearPlaylistSync` 尾部的 `publishPlaylist()` 改 `m_count.store(0)` |
+| K6 Playing 中 `clearPlaylist` 先发 PL 再发 SC 且无 TC/position 混入 | `PublicPlayer Interactive Paths`（目标 `sdk_interaction_tests`） | Playing clearPlaylist emits PL then SC once without TC or position | 8 | `M6`：`MusicPlayer::Impl::_clearPlaylist` 对调为先 `_stopAfterPlaylistEmptied()` 再 `clearPlaylistSync()` |
+
+**K2 补充引用**：K2 的音量软件增益与上下界钳制语义引用 ADR `docs/adr/0013-software-volume-gain.md`（此处仅引用，不往 ADR 文件贴判据表）。
+
+**K5 `m_stateNotified` 口径注记（与 `:151` 括注的精确关系）**：`:151` 括注「原状态已是 Stopped 时不重发」约束的是**已对外发出的状态事件序列无相邻重复**（与 §3.1 一致），其去重依据是 `MusicPlayer` 的 `m_stateNotified` 与 `m_lastReportedState`（`updatePlayState` 以最近已上报状态去重）。新建 `Player` 实例的 `m_stateNotified` 初值为 `false`（初值 Stopped 从未对外上报过），且 Stopped 下 `stop()` 因无当前播放任务早退、不开声卡也无法预置「已上报 Stopped」状态；因此非空列表在未播放（Stopped）时调用 `clearPlaylist`，会先按 R1 发一次 `PL(0)`、再**首发一次** `SC(Stopped)` 完成 `_stopAfterPlaylistEmptied` 后的停播通知，随后空列表屏障 `play()` 发一次 `ER(PlayerNoCurrent)`，新事件后缀精确为 `{"playlist", "state", "error"}`（K4 初始空列表本就无曲目可清，后缀为 `{"error"}`）。这不是对 `:151` 的违反，而是 `:151` 所依赖的「已上报」前提在 fresh 实例上尚未成立。
+
+**K3 与 K4/K6 防堆序说明**：`WorkQueue` 按微秒时间戳排序且不比较自增 id，背靠背任务同微秒可能重排；K3 分步等 `playlist_change_count` / `track_change_count` 门控增量到位后再发下一命令，K4 在 `clearPlaylist()` 与屏障 `play()` 之间插自旋微秒间隔 `tickGapUs()`（无 `sleep_for`）并以空列表错误事件作队列屏障，K5 先等 `state_change_count` 增量到位（此时清表与停播收尾已完成）再投屏障 `play()`，K6 对 `eventsBefore` 切片先过滤 Playing 期定时投递的 `"position"` 再精确比对 `{"playlist", "state"}`。
+
+### 本票 K1–K6 对应的 12 个实测变异与完整红集（在 6 例 `-tc=` 独立单跑下；以 PR `res` 重放数据为准）
+
+- `M1`（`sdk/player_impl.cpp`）：实测完整红集 `{K1}`
+- `M1b`（`sdk/player_impl.cpp`）：实测完整红集 `{K1}`
+- `M2a`（`sdk/player_impl.cpp`）：实测完整红集 `{K2}`
+- `M2b`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{K2}`
+- `M2c`（`sdk/player_impl.cpp`）：实测完整红集 `{K2}`
+- `M3a`（`sdk/player_impl.cpp`）：实测完整红集 `{K3}`
+- `M3b`（`sdk/player_impl.cpp`）：实测完整红集 `{K3}`
+- `M3c`（`sdk/player_impl.cpp`）：实测完整红集 `{K3}`
+- `M4`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{K4}`
+- `M5a`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{K5,K6}`
+- `M5b`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{K5,K6}`
+- `M6`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{K4,K5,K6}`
+
+各变异精确 `old/new` 锚点如下（应用前均核 `count(old) == 1`，并在 `-std=gnu++11 -Wall -Wextra -Werror` 下零告警编译）：
+
+`M1`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+        m_player->setAutoSkipOnError(config.autoSkipOnError);
+new:
+        m_player->setAutoSkipOnError(true);
+```
+
+`M1b`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+void Player::setAutoSkipOnError(bool enabled)
+{
+    m_impl->setAutoSkipOnError(enabled);
+}
+new:
+void Player::setAutoSkipOnError(bool enabled)
+{
+    m_impl->setAutoSkipOnError(!enabled);
+}
+```
+
+`M2a`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+void Player::setVolume(int percent)
+{
+    m_impl->setVolume(percent);
+}
+new:
+void Player::setVolume(int percent)
+{
+    m_impl->setVolume(percent / 2);
+}
+```
+
+`M2b`（`sdk/MusicPlayer.cpp`）：
+
+```text
+old:
+    if (percent < 0) {
+        percent = 0;
+    }
+new:
+    if (percent < 0) {
+        percent = 100;
+    }
+```
+
+`M2c`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+void Player::setMuted(bool muted)
+{
+    m_impl->setMuted(muted);
+}
+new:
+void Player::setMuted(bool muted)
+{
+    m_impl->setMuted(muted);
+    m_impl->setVolume(0);
+}
+```
+
+`M3a`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+void Player::next()
+{
+    m_impl->next();
+}
+new:
+void Player::next()
+{
+    m_impl->previous();
+}
+```
+
+`M3b`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+void Player::next()
+{
+    m_impl->next();
+}
+new:
+void Player::next()
+{
+    if (playbackMode() == PlaybackMode::SingleLoop) {
+        return;
+    }
+    m_impl->next();
+}
+```
+
+`M3c`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+void Player::previous()
+{
+    m_impl->previous();
+}
+new:
+void Player::previous()
+{
+    m_impl->next();
+}
+```
+
+`M4`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    if (m_musicListProperties.empty()) {
+        // 幂等：零回调、零查询值变化（契约 §4.1）。
+        return false;
+    }
+new:
+    if (false) {
+        // 幂等：零回调、零查询值变化（契约 §4.1）。
+        return false;
+    }
+```
+
+`M5a`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    m_randomBag.clear();
+    publishPlaylist();
+    return true;
+new:
+    m_randomBag.clear();
+    m_count.store(0);
+    return true;
+```
+
+`M5b`（`sdk/MusicPlayer.cpp`）：
+
+```text
+old:
+void MusicPlayer::Impl::clearPlaylist()
+{
+    LOG_INFO(LOG_TAG, "clearPlaylist");
+    if (isShuttingDown()) {
+        return;
+    }
+    m_workQueue.asyncRunTask([this]() { _clearPlaylist(); });
+}
+new:
+void MusicPlayer::Impl::clearPlaylist()
+{
+    LOG_INFO(LOG_TAG, "clearPlaylist");
+    if (isShuttingDown()) {
+        return;
+    }
+    m_workQueue.asyncRunTask([] {});
+}
+```
+
+`M6`（`sdk/MusicPlayer.cpp`）：
+
+```text
+old:
+void MusicPlayer::Impl::_clearPlaylist()
+{
+    if (!m_musicList->clearPlaylistSync()) {
+        return; // 空列表上幂等：零回调、零查询值变化
+    }
+    _stopAfterPlaylistEmptied();
+}
+new:
+void MusicPlayer::Impl::_clearPlaylist()
+{
+    _stopAfterPlaylistEmptied();
+    (void)m_musicList->clearPlaylistSync();
+}
+```

@@ -3,9 +3,40 @@
 #include "../mocks/PlayerMocks.hpp"
 #include <AudioCommon.hpp>
 #include <MusicPlayList.h>
+#include <chrono>
 #include <doctest/doctest.h>
 #include <future>
 #include <thread>
+
+namespace {
+
+template <typename Predicate> bool waitFor(Predicate predicate, int timeoutMs, int stepMs = 10)
+{
+    for (int waited = 0; waited < timeoutMs; waited += stepMs) {
+        if (predicate()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(stepMs));
+    }
+    return predicate();
+}
+
+void tickGapUs()
+{
+    const size_t t0 = Timer::getCurrentTimePoint<Timer::microsecond_t>();
+    while (Timer::getCurrentTimePoint<Timer::microsecond_t>() - t0 < 3) { }
+}
+
+std::vector<std::string> sliceEvents(const std::vector<std::string> &events, size_t from)
+{
+    std::vector<std::string> out;
+    for (size_t i = from; i < events.size(); ++i) {
+        out.push_back(events[i]);
+    }
+    return out;
+}
+
+} // namespace
 
 TEST_SUITE("PlayerCallbacks")
 {
@@ -354,6 +385,182 @@ TEST_SUITE("PublicPlayer")
         soundbridge::Player player(&callback, config);
 
         CHECK(player.position() == 0);
+    }
+
+    // 能红变异：Player::setAutoSkipOnError 实参 enabled → !enabled
+    TEST_CASE("autoSkipOnError config and runtime setter match facade")
+    {
+        {
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory    = "./log";
+            config.autoSkipOnError = false;
+            soundbridge::Player player(&callback, config);
+            CHECK(player.autoSkipOnError() == false);
+            player.setAutoSkipOnError(true);
+            CHECK(player.autoSkipOnError() == true);
+            player.setAutoSkipOnError(false);
+            CHECK(player.autoSkipOnError() == false);
+        }
+        {
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+            CHECK(player.autoSkipOnError() == true);
+        }
+    }
+
+    // 能红变异：Impl::setVolume 的 percent = 0 → percent = 100
+    TEST_CASE("volume and mute clamp and stay orthogonal on facade")
+    {
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.setVolume(30);
+        CHECK(player.volume() == 30);
+        player.setVolume(-5);
+        CHECK(player.volume() == 0);
+        player.setVolume(150);
+        CHECK(player.volume() == 100);
+        player.setVolume(40);
+        player.setMuted(true);
+        CHECK(player.muted() == true);
+        CHECK(player.volume() == 40);
+        player.setMuted(false);
+        CHECK(player.muted() == false);
+        CHECK(player.volume() == 40);
+    }
+
+    // 能红变异：Player::next 转发 m_impl->next() → m_impl->previous()
+    TEST_CASE("next previous and SingleLoop navigation on three tracks")
+    {
+        TempMediaDir temp("pubNavThree");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+        const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+        REQUIRE(!p2.empty());
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; }, 3000));
+        player.addTrack(p2);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; }, 3000));
+        REQUIRE(waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+        REQUIRE(callback.last_track_index.load() == 0);
+
+        const int tcBase = callback.track_change_count.load();
+        player.previous();
+        REQUIRE(waitFor(
+            [&callback, tcBase]() { return callback.track_change_count.load() >= tcBase + 1; },
+            2000));
+        CHECK(callback.last_track_index.load() == 2);
+
+        player.next();
+        REQUIRE(waitFor(
+            [&callback, tcBase]() { return callback.track_change_count.load() >= tcBase + 2; },
+            2000));
+        CHECK(callback.last_track_index.load() == 0);
+
+        player.setPlaybackMode(soundbridge::PlaybackMode::SingleLoop);
+        player.next();
+        REQUIRE(waitFor(
+            [&callback, tcBase]() { return callback.track_change_count.load() >= tcBase + 3; },
+            2000));
+        CHECK(callback.last_track_index.load() == 1);
+
+        CHECK(callback.track_change_count.load() == tcBase + 3);
+        CHECK(callback.state_change_count.load() == 0);
+        CHECK(player.state() == soundbridge::PlayerState::Stopped);
+    }
+
+    // 能红变异：clearPlaylistSync 的 m_musicListProperties.empty() → false
+    TEST_CASE("clearPlaylist on empty list is idempotent without callbacks")
+    {
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        const int plBase    = callback.playlist_change_count.load();
+        const int tcBase    = callback.track_change_count.load();
+        const int scBase    = callback.state_change_count.load();
+        const int erBase    = callback.error_count.load();
+        const size_t evBase = callback.eventSequence().size();
+
+        player.clearPlaylist();
+        tickGapUs();
+        player.play();
+        REQUIRE(waitFor([&callback, erBase]() { return callback.error_count.load() >= erBase + 1; },
+                        3000));
+
+        CHECK(callback.playlist_change_count.load() - plBase == 0);
+        CHECK(callback.track_change_count.load() - tcBase == 0);
+        CHECK(callback.state_change_count.load() - scBase == 0);
+        CHECK(player.trackCount() == 0);
+        CHECK(callback.error_count.load() - erBase == 1);
+        CHECK(callback.last_error_code.load() == soundbridge::ErrorCode::PlayerNoCurrent);
+        CHECK(sliceEvents(callback.eventSequence(), evBase)
+              == std::vector<std::string> { "error" });
+    }
+
+    // 能红变异：clearPlaylistSync 的 publishPlaylist() → m_count.store(0)
+    TEST_CASE("clearPlaylist on non-empty stopped list publishes PL then SC once")
+    {
+        TempMediaDir temp("pubClearStopped");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; }, 3000));
+        REQUIRE(waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+
+        const int plBase    = callback.playlist_change_count.load();
+        const int tcBase    = callback.track_change_count.load();
+        const int scBase    = callback.state_change_count.load();
+        const int erBase    = callback.error_count.load();
+        const size_t evBase = callback.eventSequence().size();
+
+        player.clearPlaylist();
+        REQUIRE(waitFor(
+            [&callback, scBase]() { return callback.state_change_count.load() >= scBase + 1; },
+            3000));
+        player.play();
+        REQUIRE(waitFor([&callback, erBase]() { return callback.error_count.load() >= erBase + 1; },
+                        3000));
+
+        CHECK(callback.playlist_change_count.load() - plBase == 1);
+        CHECK(callback.track_change_count.load() - tcBase == 0);
+        CHECK(callback.state_change_count.load() - scBase == 1);
+        CHECK(player.trackCount() == 0);
+        CHECK(callback.playlistSnapshot().empty());
+        CHECK(callback.last_error_code.load() == soundbridge::ErrorCode::PlayerNoCurrent);
+        CHECK(sliceEvents(callback.eventSequence(), evBase)
+              == std::vector<std::string>({ "playlist", "state", "error" }));
     }
 }
 
