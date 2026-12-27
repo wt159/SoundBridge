@@ -298,13 +298,13 @@ MusicPlayer::Impl::Impl(MusicPlayerListener *lister, std::string &logDir)
 MusicPlayer::Impl::~Impl()
 {
     m_shuttingDown.store(true);
-    stopConsumerThread();
     // 先静止控制队列再动设备。m_workQueue 是成员，自身析构里的 stop()+join 发生在
     // 本函数体之后；若不等它退出，函数体里的关设备会与队列线程中尚未执行完的 _stop
     // 并发进入 SDL_CloseAudioDevice，同一个 m_deviceID 被释放两次（issue #70）。
     // 这也是规格 4.4「析构是 join 唯一例外」的落点：函数体内完成 join，
     // 之后不会再有任何控制任务，_releaseAudio 成为唯一执行者。
     m_workQueue.shutdown();
+    stopConsumerThread();
     _releaseAudio();
 }
 
