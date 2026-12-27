@@ -584,3 +584,54 @@ new:
     m_cursor += 0;
     if (m_cursor < m_candidateUids.size()) {
 ```
+
+## MusicPlayList pending 切换三判据串行模型对齐与 D-1 判据表时点注记（T-05，2026-12-28）
+
+本注记只追加新节，不改本文件历史行及前文 T-03 小节文字。`sdk/test/unit/test_switch_pending.cpp` 的以下 3 个 `MusicPlayList Pending Switch` 用例完成测试驱动模型对齐：消除主线程直调 `*Sync` 与工作线程泵并发读写 `ActiveAttempt` 等状态的未定义行为（原 TSan 基线 8 条 data race warning 全部根除），用测试局部门控数据源 `OpenGateDataSource`（经公开 `trackRefForTest` 替换目标轨道 `processProperties.source`）的 cv 门闩与 `release()` 回执替代固定盲睡，所有 `*Sync` 调用经 `workQueue.syncRunTask` 在工作队列线程执行，所有断言统一在主线程执行且**期望值字面、断言宏数量与冻结边界（Q13、§3.3、`:385`）一律不变**。生产代码零改动。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| pending 被同步 commit 取代后 `switchPending` 立即保持 false 且不被迟到回投改写 | `MusicPlayList Pending Switch`（目标 `sdk_unit_tests`） | `superseding pending with synchronous commit keeps switchPending false` | 18（18 → 18，断言零增删、期望值字面不变） | `T5-M1`：`SwitchSession` `CommitFinished` 成功分支的 `transitionTo(Phase::Idle)` 改为 `transitionTo(Phase::Pending)`（实测红本例与用例 3） |
+| pending 被同步失败取代后 `switchPending` 保持 false 且恰好回调一次 openFailure | `MusicPlayList Pending Switch`（目标 `sdk_unit_tests`） | `superseding pending with synchronous failure keeps switchPending false` | 18（18 → 18，断言零增删、期望值字面不变） | `T5-M2`：`MusicPlayList::reportPlaybackOpenFailure` 的 `if (m_callback != nullptr)` 改为 `if (false)`（实测红本例与用例 3，用例 1 绿） |
+| pending 失败续做在 compaction 后按 uid 解析候选而不取错位诱饵项 | `MusicPlayList Pending Switch`（目标 `sdk_unit_tests`） | `pending failure continuation resolves candidates by uid across compaction` | 29（29 → 29，断言零增删、期望值字面不变） | `T5-M3`：`SwitchSession::nextCandidateOrExhausted` 的 `++m_cursor;` 改为 `m_cursor += 2;`（实测只红本例） |
+
+两套件（`MusicPlayList Pending Switch` 与 `MusicPlayer Pending Switch`）合并口径保持 **27 例 / 456 断言 / `skipped=0`**。本地 TSan（`TSAN_OPTIONS=halt_on_error=1`、无任何 tsan suppression、`-O1`）下两套件连跑 5 次全部 `rc=0` 且 0 条 TSan warning。以上变异均为测试判据锚定变异而非生产缺陷修复，按 D-3 逐变异在工作区实测变红后 `git checkout --` 还原生产文件并复跑绿，完整四字段 `res` 与重放脚本见对应 PR。
+
+### 三个变异的精确唯一锚点（应用前均核 `count(old) == 1`）
+
+`T5-M1`（文件 `sdk/SwitchSession.cpp`）：
+
+```text
+old:
+            m_randomAllowReshuffle = true;
+            transitionTo(Phase::Idle);
+
+            Decision d(Decision::Kind::PublishSelection);
+new:
+            m_randomAllowReshuffle = true;
+            transitionTo(Phase::Pending);
+
+            Decision d(Decision::Kind::PublishSelection);
+```
+
+`T5-M2`（文件 `sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    if (m_callback != nullptr) {
+        m_callback->onPlaybackOpenFailed(
+new:
+    if (false) {
+        m_callback->onPlaybackOpenFailed(
+```
+
+`T5-M3`（文件 `sdk/SwitchSession.cpp`）：
+
+```text
+old:
+    ++m_cursor;
+    if (m_cursor < m_candidateUids.size()) {
+new:
+    m_cursor += 2;
+    if (m_cursor < m_candidateUids.size()) {
+```
