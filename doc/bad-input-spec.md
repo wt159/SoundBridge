@@ -756,3 +756,22 @@ else:                             next = offset + declared
 | P8 0 包输入在关闭 demux 后返回 `NO_INIT` 且时长/歌词回调已执行 | `AvformatInitProbe`（目标 `sdk_unit_tests`） | zero-packet WAV returns NO_INIT after closing reader | 5 | `N8`：`if (result.packetCount == 0)` 判错守卫改为 `if (false)` |
 
 9 例基线合计 **101 断言**（逐例 `6/12/14/9/12/28/6/9/5`），实测 `skipped=0`。11 次变异重放为 `N1`、`N2a`、`N2b`（20bit 字节数下取整改 `spec.bitsPerSample / 8`，红 P2）、`N3a`（`result.bitRate == 0` 改 `!= 0`，红集 `{P3a,P3b,P4,P6}`）、`N3b`、`N4`、`N5`、`N6`、`N7`、`N8` 以及外科变异 `M-P3b`（`sdk/extractor/ape/APEExtractor.cpp` 中 `ApeProbeHooks::fallbackBitRate` 的 `return static_cast<int>((fileSize * 8.0) / seconds);` 改 `return 0;`）。11 次变异在 9 例 `-tc=` 独立单跑下的实测完整红集为：`N1→{P1}`、`N2a→{P2}`、`N2b→{P2}`、`N3a→{P3a,P3b,P4,P6}`、`N3b→{P3a,P3b,P6}`、`M-P3b→{P3b}`、`N4→{P4}`、`N5→{P5}`、`N6→{P6}`、`N7→{P7,P8}`、`N8→{P8}`。完整四字段 `res` 与重放脚本见 T-09 段 1 PR。
+
+## AvformatInitProbe APE `repairSpec` / `parseApeHeader` 兜底链路补充判据（D-1）时点注记
+
+本注记仅追加新节，不改本文件任何历史行（上节「9 例基线合计 101 断言」为该时点快照，本节起 `AvformatInitProbe` 套件变为 **12 例 / 144 断言**，逐例新增断言 `8/12/23` 共 **+43**；`sdk_unit_tests` 由 713 例 / 57084 断言变为 **716 例 / 57127 断言**，`skipCase=0`）。改动只涉及既有测试文件 `sdk/test/unit/test_avformat_init_probe.cpp` 与本节注记：**零生产代码改动、零 `CMakeLists` 改动、不新增 ctest 目标、零 `skipCase`、不开声卡、无 `// weak:` 弱判**。
+
+触发机制与边界（实测结论）：
+
+- 生产入口只有公开 `APEExtractor` 构造链 `initWithFFmpegDemux → initAvformatExtractor → probeOpened → hooks->repairSpec`，`ApeProbeHooks` 位于匿名命名空间，测试不直接触碰、不加生产接缝。
+- 对 ffmpeg 4.4.4 实测：把真实 `music-ape.ape` 的 Header Block 位宽（`descBytes + 16`）改为 `0` 后，`avformat_find_stream_info` 虽打印解码器 `0 bits per coded sample` 日志但返回成功，demux 仍读出 6 个包且 `initCheck()==OK`，同时 `spec.bitsPerSample==0` 触发 `repairSpec`；而 `ch=0` 或 `sr=0` 会在 `find_stream_info` 阶段失败（`NO_INIT`），走不到 `repairSpec`。
+- 在「同一不可变字节缓冲 + 仅 `bps=0` 能触发 `repairSpec`」下，`parseApeHeader` 从同一偏移读回的 `bits` 也必为 `0`，故单靠不可变字节无法让 `parseApeHeader` 返回 `true` 或走坏 magic / 低版本 / 短读分支。为此引入 `ApeHookProbeSrc`（`DataSourceBase` 测试替身）：**无状态、只按请求参数 `(off, n)` 纯函数分发**——仅 `(off==0, n==52)` 与 `(off==descriptorBytes, n==headerBytes)` 两个 `parseApeHeader` 定长小读窗口走脚本 `desc`/`hdr` 缓冲，其余请求（ffmpeg AVIO 64KB 缓冲及大包直读，`n` 均不小于 64KB，与两个小读窗口不相交）一律返回 `bps=0` 的真实 APE 字节。该替身不记调用序号、与读取先后顺序无关。
+- 覆盖边界：本节 3 例覆盖此前未覆盖的 `parseApeHeader` 25 行 + `repairSpec` 11 行 = **36 行**（仅跑这 3 例时 `repairSpec` 实测被调用 8 次）。`APEExtractor.cpp` 剩余 1 行未覆盖为 `:131`（懒建 reader 守卫 `return std::unique_ptr<APEPacketReader>();`）：该行不属于 `repairSpec` 链路，且绕过它的变异（改为构造 `fileSize=0` 的 `APEPacketReader`）在公开接口上行为完全等价（`seekTo → open` 在 `size<=0` 处直接返回 false，`packetAt` 仍返回 `nullptr`、`readAt` 调用次数同为 0），无法写出能红判据，按本文件既有「不做伪覆盖、不加生产接缝」纪律不凑数。全套件下 `APEExtractor.cpp` 行覆盖由 **31/68（45.6%）升至 67/68（98.5%）**；SDK 整体业务行覆盖为 **89.6%（8376 / 9352）**、函数覆盖 **92.6%（884 / 955）**，全量 15/15 个 `sdk_` 目标通过、33% 门禁 PASS。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| P9 `repairSpec` 从合法 APE 头块补齐缺失位宽并联动重算字节数/格式与 `fallbackBlockAlign` | `AvformatInitProbe`（目标 `sdk_unit_tests`） | APE repairSpec repairs zero bitsPerSample from header block | 8 | `M-P9a`：`repairSpec` 的 `spec.bitsPerSample = parsedBitsPerSample;` 改为 `spec.bitsPerSample = 0;` |
+| P10 `repairSpec` 遇坏 `MAC ` 魔数或版本低于 3980 时保留 demux 原 `spec` 不覆盖 | `AvformatInitProbe`（目标 `sdk_unit_tests`） | APE repairSpec keeps demux spec on bad magic or old version | 12 | `M-P10a`：`parseApeHeader` 的 `if (memcmp(desc, "MAC ", 4) != 0)` 改为 `if (false)` |
+| P11 `repairSpec` 遇 `desc`/`header` 短读或尺寸越界时保留 demux 原 `spec` 不覆盖 | `AvformatInitProbe`（目标 `sdk_unit_tests`） | APE repairSpec keeps demux spec on short reads or invalid sizes | 23 | `M-P11b`：`parseApeHeader` header 短读阈值 `< static_cast<ssize_t>(headerBytes)` 改为 `< 0` |
+
+6 个变异（上表 3 个主变异加 3 个补充变异 `M-P9b`（`if (bits > 0)` 改 `if (bits > 100)`）、`M-P10b`（`version < kApeMinVersion` 改 `version == 0`）、`M-P11a`（`desc` 短读阈值 `< static_cast<ssize_t>(sizeof(desc))` 改 `< 0`））均在 `rc=0` 且 0 `warning:` 下编译通过，对套件 12 例逐例独立 `-tc=` 单跑的实测完整红集为：`M-P9a→{P9}`（4 条失败断言，`0 == 24` 等）、`M-P9b→{P9}`（6 条失败断言，`16000 == 44100` 等）、`M-P10a→{P10}`（4 条失败断言，`44100 == 16000` 等）、`M-P10b→{P10}`（4 条失败断言，`44100 == 16000` 等）、`M-P11a→{P11}`（3 条失败断言，`44100 == 16000` 等）、`M-P11b→{P11}`（3 条失败断言，`44100 == 16000` 等）。每个变异测后均以 `git checkout --` 精确还原生产文件并复跑 12 例全绿，最终 `APEExtractor.cpp` 工作区 diff 为空。

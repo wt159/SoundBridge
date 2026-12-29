@@ -165,6 +165,124 @@ void runP5File(const char *name)
     }
 }
 
+void putLe16(std::vector<uint8_t> &b, size_t off, uint16_t v)
+{
+    b[off]     = static_cast<uint8_t>(v & 0xffu);
+    b[off + 1] = static_cast<uint8_t>((v >> 8) & 0xffu);
+}
+
+void putLe32(std::vector<uint8_t> &b, size_t off, uint32_t v)
+{
+    for (int i = 0; i < 4; ++i) {
+        b[off + static_cast<size_t>(i)] = static_cast<uint8_t>((v >> (8 * i)) & 0xffu);
+    }
+}
+
+uint32_t getLe32(const std::vector<uint8_t> &b, size_t off)
+{
+    return static_cast<uint32_t>(b[off]) | (static_cast<uint32_t>(b[off + 1]) << 8)
+        | (static_cast<uint32_t>(b[off + 2]) << 16) | (static_cast<uint32_t>(b[off + 3]) << 24);
+}
+
+// 真实 APE 素材的 Header Block bitsPerSample 清零后：ffmpeg 4.4.4 仍照常打开并读出 6 包，
+// spec.bitsPerSample==0 触发 repairSpec；ch=0 或 sr=0 会在 find_stream_info 被拒，走不到
+// repairSpec。
+bool loadBpsZeroApeBytes(std::vector<uint8_t> &out)
+{
+    FileSource *raw = nullptr;
+    std::unique_ptr<FileSource> holder;
+    if (!openFixture("music-ape.ape", raw, holder)) {
+        return false;
+    }
+    off64_t size = 0;
+    if (raw->getSize(&size) != sdk_utils::OK || size <= 76) {
+        return false;
+    }
+    out.assign(static_cast<size_t>(size), 0);
+    if (raw->readAt(0, out.data(), out.size()) != static_cast<ssize_t>(out.size())) {
+        return false;
+    }
+    const size_t descBytes = getLe32(out, 8);
+    if (descBytes < 52 || descBytes + 24 > out.size()) {
+        return false;
+    }
+    putLe16(out, descBytes + 16, 0);
+    return true;
+}
+
+std::vector<uint8_t> makeScriptDesc(uint16_t version, uint32_t descBytes, uint32_t headerBytes)
+{
+    std::vector<uint8_t> d(52, 0);
+    std::memcpy(&d[0], "MAC ", 4);
+    putLe16(d, 4, version);
+    putLe32(d, 8, descBytes);
+    putLe32(d, 12, headerBytes);
+    return d;
+}
+
+std::vector<uint8_t> makeScriptHeader(uint16_t bits, uint16_t ch, uint32_t sr)
+{
+    std::vector<uint8_t> h(24, 0);
+    putLe16(h, 16, bits);
+    putLe16(h, 18, ch);
+    putLe32(h, 20, sr);
+    return h;
+}
+
+// 无状态数据源测试替身：只由请求参数 (off, n) 决定返回哪份字节，不记调用次数、与先后顺序无关。
+// parseApeHeader 只发 (0, 52) 与 (descriptorBytes, headerBytes) 两种小读；ffmpeg AVIO 为 64KB
+// 缓冲， 单次 readAt 均不小于 64KB，不命中这两个窗口，故 AVIO 始终看到 bps=0 的真实字节。
+class ApeHookProbeSrc : public DataSourceBase {
+public:
+    ApeHookProbeSrc(const std::vector<uint8_t> &avioBytes, off64_t hdrOff, size_t hdrSize,
+                    const std::vector<uint8_t> &desc, const std::vector<uint8_t> &hdr)
+        : m_avio(avioBytes)
+        , m_hdrOff(hdrOff)
+        , m_hdrSize(hdrSize)
+        , m_desc(desc)
+        , m_hdr(hdr)
+    {
+    }
+    sdk_utils::status_t initCheck() const override { return sdk_utils::OK; }
+    ssize_t readAt(off64_t off, void *dst, size_t n) override
+    {
+        if (off == 0 && n == 52) {
+            return copyScript(m_desc, dst, n);
+        }
+        if (off == m_hdrOff && n == m_hdrSize) {
+            return copyScript(m_hdr, dst, n);
+        }
+        if (off < 0 || static_cast<size_t>(off) >= m_avio.size()) {
+            return 0;
+        }
+        const size_t avail = m_avio.size() - static_cast<size_t>(off);
+        const size_t k     = n < avail ? n : avail;
+        std::memcpy(dst, m_avio.data() + static_cast<size_t>(off), k);
+        return static_cast<ssize_t>(k);
+    }
+    sdk_utils::status_t getSize(off64_t *s) override
+    {
+        *s = static_cast<off64_t>(m_avio.size());
+        return sdk_utils::OK;
+    }
+
+private:
+    static ssize_t copyScript(const std::vector<uint8_t> &buf, void *dst, size_t n)
+    {
+        const size_t k = n < buf.size() ? n : buf.size();
+        if (k > 0) {
+            std::memcpy(dst, buf.data(), k);
+        }
+        return static_cast<ssize_t>(k);
+    }
+
+    std::vector<uint8_t> m_avio;
+    off64_t m_hdrOff;
+    size_t m_hdrSize;
+    std::vector<uint8_t> m_desc;
+    std::vector<uint8_t> m_hdr;
+};
+
 } // namespace
 
 TEST_SUITE("AvformatInitProbe")
@@ -371,5 +489,96 @@ TEST_SUITE("AvformatInitProbe")
         CHECK(r.isOpen() == false);
         CHECK(hooks.durCalls == 1);
         CHECK(TestReader::s_lyricsCalls == 1);
+    }
+
+    // 能红变异：repairSpec 的 spec.bitsPerSample = parsedBitsPerSample → spec.bitsPerSample = 0
+    TEST_CASE("APE repairSpec repairs zero bitsPerSample from header block")
+    {
+        std::vector<uint8_t> avio;
+        REQUIRE(loadBpsZeroApeBytes(avio));
+        const std::vector<uint8_t> desc = makeScriptDesc(3980, 96, 24);
+        const std::vector<uint8_t> hdr  = makeScriptHeader(24, 2, 44100);
+        ApeHookProbeSrc src(avio, 96, 24, desc, hdr);
+        APEExtractor ext(&src);
+        REQUIRE(ext.initCheck() == sdk_utils::OK);
+        AudioSpec s = ext.getAudioSpec();
+        CHECK(s.sampleRate == 44100);
+        CHECK(s.numChannel == 2);
+        CHECK(s.bitsPerSample == 24);
+        CHECK(s.bytesPerSample == 3);
+        CHECK(s.format == AudioFormatS24);
+        CHECK(ext.getBlockAlign() == 6);
+    }
+
+    // 能红变异：parseApeHeader 的 memcmp(desc, "MAC ", 4) != 0 守卫 → if (false)
+    TEST_CASE("APE repairSpec keeps demux spec on bad magic or old version")
+    {
+        const auto expectUnrepaired = [](const std::vector<uint8_t> &desc) {
+            std::vector<uint8_t> avio;
+            REQUIRE(loadBpsZeroApeBytes(avio));
+            const std::vector<uint8_t> hdr = makeScriptHeader(24, 2, 44100);
+            ApeHookProbeSrc src(avio, 96, 24, desc, hdr);
+            APEExtractor ext(&src);
+            CHECK(ext.initCheck() == sdk_utils::OK);
+            AudioSpec s = ext.getAudioSpec();
+            CHECK(s.sampleRate == 16000);
+            CHECK(s.numChannel == 1);
+            CHECK(s.bitsPerSample == 0);
+            CHECK(s.bytesPerSample == 0);
+        };
+        std::vector<uint8_t> badMagic = makeScriptDesc(3980, 96, 24);
+        std::memcpy(&badMagic[0], "NOPE", 4);
+        expectUnrepaired(badMagic);
+        expectUnrepaired(makeScriptDesc(3970, 96, 24));
+    }
+
+    // 能红变异：parseApeHeader 的 header 短读判断 < static_cast<ssize_t>(headerBytes) → < 0
+    TEST_CASE("APE repairSpec keeps demux spec on short reads or invalid sizes")
+    {
+        {
+            const std::vector<uint8_t> fullDesc = makeScriptDesc(3980, 96, 24);
+            const std::vector<uint8_t> shortDesc(fullDesc.begin(), fullDesc.begin() + 16);
+            std::vector<uint8_t> avio;
+            REQUIRE(loadBpsZeroApeBytes(avio));
+            const std::vector<uint8_t> hdr = makeScriptHeader(24, 2, 44100);
+            ApeHookProbeSrc src(avio, 96, 24, shortDesc, hdr);
+            APEExtractor ext(&src);
+            CHECK(ext.initCheck() == sdk_utils::OK);
+            AudioSpec s = ext.getAudioSpec();
+            CHECK(s.sampleRate == 16000);
+            CHECK(s.numChannel == 1);
+            CHECK(s.bitsPerSample == 0);
+        }
+        {
+            const std::vector<uint8_t> desc    = makeScriptDesc(3980, 96, 24);
+            const std::vector<uint8_t> fullHdr = makeScriptHeader(24, 2, 44100);
+            const std::vector<uint8_t> shortHdr(fullHdr.begin(), fullHdr.begin() + 23);
+            std::vector<uint8_t> avio;
+            REQUIRE(loadBpsZeroApeBytes(avio));
+            ApeHookProbeSrc src(avio, 96, 24, desc, shortHdr);
+            APEExtractor ext(&src);
+            CHECK(ext.initCheck() == sdk_utils::OK);
+            AudioSpec s = ext.getAudioSpec();
+            CHECK(s.sampleRate == 16000);
+            CHECK(s.numChannel == 1);
+            CHECK(s.bitsPerSample == 0);
+        }
+        {
+            std::vector<uint8_t> avio;
+            REQUIRE(loadBpsZeroApeBytes(avio));
+            const size_t offsets[3] = { 8, 12, 12 };
+            const uint32_t vals[3]  = { 40, 16, 2048 };
+            for (int i = 0; i < 3; ++i) {
+                std::vector<uint8_t> patched = avio;
+                putLe32(patched, offsets[i], vals[i]);
+                MemSrc src(patched);
+                APEExtractor ext(&src);
+                CHECK(ext.initCheck() == sdk_utils::OK);
+                AudioSpec s = ext.getAudioSpec();
+                CHECK(s.sampleRate == 16000);
+                CHECK(s.numChannel == 1);
+                CHECK(s.bitsPerSample == 0);
+            }
+        }
     }
 }
