@@ -171,10 +171,10 @@ bool waitForAtLeast(MusicPlayList &playlist, int expected, int timeoutMs = 15000
                    timeoutMs);
 }
 
-std::vector<std::string> makeToneFiles(TempMediaDir &temp, int count)
+std::vector<std::string> makeToneFiles(TempMediaDir &temp, int count, int seconds = 1)
 {
     std::vector<std::string> paths;
-    const std::vector<char> tone = makeToneWavBytes(1);
+    const std::vector<char> tone = makeToneWavBytes(seconds);
     for (int i = 0; i < count; ++i) {
         const std::string path = temp.file(std::string("t") + std::to_string(i) + ".wav");
         if (!writeBytes(path, tone)) {
@@ -416,10 +416,15 @@ TEST_SUITE("Scan Thread Model")
 
     // ADR 0021 决策 1/2 + #319 裁决：扫描期 play() 作用于「此刻已入列」的列表，
     // 后续插入不打断播放（当前曲目与索引回调都不变）。
+    // 能红变异：insertProbedTrack 首曲守卫去掉 == nullptr（插入抢占当前曲目）
     TEST_CASE("play during a scan starts an inserted track and later inserts do not interrupt it")
     {
+        // 用 30s 长素材把第 1 首自然 EOS 排除在观测窗外：FakeAudioDevice 队列恒 0，
+        // 消费端每 10ms 拍至多抽 4096B（第 N 拍不早于首拍排定 + (N-1)*10ms），抽空
+        // 30s 素材（5292000B）至少需 1292 拍（>=12.91s），严格大于扫描门控的 10s。
+        // 凡通过门控到达 atEnd 的执行，第 1 首必未播完，不会误发 EOS 换曲 TC。
         TempMediaDir temp("scanPlay");
-        REQUIRE(makeToneFiles(temp, 8).size() == 8);
+        REQUIRE(makeToneFiles(temp, 8, 30).size() == 8);
 
         ScanPlayProbeListener listener;
         std::string logDir = "./log";
