@@ -376,3 +376,39 @@ new:
     reportScanSummaryFor(request);
     (void)0;
 ```
+
+## 扫描期播放不被后续插入打断判据门控化时点注记
+
+本注记仅追加新节，不改本文件任何历史行。`sdk/test/unit/test_scan_thread.cpp` 的 `Scan Thread Model` 用例 `play during a scan starts an inserted track and later inserts do not interrupt it`（对应 ADR 0021 决策 1/2 + #319 裁决「扫描期 `play()` 作用于此刻已入列的列表，后续插入不打断播放」；ADR 只作引用，不往 ADR 贴判据表）治理 CI 实测偶发假红（PR #704 `windows` job `162465579371` attempt 1：`atEnd.index == atPlay.index` 得 `1 == 0`、`atEnd.count == atPlay.count` 得 `2 == 1`）。
+
+- **假红根因（本地原参数 stdout 事件序列实证，取证后零残留）**：`MockMusicPlayerListener::IndexSnapshot.count` 是 `index_change_count`（TC 回调累计次数）而非列表条数。本用例原素材全是 1s WAV（`176,400 B` PCM），`FakeAudioDevice` 队列深度恒 0 使消费端不受 `256 KB` 阈值限流，每 10ms 拍固定抽走 `4096 B`，第 1 首约 0.43–0.45s 即抽空触发自然 EOS，经 `advanceCall()` 自动切到 `index=1` 并发出第 2 次 TC；而第 1 首入列起播后到第 8 首入列（7 首 × 60ms 探测 + 解析/队列开销）同样约需 0.44s。本地原 60ms 参数实测：24 次绿跑的 `AT_END` 全部落在 `t=502~505ms`，1 次假红在第 2 次 TC（`t=506ms index=1`）之后 1ms 读到 `atEnd`（`idx=1, tc=2`）；原 30 次连跑自然假红 1 次，把探测延迟放大到 90ms / 150ms 后旧代码假红率变为 10/10 / 5/5（即「`play()` 越快在扫描早期生效，第 1 首越早开始被全速消耗，反而越容易在扫描完成前自然播完」）。
+- **改法（零生产改动、零测试专用生产钩子、断言与门控原样保留）**：文件内 helper `makeToneFiles` 增默认参数 `int seconds = 1`（其余 6 处调用点行为逐字不变），仅本用例改传 `makeToneFiles(temp, 8, 30)`。判据期望值、`waitFor` 门控谓词与 `10s` 超时阈值、`CHECK`/`REQUIRE` 全部一字未改，断言数 `12 → 12`。
+- **结构性闭窗依据（不是降低概率，而是使自然 EOS 不可能落进窗口）**：30s 44.1kHz 双声道 16-bit PCM 为 `5,292,000 B`；`consumeAudioData` 每拍最多从 ring 读 `4096 B`，`WorkQueue` 定时器按 `runTimePointUs += intervalTimeUs`（10ms）排程使第 N 拍执行时刻不早于首拍排定时刻 + `(N-1)×10ms`（追拍不提前未来拍次），故抽空第 1 首至少需 `1292` 拍、墙钟 `≥12.91s`；而 `atEnd` 之前的 `REQUIRE_MESSAGE(waitFor(getMusicCount() == 8, 10000))` 门控要求扫描在 `10s` 内完成。因此凡通过该门控到达 `atEnd` 的执行，第 1 首在结构上绝不可能已自然播完并发 EOS 换曲 TC。用例耗时不变（扫描完立即断言并 `stop()`，实测平均约 `0.54s`）。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| 扫描期起播生效后，后续扫描插入不改变当前曲目、不增发索引回调且不产生错误（主映射 `SG-M1`；`SG-M2` / `SG-M3` 副变异同锁 `count_at_playing` 与 `error_count` 面） | `Scan Thread Model`（目标 `sdk_unit_tests`） | `play during a scan starts an inserted track and later inserts do not interrupt it` | 12（12 → 12） | `SG-M1`：`MusicPlayList::insertProbedTrack` 首曲登记条件 `if (!userInitiated && m_selectMusicProperties == nullptr)` 改为 `if (!userInitiated)`（后续插入抢占当前曲目并重发 TC；实测红集精确 `{TARGET}`，只红本例 `:461`/`:462` 对应两条 `CHECK`） |
+
+三个变异精确改法（均位于 `sdk/MusicPlayList.cpp`，重放前均核全文 `count(old) == 1`）：
+
+```text
+[SG-M1 old]
+    if (!userInitiated && m_selectMusicProperties == nullptr) {
+[SG-M1 new]
+    if (!userInitiated) {
+
+[SG-M2 old]
+    m_scanExecutor->submit([weakSelf, request]() { runScanRequest(weakSelf, request); });
+[SG-M2 new]
+    runScanRequest(weakSelf, request);
+
+[SG-M3 old]
+    m_count.store(m_musicListProperties.size());
+    if (!userInitiated && m_selectMusicProperties == nullptr) {
+[SG-M3 new]
+    m_count.store(m_musicListProperties.size());
+    reportError(outcome.code, outcome.detail, musicProperties, userInitiated);
+    if (!userInitiated && m_selectMusicProperties == nullptr) {
+```
+
+实测完整红集与还原（`target` 即目标用例；套件 7 例逐例 `-tc=` 独立运行并硬断言 `executed == 1`，注意 `clearPlaylist ...` 用例名含逗号须转义 `\,` 防 doctest 拆成多过滤器）：`SG-M1` 红集精确 `{target}`（目标例恰红 `atEnd.index == atPlay.index`（`7 == 0`）与 `atEnd.count == atPlay.count`（`8 == 1`）2 条）；`SG-M2` 红集 `{C3, C4, C6, target}`（目标例红 `count_at_playing < 8`（`8 < 8`））；`SG-M3` 红集 `{C1, C3, C4, C6, target}`（目标例红 `error_count == 0`（`1 == 0`））。三次注入编译均 `rc=0`、0 `warning:`，每次测后 `git checkout -- sdk/MusicPlayList.cpp` 还原、核 `git diff` 为空、重编后 7 例全部复绿且断言数恢复基线（`29/6/8/11/6/8/12`）。完整四字段 `res` 与窗口放大对照、连跑稳定性记录于本票 PR 正文。
