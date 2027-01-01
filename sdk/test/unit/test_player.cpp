@@ -562,6 +562,481 @@ TEST_SUITE("PublicPlayer")
         CHECK(sliceEvents(callback.eventSequence(), evBase)
               == std::vector<std::string>({ "playlist", "state", "error" }));
     }
+
+    // 契约 §4.5：`to` 以「移除该条之后」的序列解释；只改顺序不改成员。
+    // 能红变异：MusicPlayList::moveTrackSync 的 insert(m_musicListProperties.begin() + dst, moved)
+    // → begin() + src
+    TEST_CASE("moveTrack semantics publish the post-removal target order")
+    {
+        TempMediaDir temp("pubMoveOrder");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+        const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+        REQUIRE(!p2.empty());
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; }, 3000));
+        player.addTrack(p2);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; }, 3000));
+        REQUIRE(waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+
+        auto recordNames = [&player]() {
+            std::vector<std::string> out;
+            const std::vector<soundbridge::TrackRecord> records = player.trackRecords();
+            for (size_t i = 0; i < records.size(); ++i) {
+                out.push_back(records[i].name);
+            }
+            return out;
+        };
+        auto callbackOrder = [&callback]() {
+            std::vector<std::string> out;
+            for (int i = 0; i < 3; ++i) {
+                out.push_back(callback.getTrackName(i));
+            }
+            return out;
+        };
+
+        REQUIRE(player.trackCount() == 3);
+        CHECK(recordNames() == std::vector<std::string>({ "a.wav", "b.wav", "c.wav" }));
+        const std::vector<soundbridge::TrackRecord> before = player.trackRecords();
+        std::map<std::string, std::string> idByName;
+        for (size_t i = 0; i < before.size(); ++i) {
+            idByName[before[i].name] = before[i].id;
+        }
+
+        const int plBase = callback.playlist_change_count.load();
+        player.moveTrack(0, 2);
+        REQUIRE(waitFor(
+            [&callback, plBase]() { return callback.playlist_change_count.load() >= plBase + 1; },
+            3000));
+        CHECK(recordNames() == std::vector<std::string>({ "b.wav", "c.wav", "a.wav" }));
+        CHECK(callbackOrder() == std::vector<std::string>({ "b.wav", "c.wav", "a.wav" }));
+        const std::vector<soundbridge::TrackRecord> forward = player.trackRecords();
+        REQUIRE(forward.size() == 3);
+        for (size_t i = 0; i < forward.size(); ++i) {
+            CHECK(forward[i].index == static_cast<int>(i));
+            CHECK(forward[i].id == idByName[forward[i].name]);
+        }
+
+        tickGapUs();
+        const int plBase2 = callback.playlist_change_count.load();
+        player.moveTrack(2, 0);
+        REQUIRE(waitFor(
+            [&callback, plBase2]() { return callback.playlist_change_count.load() >= plBase2 + 1; },
+            3000));
+        CHECK(recordNames() == std::vector<std::string>({ "a.wav", "b.wav", "c.wav" }));
+        CHECK(callbackOrder() == std::vector<std::string>({ "a.wav", "b.wav", "c.wav" }));
+        CHECK(callback.error_count.load() == 0);
+    }
+
+    // 契约 §4.5：成功 moveTrack 恰一次 PL，先于 TC；当前曲目随移动补发新下标。
+    // 能红变异：MusicPlayer::Impl::_moveTrack 把 notifyCurrentIndexIfShifted(cur, indexBefore) 移到
+    // moveTrackSync 之前（TC 永不发）
+    TEST_CASE("moveTrack moves current track and emits PL before one TC")
+    {
+        TempMediaDir temp("pubMoveTc");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+        const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+        REQUIRE(!p2.empty());
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; }, 3000));
+        player.addTrack(p2);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; }, 3000));
+        REQUIRE(waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+        REQUIRE(callback.last_track_index.load() == 0);
+
+        const size_t evBase = callback.eventSequence().size();
+        const int plBase    = callback.playlist_change_count.load();
+        const int tcBase    = callback.track_change_count.load();
+        const int erBase    = callback.error_count.load();
+
+        player.moveTrack(0, 2);
+        REQUIRE(waitFor(
+            [&callback, plBase, tcBase]() {
+                return callback.playlist_change_count.load() >= plBase + 1
+                    && callback.track_change_count.load() >= tcBase + 1;
+            },
+            3000));
+
+        CHECK(sliceEvents(callback.eventSequence(), evBase)
+              == std::vector<std::string>({ "playlist", "track" }));
+        CHECK(callback.playlist_change_count.load() == plBase + 1);
+        CHECK(callback.track_change_count.load() == tcBase + 1);
+        CHECK(callback.last_track_index.load() == 2);
+        CHECK(callback.error_count.load() == erBase);
+        CHECK(player.trackRecords()[2].name == "a.wav");
+    }
+
+    // 契约 §4.5 / R2 反面：当前下标未变时不得补发 TC（moveTrack 与 setPlaylistOrder 各一）。
+    // 能红变异：MusicPlayer::Impl::notifyCurrentIndexIfShifted 条件去掉
+    // static_cast<int>(cur->index) != indexBefore（无条件补发）
+    TEST_CASE("moveTrack keeps current index and emits no TC when index does not shift")
+    {
+        TempMediaDir temp("pubNoTc");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+        const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+        REQUIRE(!p2.empty());
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; }, 3000));
+        player.addTrack(p2);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; }, 3000));
+        REQUIRE(waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+        REQUIRE(callback.last_track_index.load() == 0);
+
+        const size_t evBase = callback.eventSequence().size();
+        const int plBase    = callback.playlist_change_count.load();
+        const int tcBase    = callback.track_change_count.load();
+
+        // 两条命令间保持微秒级次序：moveTrack 把 [A,B,C] 变 [A,C,B]（当前仍是 A 下标 0），
+        // setPlaylistOrder 再把 [A,C,B] 整序回 [A,B,C]，两次当前下标都不动。
+        player.moveTrack(1, 2);
+        tickGapUs();
+        player.setPlaylistOrder({ 0, 2, 1 });
+        REQUIRE(waitFor(
+            [&callback, plBase]() { return callback.playlist_change_count.load() >= plBase + 2; },
+            3000));
+
+        CHECK(sliceEvents(callback.eventSequence(), evBase)
+              == std::vector<std::string>({ "playlist", "playlist" }));
+        CHECK(callback.playlist_change_count.load() == plBase + 2);
+        CHECK(callback.track_change_count.load() == tcBase);
+        CHECK(callback.last_track_index.load() == 0);
+    }
+
+    // 契约 §4.5：moveTrack 非法请求静默丢弃零回调（空表 / 越界 / from==to / 单曲）。
+    // 能红变异：MusicPlayList::moveTrackSync 守卫去掉 || from == to（单曲与同下标被接受发 PL）
+    TEST_CASE("moveTrack drops illegal requests with zero callbacks")
+    {
+        {
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+            const size_t evBase = callback.eventSequence().size();
+
+            player.moveTrack(0, 0);
+            tickGapUs();
+            player.play();
+            REQUIRE(waitFor([&callback]() { return callback.error_count.load() >= 1; }, 3000));
+            CHECK(callback.playlist_change_count.load() == 0);
+            CHECK(callback.track_change_count.load() == 0);
+            CHECK(sliceEvents(callback.eventSequence(), evBase)
+                  == std::vector<std::string>({ "error" }));
+            CHECK(callback.last_error_code.load() == soundbridge::ErrorCode::PlayerNoCurrent);
+        }
+        {
+            TempMediaDir temp("pubMoveDrop");
+            const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+            const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+            const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+            REQUIRE(!p0.empty());
+            REQUIRE(!p1.empty());
+            REQUIRE(!p2.empty());
+
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+
+            player.addTrack(p0);
+            REQUIRE(waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; },
+                            3000));
+            player.addTrack(p1);
+            REQUIRE(waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; },
+                            3000));
+            player.addTrack(p2);
+            REQUIRE(waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; },
+                            3000));
+            REQUIRE(
+                waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+
+            const size_t evBase = callback.eventSequence().size();
+            const int plBase    = callback.playlist_change_count.load();
+            const int tcBase    = callback.track_change_count.load();
+            const int erBase    = callback.error_count.load();
+
+            player.moveTrack(-1, 0);
+            tickGapUs();
+            player.moveTrack(0, -1);
+            tickGapUs();
+            player.moveTrack(0, 3);
+            tickGapUs();
+            player.moveTrack(3, 0);
+            tickGapUs();
+            player.moveTrack(1, 1);
+            tickGapUs();
+            // 合法屏障：等它的 PL 到达即证明前面五条已全部执行完且零回调。
+            player.moveTrack(1, 2);
+            REQUIRE(
+                waitFor([&callback,
+                         plBase]() { return callback.playlist_change_count.load() >= plBase + 1; },
+                        3000));
+
+            CHECK(callback.playlist_change_count.load() == plBase + 1);
+            CHECK(callback.track_change_count.load() == tcBase);
+            CHECK(callback.error_count.load() == erBase);
+            CHECK(sliceEvents(callback.eventSequence(), evBase)
+                  == std::vector<std::string>({ "playlist" }));
+            CHECK(player.trackRecords()[1].name == "c.wav");
+            CHECK(player.trackCount() == 3);
+        }
+        {
+            TempMediaDir temp("pubMoveDropSingle");
+            const std::string p0 = temp.write("only.wav", makeToneWavBytes(2));
+            REQUIRE(!p0.empty());
+
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+
+            player.addTrack(p0);
+            REQUIRE(waitFor(
+                [&callback]() {
+                    return callback.playlist_change_count.load() >= 1
+                        && callback.track_change_count.load() >= 1;
+                },
+                3000));
+
+            const size_t evBase = callback.eventSequence().size();
+            const int plBase    = callback.playlist_change_count.load();
+            const int tcBase    = callback.track_change_count.load();
+            const int scBase    = callback.state_change_count.load();
+            const int erBase    = callback.error_count.load();
+
+            player.moveTrack(0, 0);
+            tickGapUs();
+            // 清空作屏障：单曲上 clearPlaylist 发 PL(0) → SC(Stopped)。
+            player.clearPlaylist();
+            REQUIRE(waitFor(
+                [&callback, plBase, scBase]() {
+                    return callback.playlist_change_count.load() >= plBase + 1
+                        && callback.state_change_count.load() >= scBase + 1;
+                },
+                3000));
+
+            CHECK(callback.playlist_change_count.load() == plBase + 1);
+            CHECK(callback.track_change_count.load() == tcBase);
+            CHECK(callback.error_count.load() == erBase);
+            CHECK(sliceEvents(callback.eventSequence(), evBase)
+                  == std::vector<std::string>({ "playlist", "state" }));
+            CHECK(player.trackCount() == 0);
+        }
+    }
+
+    // 契约 §4.5：合法排列整序生效；条目内容不变仅换位置；当前下标移动补一次 TC（PL 在前）。
+    // 能红变异：MusicPlayList::setPlaylistOrderSync 的 m_musicListProperties.swap(reordered) →
+    // (void)reordered
+    TEST_CASE("setPlaylistOrder applies a permutation and remaps current index")
+    {
+        TempMediaDir temp("pubOrderApply");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+        const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+        REQUIRE(!p2.empty());
+
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; }, 3000));
+        player.addTrack(p2);
+        REQUIRE(
+            waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; }, 3000));
+        REQUIRE(waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+        REQUIRE(callback.last_track_index.load() == 0);
+
+        const std::vector<soundbridge::TrackRecord> before = player.trackRecords();
+        REQUIRE(before.size() == 3);
+        std::map<std::string, soundbridge::TrackRecord> byName;
+        for (size_t i = 0; i < before.size(); ++i) {
+            byName[before[i].name] = before[i];
+        }
+
+        const size_t evBase = callback.eventSequence().size();
+        const int plBase    = callback.playlist_change_count.load();
+        const int tcBase    = callback.track_change_count.load();
+        const int erBase    = callback.error_count.load();
+
+        player.setPlaylistOrder({ 2, 0, 1 });
+        REQUIRE(waitFor(
+            [&callback, plBase, tcBase]() {
+                return callback.playlist_change_count.load() >= plBase + 1
+                    && callback.track_change_count.load() >= tcBase + 1;
+            },
+            3000));
+
+        CHECK(sliceEvents(callback.eventSequence(), evBase)
+              == std::vector<std::string>({ "playlist", "track" }));
+        CHECK(callback.playlist_change_count.load() == plBase + 1);
+        CHECK(callback.track_change_count.load() == tcBase + 1);
+        CHECK(callback.last_track_index.load() == 1);
+        CHECK(callback.error_count.load() == erBase);
+
+        const std::vector<soundbridge::TrackRecord> after = player.trackRecords();
+        REQUIRE(after.size() == 3);
+        CHECK(after[0].name == "c.wav");
+        CHECK(after[1].name == "a.wav");
+        CHECK(after[2].name == "b.wav");
+        for (size_t i = 0; i < after.size(); ++i) {
+            CHECK(after[i].index == static_cast<int>(i));
+            const soundbridge::TrackRecord &origin = byName.at(after[i].name);
+            CHECK(after[i].id == origin.id);
+            CHECK(after[i].durationMs == origin.durationMs);
+            CHECK(after[i].directory == origin.directory);
+            CHECK(after[i].lyrics == origin.lyrics);
+        }
+    }
+
+    // 契约 §4.5：非排列整序静默丢弃零回调（空表 / 长度不符 / 重复 / 越界 / 负值）。
+    // 能红变异：MusicPlayList::setPlaylistOrderSync 重复检测条件去掉 ||
+    // seen[static_cast<size_t>(value)]（重复排列被接受发 PL）
+    TEST_CASE("setPlaylistOrder drops non-permutations with zero callbacks")
+    {
+        {
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+            const size_t evBase = callback.eventSequence().size();
+
+            player.setPlaylistOrder({ 0 });
+            tickGapUs();
+            player.setPlaylistOrder(std::vector<int> {});
+            tickGapUs();
+            player.play();
+            REQUIRE(waitFor([&callback]() { return callback.error_count.load() >= 1; }, 3000));
+            CHECK(callback.playlist_change_count.load() == 0);
+            CHECK(callback.track_change_count.load() == 0);
+            CHECK(sliceEvents(callback.eventSequence(), evBase)
+                  == std::vector<std::string>({ "error" }));
+            CHECK(callback.last_error_code.load() == soundbridge::ErrorCode::PlayerNoCurrent);
+        }
+        {
+            TempMediaDir temp("pubOrderDrop");
+            const std::string p0 = temp.write("a.wav", makeToneWavBytes(2));
+            const std::string p1 = temp.write("b.wav", makeToneWavBytes(2));
+            const std::string p2 = temp.write("c.wav", makeToneWavBytes(2));
+            REQUIRE(!p0.empty());
+            REQUIRE(!p1.empty());
+            REQUIRE(!p2.empty());
+
+            MockPlayerCallbacks callback;
+            soundbridge::PlayerConfig config;
+            config.logDirectory = "./log";
+            soundbridge::Player player(&callback, config);
+
+            player.addTrack(p0);
+            REQUIRE(waitFor([&callback]() { return callback.playlist_change_count.load() >= 1; },
+                            3000));
+            player.addTrack(p1);
+            REQUIRE(waitFor([&callback]() { return callback.playlist_change_count.load() >= 2; },
+                            3000));
+            player.addTrack(p2);
+            REQUIRE(waitFor([&callback]() { return callback.playlist_change_count.load() >= 3; },
+                            3000));
+            REQUIRE(
+                waitFor([&callback]() { return callback.track_change_count.load() >= 1; }, 3000));
+
+            const size_t evBase = callback.eventSequence().size();
+            const int plBase    = callback.playlist_change_count.load();
+            const int tcBase    = callback.track_change_count.load();
+            const int erBase    = callback.error_count.load();
+
+            player.setPlaylistOrder({ 0, 1 });
+            tickGapUs();
+            player.setPlaylistOrder({ 0, 1, 2, 3 });
+            tickGapUs();
+            player.setPlaylistOrder({ 0, 0, 1 });
+            tickGapUs();
+            player.setPlaylistOrder({ 0, 1, 3 });
+            tickGapUs();
+            player.setPlaylistOrder({ 0, 1, -1 });
+            tickGapUs();
+            // 合法屏障（恒等排列：当前下标 0 不动 ⇒ 只有一次 PL、零 TC）。
+            player.setPlaylistOrder({ 0, 1, 2 });
+            REQUIRE(
+                waitFor([&callback,
+                         plBase]() { return callback.playlist_change_count.load() >= plBase + 1; },
+                        3000));
+
+            CHECK(callback.playlist_change_count.load() == plBase + 1);
+            CHECK(callback.track_change_count.load() == tcBase);
+            CHECK(callback.error_count.load() == erBase);
+            CHECK(sliceEvents(callback.eventSequence(), evBase)
+                  == std::vector<std::string>({ "playlist" }));
+            const std::vector<soundbridge::TrackRecord> after = player.trackRecords();
+            REQUIRE(after.size() == 3);
+            CHECK(after[0].name == "a.wav");
+            CHECK(after[1].name == "b.wav");
+            CHECK(after[2].name == "c.wav");
+        }
+    }
+
+    // 契约 §4.5：显式设回 Sequential 必须真正映射（player_impl.cpp 的 Sequential case）。
+    // 能红变异：player_impl.cpp case PlaybackMode::Sequential 转发目标 Sequential 改为 Loop
+    TEST_CASE("explicit Sequential mode maps back after other modes")
+    {
+        MockPlayerCallbacks callback;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callback, config);
+
+        player.setPlaybackMode(soundbridge::PlaybackMode::SingleLoop);
+        CHECK(player.playbackMode() == soundbridge::PlaybackMode::SingleLoop);
+        player.setPlaybackMode(soundbridge::PlaybackMode::Random);
+        CHECK(player.playbackMode() == soundbridge::PlaybackMode::Random);
+        player.setPlaybackMode(soundbridge::PlaybackMode::Sequential);
+        CHECK(player.playbackMode() == soundbridge::PlaybackMode::Sequential);
+    }
 }
 
 TEST_SUITE("MusicPlayerVolume")
