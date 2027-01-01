@@ -766,7 +766,7 @@ void MusicPlayer::Impl::_clearPlaylist()
 
 本注记只追加新节，不改本文件历史行（含 §4.5 正文与 K1–K6 注记）。#711 在 `sdk/test/unit/test_player.cpp` 的既有 `TEST_SUITE("PublicPlayer")` 末尾新增 RM1–RM6、RM9 共 7 个快集用例（归 `sdk_unit_tests`），在 `sdk/test/unit/test_player_integration.cpp` 的既有 `TEST_SUITE("PublicPlayer Interactive Paths")` 末尾新增 RM7 共 1 个用例（归 `sdk_interaction_tests`），在 `sdk/test/unit/test_random_bag.cpp` 的既有 `TEST_SUITE("randomShuffleBag")` 末尾新增 RM8 共 1 个用例（归 `sdk_unit_tests`）；全部只经 `soundbridge::Player` 公开方法、`MockPlayerCallbacks` 公开成员与既有只读测试接缝 `randomBagForTest()` 进出。**零生产代码改动、不新增生产或测试专用接缝、零 `skipCase`（RM7 沿用 ENV-7 既有设备守卫）、不碰 `TestSdkSuite`、不改既有断言/`TIMEOUT`/ctest 目标（仍 15）**。
 
-计数（2026-01-01 实测）：`PublicPlayer` 14 例 / 128 断言 → **21 例 / 265 断言**；`PublicPlayer Interactive Paths` 15 例 / 149 断言 → **16 例 / 172 断言**；`randomShuffleBag` 12 例 / 132 断言 → **13 例 / 141 断言**；`sdk_unit_tests` 快集 716 例 / 57127 断言 → **724 例 / 57273 断言**；9 个新用例逐例断言 `23/15/13/27/34/21/23/9/3`，实测 `skipped=0`。
+计数（2026-01-01 实测，[#713](https://github.com/wt159/SoundBridge/issues/713) 复核修正）：`PublicPlayer` 14 例 / 128 断言 → **21 例 / 264 断言**（128 + 新增 7 例之和 136；9 个新用例逐例断言之和 168）；`PublicPlayer Interactive Paths` 15 例 / 149 断言 → **16 例 / 172 断言**；`randomShuffleBag` 12 例 / 132 断言 → **13 例 / 141 断言**；`sdk_unit_tests` 快集 716 例 / 57127 断言 → **724 例 / 57271–57273 断言**（总断言数非定值：存量 `test_extractor.cpp:1597` 的轮询 `REQUIRE` 随到达 EOS 轮数波动；新增 8 个快集用例断言数恒定、合计 145）；9 个新用例逐例断言 `23/15/13/27/34/21/23/9/3`，实测 `skipped=0`。
 
 | 判据 | 套件 | 用例 | 断言 | 能红变异点 |
 |---|---|---|---|---|
