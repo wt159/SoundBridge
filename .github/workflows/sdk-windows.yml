@@ -80,7 +80,9 @@ jobs:
       CMAKE_BIN: C:\tools\cmake-3.31.6-windows-x86_64\bin
 
     steps:
+      # checkout 常态 24~54s（3min 约为最大值 3.3 倍）；防挂起吃满 job 级 150min 预算（#707）
       - uses: actions/checkout@v7
+        timeout-minutes: 3
 
       # 第三方库是纯源码构建、与业务代码无关，按构建输入做键。
       # 业务代码改动不会命中不同的 key，所以日常 PR 都走热缓存。
