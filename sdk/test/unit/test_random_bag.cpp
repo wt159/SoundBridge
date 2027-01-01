@@ -519,6 +519,35 @@ TEST_SUITE("randomShuffleBag")
         CHECK_MESSAGE(callback.lastCurrentIndex == 0,
                       "落点 " << callback.lastCurrentIndex << "，期望仍是该条 0");
     }
+
+    // 契约 §4.5：整序不改变洗牌袋成员（袋以 uid 记账，重洗集合不因整序改变）。
+    // 能红变异：MusicPlayList::setPlaylistOrderSync 在 publishPlaylist() 前插入
+    // m_randomBag.clear();
+    TEST_CASE("setPlaylistOrder keeps random bag members unchanged")
+    {
+        TempMediaDir temp("randombag");
+        const std::string path = temp.write("music.wav", makeToneWavBytes(3));
+        REQUIRE_MESSAGE(!path.empty(), "cannot synthesize wav fixture");
+
+        RecordingCallback callback;
+        std::shared_ptr<MusicPlayList> playlist
+            = makePlayListWithTracks(callback, std::vector<std::string>(4, path));
+        REQUIRE(playlist->getMusicCount() == 4);
+
+        REQUIRE(playlist->setCurrentIndexSync(0));
+        playlist->setPlaybackMode(MusicPlaybackMode::Random);
+        REQUIRE(playlist->advanceToNextTrack());
+        REQUIRE(playlist->randomBagBuiltForTest());
+
+        const std::vector<uint64_t> bagBefore = playlist->randomBagForTest();
+        CHECK_MESSAGE(bagBefore.size() == 2, "首次前进后剩余袋大小 " << bagBefore.size());
+
+        CHECK(playlist->setPlaylistOrderSync({ 3, 2, 1, 0 }));
+        CHECK_MESSAGE(playlist->randomBagBuiltForTest() == true, "整序不得清袋");
+        CHECK_MESSAGE(playlist->randomBagForTest() == bagBefore,
+                      "整序后袋 " << describeUids(playlist->randomBagForTest()) << "，期望 "
+                                  << describeUids(bagBefore));
+    }
 }
 
 // RandomBag 接口契约（ADR 0022）：袋是纯单线程状态机，用合成 uid 向量直接锁住

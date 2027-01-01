@@ -761,3 +761,165 @@ void MusicPlayer::Impl::_clearPlaylist()
     (void)m_musicList->clearPlaylistSync();
 }
 ```
+
+## 公开 `Player` 重排/整序契约判据 RM1–RM9（D-1）时点注记（2026-01-01，[#711](https://github.com/wt159/SoundBridge/issues/711)）
+
+本注记只追加新节，不改本文件历史行（含 §4.5 正文与 K1–K6 注记）。#711 在 `sdk/test/unit/test_player.cpp` 的既有 `TEST_SUITE("PublicPlayer")` 末尾新增 RM1–RM6、RM9 共 7 个快集用例（归 `sdk_unit_tests`），在 `sdk/test/unit/test_player_integration.cpp` 的既有 `TEST_SUITE("PublicPlayer Interactive Paths")` 末尾新增 RM7 共 1 个用例（归 `sdk_interaction_tests`），在 `sdk/test/unit/test_random_bag.cpp` 的既有 `TEST_SUITE("randomShuffleBag")` 末尾新增 RM8 共 1 个用例（归 `sdk_unit_tests`）；全部只经 `soundbridge::Player` 公开方法、`MockPlayerCallbacks` 公开成员与既有只读测试接缝 `randomBagForTest()` 进出。**零生产代码改动、不新增生产或测试专用接缝、零 `skipCase`（RM7 沿用 ENV-7 既有设备守卫）、不碰 `TestSdkSuite`、不改既有断言/`TIMEOUT`/ctest 目标（仍 15）**。
+
+计数（2026-01-01 实测）：`PublicPlayer` 14 例 / 128 断言 → **21 例 / 265 断言**；`PublicPlayer Interactive Paths` 15 例 / 149 断言 → **16 例 / 172 断言**；`randomShuffleBag` 12 例 / 132 断言 → **13 例 / 141 断言**；`sdk_unit_tests` 快集 716 例 / 57127 断言 → **724 例 / 57273 断言**；9 个新用例逐例断言 `23/15/13/27/34/21/23/9/3`，实测 `skipped=0`。
+
+| 判据 | 套件 | 用例 | 断言 | 能红变异点 |
+|---|---|---|---|---|
+| RM1 `moveTrack` 的 `to` 以「移除该条之后」的序列解释：`[A,B,C]` `moveTrack(0,2)` ⇒ `[B,C,A]`、`moveTrack(2,0)` ⇒ `[A,B,C]`，`trackRecords()` 顺序与 `index` 连续、成员 `id` 不变 | `PublicPlayer`（目标 `sdk_unit_tests`） | moveTrack semantics publish the post-removal target order | 23 | `M1`：`MusicPlayList::moveTrackSync` 的 `m_musicListProperties.insert(m_musicListProperties.begin() + dst, moved);` 改为 `begin() + src` |
+| RM2 成功 `moveTrack` 恰发一次 `PL` 且先于一次 `TC(新下标)`、无 `onError`；移动当前曲目时 `TC` 携带新下标 | `PublicPlayer`（目标 `sdk_unit_tests`） | moveTrack moves current track and emits PL before one TC | 15 | `M2`：`MusicPlayer::Impl::_moveTrack` 把 `notifyCurrentIndexIfShifted(cur, indexBefore);` 移到 `m_musicList->moveTrackSync(from, to)` 之前（TC 不再发） |
+| RM3 当前下标未变时不补发 `TC`（`moveTrack` 与 `setPlaylistOrder` 各一） | `PublicPlayer`（目标 `sdk_unit_tests`） | moveTrack keeps current index and emits no TC when index does not shift | 13 | `M3`：`MusicPlayer::Impl::notifyCurrentIndexIfShifted` 条件 `cur != nullptr && static_cast<int>(cur->index) != indexBefore` 改为 `cur != nullptr && static_cast<int>(cur->index) != indexBefore - 1`（下标未变也发 TC） |
+| RM4 `moveTrack` 非法请求静默丢弃零回调（空表 / `from`/`to` 越界 / `from == to` / 单曲），列表与当前曲目不动 | `PublicPlayer`（目标 `sdk_unit_tests`） | moveTrack drops illegal requests with zero callbacks | 27 | `M4`：`MusicPlayList::moveTrackSync` 守卫去掉 `|| from == to`（单曲与同下标被接受发 `PL`） |
+| RM5 `setPlaylistOrder` 合法排列整序生效、记录内容（`name`/`id`/`durationMs`/`directory`/`lyrics`）不变仅换位置；当前下标变则补一次 `TC(新下标)`（`PL` 在前） | `PublicPlayer`（目标 `sdk_unit_tests`） | setPlaylistOrder applies a permutation and remaps current index | 34 | `M5`：`MusicPlayList::setPlaylistOrderSync` 的 `m_musicListProperties.swap(reordered);` 改 `(void)reordered;`（顺序不变） |
+| RM6 `setPlaylistOrder` 非排列静默丢弃零回调（空表 / 长度不符 / 重复 / 越界 / 负值），列表不动 | `PublicPlayer`（目标 `sdk_unit_tests`） | setPlaylistOrder drops non-permutations with zero callbacks | 21 | `M6`：`MusicPlayList::setPlaylistOrderSync` 重复检测条件去掉 `|| seen[static_cast<size_t>(value)]`（重复排列被接受发 `PL`） |
+| RM7 Playing 中 `moveTrack` / `setPlaylistOrder` 不中断播放、不重开解码、位置不回零（`state` 保持 `Playing`、无 `SC`/`ER`、重排后位置继续增长） | `PublicPlayer Interactive Paths`（目标 `sdk_interaction_tests`） | Playing reorder keeps playback running and position moving | 23 | `M7a` / `M7b`：`MusicPlayer::Impl::_moveTrack` / `_setPlaylistOrder` 在 `notifyCurrentIndexIfShifted(...)` 前插入 `if (m_state == MusicPlayerState::PlayingState) { _stop(); }` |
+| RM8 `Random` 洗牌袋成员不因 `setPlaylistOrder` 整序改变（袋快照保序不变） | `randomShuffleBag`（目标 `sdk_unit_tests`） | setPlaylistOrder keeps random bag members unchanged | 9 | `M8`：`MusicPlayList::setPlaylistOrderSync` 在 `publishPlaylist();` 前插入 `m_randomBag.clear();`（袋被清空） |
+| RM9 显式 `setPlaybackMode(Sequential)` 在其它模式之后仍正确映射（补 `player_impl.cpp` `case PlaybackMode::Sequential` 未覆盖分支） | `PublicPlayer`（目标 `sdk_unit_tests`） | explicit Sequential mode maps back after other modes | 3 | `M9`：`sdk/player_impl.cpp` 的 `case PlaybackMode::Sequential` 转发目标 `Sequential` 改 `Loop` |
+
+**防堆序说明**：`WorkQueue` 按微秒时间戳排序且不比较自增 id，背靠背任务同微秒可能重排；RM3 两条命令间、RM4 / RM6 的非法命令与合法屏障各条之间均插 `tickGapUs()`（自旋等微秒时钟变化，无 `sleep_for`），并等合法屏障的 `PL` 增量到达后才做「零回调 / 恰一次」断言；RM2 / RM5 / RM7 用 `waitFor` 等 `PL`+`TC` 双计数到位，RM1 / RM3 / RM4 / RM6 等 `PL` 计数到位。全套新增用例无固定盲睡。
+
+### 本票 RM1–RM9 对应的 10 个实测变异与完整红集（在 9 例 `-tc=` 独立单跑下；以 PR `res` 重放数据为准）
+
+- `M1`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{RM1, RM2, RM4, RM7}`；主判据 RM1 首红 `CHECK( recordNames() == std::vector<std::string>({ "b.wav", "c.wav", "a.wav" }) )`（2 条断言红）。
+- `M2`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{RM2, RM7}`；主判据 RM2 首红 `REQUIRE( waitFor(...) )`（`PL`+`TC` 门控超时，1 条断言红）。
+- `M3`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{RM3, RM4, RM6}`；主判据 RM3 首红 `CHECK( sliceEvents(callback.eventSequence(), evBase) == {"playlist","playlist"} )` 与 `CHECK( callback.track_change_count.load() == tcBase )`（`3 == 1`，2 条断言红）。
+- `M4`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{RM4}`；主判据 RM4 首红 `CHECK( player.trackRecords()[1].name == "c.wav" )`（`b.wav == c.wav`）与 `CHECK( callback.playlist_change_count.load() == plBase + 1 )`（`3 == 2`，3 条断言红）。
+- `M5`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{RM5, RM7}`；主判据 RM5 首红 `REQUIRE( waitFor(...) )`（`PL`+`TC` 门控超时，1 条断言红）。
+- `M6`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{RM6}`；主判据 RM6 首红 `CHECK( callback.playlist_change_count.load() == plBase + 1 )`（`5 == 4`，5 条断言红）。
+- `M7a`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{RM7}`；主判据 RM7 首红 `CHECK( player.state() == soundbridge::PlayerState::Playing )`（`2 == 0`）与 `CHECK( callbacks.state_change_count.load() == stateBase )`（`2 == 1`，6 条断言红）。
+- `M7b`（`sdk/MusicPlayer.cpp`）：实测完整红集 `{RM7}`；主判据 RM7 首红同 `M7a`（`2 == 0` / `2 == 1`，3 条断言红）。
+- `M8`（`sdk/MusicPlayList.cpp`）：实测完整红集 `{RM8}`；主判据 RM8 首红 `CHECK( playlist->randomBagBuiltForTest() == true )`（`false == true`）与 `CHECK( playlist->randomBagForTest() == bagBefore )`（2 条断言红）。
+- `M9`（`sdk/player_impl.cpp`）：实测完整红集 `{RM9}`；主判据 RM9 首红 `CHECK( player.playbackMode() == soundbridge::PlaybackMode::Sequential )`（`1 == 0`，1 条断言红）。
+
+### 变异块（old → new）
+
+`M1`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    m_musicListProperties.insert(m_musicListProperties.begin() + dst, moved);
+new:
+    m_musicListProperties.insert(m_musicListProperties.begin() + src, moved);
+```
+
+`M2`（`sdk/MusicPlayer.cpp`）：
+
+```text
+old:
+    if (!m_musicList->moveTrackSync(from, to)) {
+        return; // 丢弃：零回调
+    }
+    // R1/R2：PL 已由列表层先发；当前下标因此变化（含移动的正是当前曲目）才补 TC。
+    // 不调 _play()、不清设备队列 ⇒ 播放不中断、不重开解码、位置不回零（契约 §4.5）。
+    notifyCurrentIndexIfShifted(cur, indexBefore);
+new:
+    notifyCurrentIndexIfShifted(cur, indexBefore);
+    if (!m_musicList->moveTrackSync(from, to)) {
+        return; // 丢弃：零回调
+    }
+```
+
+`M3`（`sdk/MusicPlayer.cpp`）：
+
+```text
+old:
+    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore) {
+new:
+    if (cur != nullptr && static_cast<int>(cur->index) != indexBefore - 1) {
+```
+
+`M4`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    if (count == 0 || from < 0 || to < 0 || static_cast<size_t>(from) >= count
+        || static_cast<size_t>(to) >= count || from == to) {
+new:
+    if (count == 0 || from < 0 || to < 0 || static_cast<size_t>(from) >= count
+        || static_cast<size_t>(to) >= count) {
+```
+
+`M5`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    m_musicListProperties.swap(reordered);
+new:
+    (void)reordered;
+```
+
+`M6`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+        if (value < 0 || static_cast<size_t>(value) >= count || seen[static_cast<size_t>(value)]) {
+new:
+        if (value < 0 || static_cast<size_t>(value) >= count) {
+```
+
+`M7a`（`sdk/MusicPlayer.cpp`，`_moveTrack`）：
+
+```text
+old:
+    // R1/R2：PL 已由列表层先发；当前下标因此变化（含移动的正是当前曲目）才补 TC。
+    // 不调 _play()、不清设备队列 ⇒ 播放不中断、不重开解码、位置不回零（契约 §4.5）。
+    notifyCurrentIndexIfShifted(cur, indexBefore);
+new:
+    // R1/R2：PL 已由列表层先发；当前下标因此变化（含移动的正是当前曲目）才补 TC。
+    // 不调 _play()、不清设备队列 ⇒ 播放不中断、不重开解码、位置不回零（契约 §4.5）。
+    if (m_state == MusicPlayerState::PlayingState) {
+        _stop();
+    }
+    notifyCurrentIndexIfShifted(cur, indexBefore);
+```
+
+`M7b`（`sdk/MusicPlayer.cpp`，`_setPlaylistOrder`）：
+
+```text
+old:
+    if (!m_musicList->setPlaylistOrderSync(order)) {
+        return;
+    }
+    notifyCurrentIndexIfShifted(cur, indexBefore);
+new:
+    if (!m_musicList->setPlaylistOrderSync(order)) {
+        return;
+    }
+    if (m_state == MusicPlayerState::PlayingState) {
+        _stop();
+    }
+    notifyCurrentIndexIfShifted(cur, indexBefore);
+```
+
+`M8`（`sdk/MusicPlayList.cpp`）：
+
+```text
+old:
+    for (size_t k = 0; k < count; ++k) {
+        m_musicListProperties[k]->index = k;
+    }
+    publishPlaylist();
+new:
+    for (size_t k = 0; k < count; ++k) {
+        m_musicListProperties[k]->index = k;
+    }
+    m_randomBag.clear();
+    publishPlaylist();
+```
+
+`M9`（`sdk/player_impl.cpp`）：
+
+```text
+old:
+        case PlaybackMode::Sequential:
+            m_player->setPlaybackMode(sdk::MusicPlaybackMode::Sequential);
+            break;
+new:
+        case PlaybackMode::Sequential:
+            m_player->setPlaybackMode(sdk::MusicPlaybackMode::Loop);
+            break;
+```

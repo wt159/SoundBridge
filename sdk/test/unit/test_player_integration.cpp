@@ -2740,4 +2740,95 @@ TEST_SUITE("PublicPlayer Interactive Paths")
         const std::vector<soundbridge::PlayerState> seq = callbacks.stateSequence();
         CHECK(std::adjacent_find(seq.begin(), seq.end()) == seq.end());
     }
+
+    // 契约 §4.5：Playing 中 moveTrack / setPlaylistOrder 不中断播放、不重开解码、位置不回零。
+    // 能红变异：MusicPlayer::Impl::_moveTrack / _setPlaylistOrder 的 notifyCurrentIndexIfShifted
+    // 后插入 _stop();（重排误停播）
+    TEST_CASE("Playing reorder keeps playback running and position moving")
+    {
+        TempMediaDir temp("pubReorderPlaying");
+        const std::string p0 = temp.write("a.wav", makeToneWavBytes(10));
+        const std::string p1 = temp.write("b.wav", makeToneWavBytes(10));
+        const std::string p2 = temp.write("c.wav", makeToneWavBytes(10));
+        REQUIRE(!p0.empty());
+        REQUIRE(!p1.empty());
+        REQUIRE(!p2.empty());
+
+        MockPlayerCallbacks callbacks;
+        soundbridge::PlayerConfig config;
+        config.logDirectory = "./log";
+        soundbridge::Player player(&callbacks, config);
+
+        player.addTrack(p0);
+        REQUIRE(
+            waitFor([&callbacks]() { return callbacks.playlist_change_count.load() >= 1; }, 3000));
+        player.addTrack(p1);
+        REQUIRE(
+            waitFor([&callbacks]() { return callbacks.playlist_change_count.load() >= 2; }, 3000));
+        player.addTrack(p2);
+        REQUIRE(
+            waitFor([&callbacks]() { return callbacks.playlist_change_count.load() >= 3; }, 3000));
+        REQUIRE(waitFor([&callbacks]() { return callbacks.track_change_count.load() >= 1; }, 3000));
+
+        player.play();
+        if (!waitFor([&player]() { return player.state() == soundbridge::PlayerState::Playing; },
+                     4000)) {
+            // env-dep: ENV-7
+            skipCase("no usable audio device: play never reached Playing");
+            return;
+        }
+        REQUIRE_MESSAGE(waitFor([&player]() { return player.position() >= 200; }, 4000),
+                        "起播后位置没有推进");
+
+        const uint64_t positionBefore = player.position();
+        const int stateBase           = callbacks.state_change_count.load();
+        const int plBase              = callbacks.playlist_change_count.load();
+        const int tcBase              = callbacks.track_change_count.load();
+        const int erBase              = callbacks.error_count.load();
+
+        player.moveTrack(0, 2);
+        REQUIRE_MESSAGE(waitFor(
+                            [&callbacks, plBase, tcBase]() {
+                                return callbacks.playlist_change_count.load() >= plBase + 1
+                                    && callbacks.track_change_count.load() >= tcBase + 1;
+                            },
+                            3000),
+                        "moveTrack 没有发布 PL + TC");
+        CHECK(callbacks.last_track_index.load() == 2);
+        CHECK(player.state() == soundbridge::PlayerState::Playing);
+        CHECK(callbacks.state_change_count.load() == stateBase);
+        CHECK(callbacks.error_count.load() == erBase);
+        CHECK(player.position() >= positionBefore);
+        CHECK_MESSAGE(
+            waitFor([&player, positionBefore]() { return player.position() > positionBefore; },
+                    3000),
+            "moveTrack 后位置不再推进");
+
+        const uint64_t positionBeforeOrder = player.position();
+        const int plBase2                  = callbacks.playlist_change_count.load();
+        const int tcBase2                  = callbacks.track_change_count.load();
+
+        player.setPlaylistOrder({ 2, 0, 1 });
+        REQUIRE_MESSAGE(waitFor(
+                            [&callbacks, plBase2, tcBase2]() {
+                                return callbacks.playlist_change_count.load() >= plBase2 + 1
+                                    && callbacks.track_change_count.load() >= tcBase2 + 1;
+                            },
+                            3000),
+                        "setPlaylistOrder 没有发布 PL + TC");
+        CHECK(callbacks.last_track_index.load() == 0);
+        CHECK(player.state() == soundbridge::PlayerState::Playing);
+        CHECK(callbacks.state_change_count.load() == stateBase);
+        CHECK(callbacks.error_count.load() == erBase);
+        CHECK(player.position() >= positionBeforeOrder);
+        CHECK_MESSAGE(
+            waitFor([&player,
+                     positionBeforeOrder]() { return player.position() > positionBeforeOrder; },
+                    3000),
+            "setPlaylistOrder 后位置不再推进");
+
+        player.stop();
+        CHECK(waitFor([&player]() { return player.state() == soundbridge::PlayerState::Stopped; },
+                      4000));
+    }
 }
