@@ -37,7 +37,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # checkout 常态 13~26s（3min 约 6.9× max）；防挂起吃满 job 级 10min 预算（#709）
       - uses: actions/checkout@v7
+        timeout-minutes: 3
 
       # 不带 --ctest：本 workflow 不配置 build/；ctest 目标数由两条主 workflow 的
       # --ctest 步承担。纯标准库、只读，实测约 0.5 s。硬门禁，无 continue-on-error。
