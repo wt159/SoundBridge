@@ -61,7 +61,9 @@ jobs:
     # 与 sdk-windows 对齐：串行冷构建留足余量，挂死不再依赖默认 360 min（#92）。
     timeout-minutes: 150
     steps:
+      # checkout 常态 13~20s（3min 约 9× max）；防挂起吃满 job 级 150min 预算（#709）
       - uses: actions/checkout@v7
+        timeout-minutes: 3
 
       - name: Install coverage tools
         run: sudo apt-get update && sudo apt-get install -y lcov libpulse-dev qtbase5-dev
