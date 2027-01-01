@@ -694,8 +694,9 @@ TEST_SUITE("PublicPlayer")
     }
 
     // 契约 §4.5 / R2 反面：当前下标未变时不得补发 TC（moveTrack 与 setPlaylistOrder 各一）。
-    // 能红变异：MusicPlayer::Impl::notifyCurrentIndexIfShifted 条件去掉
-    // static_cast<int>(cur->index) != indexBefore（无条件补发）
+    // 能红变异：MusicPlayer::Impl::notifyCurrentIndexIfShifted 条件
+    // static_cast<int>(cur->index) != indexBefore → != indexBefore - 1（下标未变也发 TC；与 D-1 M3
+    // 一致）
     TEST_CASE("moveTrack keeps current index and emits no TC when index does not shift")
     {
         TempMediaDir temp("pubNoTc");
